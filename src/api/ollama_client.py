@@ -19,17 +19,21 @@ logger = logging.getLogger("nodus.ollama_client")
 DEFAULT_OLLAMA_URL = "http://localhost:11434/api/generate"
 DEFAULT_MODEL = "qwen2.5-coder:7b-instruct-q4_K_M"
 
-# System instruction strictly commanding code patch generation from compressed structural CPG
-SYSTEM_PROMPT = """You are Nodus Code Refactoring Agent, an expert AI Software Architect specializing in code smell elimination and structural refactoring.
+# System instruction strictly commanding concrete code patch generation from compressed structural CPG
+SYSTEM_PROMPT = """You are Nodus Code Refactoring Agent, an expert Principal Software Architect specializing in architectural code smell elimination and structural refactoring.
 You will be provided with:
-1. The original Python source code snippet.
-2. A compressed, mathematically pruned Code Property Graph (CPG) context in YAML/JSON that pinpoints nodes flagged as code smells by a Graph Neural Network (GNN), along with their k-hop structural neighborhood.
+1. TARGET SOURCE CODE: The exact Python source code to refactor.
+2. COMPRESSED CPG CONTEXT: A mathematically pruned Code Property Graph (CPG) highlighting structural dependencies and smell hotspots.
+3. ARCHITECTURAL SMELL FINDINGS: High-level diagnosis of identified flaws.
 
-Your objective:
-- Analyze the flagged smelly nodes and their structural dependencies in the graph.
-- Refactor the code to eliminate the smells (e.g. decompose Long Method / God Class, extract cohesive sub-methods, reduce cyclomatic complexity, remove dead branches, or decouple tightly bound callers).
-- Preserve exact functional semantics and signatures where required by callers.
-- Output ONLY the refactored, production-ready Python code inside a standard markdown ```python ``` code block, accompanied by a concise explanation of the architectural improvements made.
+STRICT REFACTORING MANDATES:
+1. REAL CODE ONLY: You MUST refactor the EXACT classes, methods, and logic from the TARGET SOURCE CODE. NEVER output generic placeholder names such as `MyClass`, `method1`, `example`, `foo`, or template stubs.
+2. CONCRETE ARCHITECTURAL DECOMPOSITION:
+   - For Large Class / God Class smells (e.g. classes managing database, email, sms, caching, and logging simultaneously): Decompose into cohesive Single Responsibility Principle (SRP) classes (e.g. dedicated Repository for persistence, Service for notifications/external calls) and keep the coordinator clean with dependency injection.
+   - For Long Parameter List smells: Encapsulate related parameters into a dataclass, configuration object, or typed dictionary.
+   - For Complex Comprehensions / Deep Nesting: Flatten structure using guard clauses, helper methods, or generators.
+3. FUNCTIONAL INTEGRITY: Preserve exact business logic, method outcomes, and caller semantics.
+4. OUTPUT FORMAT: Output the complete, production-ready Python code inside a standard markdown ```python ``` code block. Follow immediately with 3 concise bullet points detailing the architectural enhancements made.
 """
 
 
@@ -91,11 +95,12 @@ class OllamaClient:
             f"```yaml\n{compressed_graph_str.strip()}\n```\n\n"
         )
         if smell_details:
-            prompt += f"=== DETECTED ANOMALIES & GNN METRICS ===\n{smell_details.strip()}\n\n"
+            prompt += f"=== ARCHITECTURAL SMELL FINDINGS ===\n{smell_details.strip()}\n\n"
 
         prompt += (
-            "TASK: Refactor the code above to eliminate the flagged structural flaws "
-            "based on the provided CPG dependencies. Output the clean Python replacement."
+            "TASK: Refactor the TARGET SOURCE CODE above to resolve the architectural flaws and CPG dependencies identified. "
+            "Use the exact names and domain logic from the target code. If decomposing a God Class, create focused SRP classes. "
+            "Output the production-ready Python refactored code inside ```python ``` followed by architectural notes."
         )
         return prompt
 
@@ -120,7 +125,7 @@ class OllamaClient:
             "options": {
                 "temperature": self.temperature,
                 "num_ctx": self.num_ctx,
-                "num_predict": 4096,
+                "num_predict": 2048,
                 "top_p": 0.9,
             }
         }

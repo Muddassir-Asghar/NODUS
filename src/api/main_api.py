@@ -29,6 +29,8 @@ import networkx as nx
 import torch
 from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 # Ensure project root is available in module path
@@ -156,6 +158,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Mount Static Dashboard Assets
+STATIC_DIR = PROJECT_ROOT / "src" / "api" / "static"
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/", include_in_schema=False)
+async def serve_dashboard():
+    """Serves the interactive NODUS refactoring dashboard."""
+    index_file = STATIC_DIR / "index.html"
+    if index_file.exists():
+        return FileResponse(index_file)
+    return {"message": "Nodus API is online. Visit /docs for Swagger UI."}
+
 
 # Request and Response Schemas
 class AnalyzeRequest(BaseModel):
@@ -174,6 +190,7 @@ class AnalyzeResponse(BaseModel):
     flagged_smelly_nodes: List[Dict[str, Any]]
     compression_summary: Dict[str, Any]
     compressed_graph_context: str
+    compressed_graph_nodes: Optional[List[Dict[str, Any]]] = None
     refactored_code_patch: Optional[str] = None
     llm_metrics: Optional[Dict[str, Any]] = None
     execution_time_seconds: float
@@ -204,22 +221,22 @@ def parse_code_to_cpg(source_code: str, file_name: str) -> nx.DiGraph:
         temp_file = Path(temp_dir) / file_name
         temp_file.write_text(source_code, encoding="utf-8")
         cpg_out_dir = Path(temp_dir) / "cpg_out"
-        cpg_out_dir.mkdir()
 
         # Attempt Joern parse if binaries are present
         if state.joern_extractor and state.joern_extractor.joern_parse_cmd:
             try:
                 success = state.joern_extractor.parse_and_export(temp_file, cpg_out_dir)
-                if success:
-                    G = state.graph_converter.build_networkx_graph_from_target(cpg_out_dir, slug=file_name)
+                if success and cpg_out_dir.exists():
+                    # Pass slug="" so it NEVER matches external dataset files in data/raw
+                    G = state.graph_converter.build_networkx_graph_from_target(cpg_out_dir, slug="")
                     if G.number_of_nodes() > 0:
                         logger.info(f"Successfully generated CPG via Joern: {G.number_of_nodes()} nodes.")
                         return G
             except Exception as e:
                 logger.warning(f"Joern extraction encountered error ({e}). Transitioning to AST fallback.")
 
-        # Resilient AST/CFG Parser Fallback
-        logger.info("Executing native AST/CFG structural parser fallback.")
+        # Resilient AST/CFG Parser Fallback directly on the user's snippet
+        logger.info(f"Executing native AST/CFG structural parser on '{file_name}'.")
         G = state.graph_converter.parse_raw_python_ast(temp_file)
         return G
 
@@ -306,6 +323,74 @@ def run_gnn_inference(
     return flagged_ids, detailed
 
 
+def format_architectural_smell_summary(
+    detailed_smells: List[Dict[str, Any]],
+    total_nodes: int
+) -> str:
+    """
+    Synthesizes node-level GNN flaw predictions into high-level architectural smell findings.
+    Prevents token explosion and guides the LLM on specific anti-patterns (e.g. God Class,
+    Long Parameter List, Feature Envy, Deep Nesting).
+    """
+    if not detailed_smells:
+        return "No high-confidence smells detected. The code conforms to clean architectural standards."
+
+    num_flagged = len(detailed_smells)
+    smell_ratio = (num_flagged / max(total_nodes, 1)) * 100
+
+    # Aggregate by label and line number
+    label_counts: Dict[str, int] = {}
+    for s in detailed_smells:
+        lbl = s.get("label", "UNKNOWN")
+        label_counts[lbl] = label_counts.get(lbl, 0) + 1
+
+    sorted_smells = sorted(detailed_smells, key=lambda x: x.get("smell_probability", 0), reverse=True)
+    highest_prob_nodes = sorted_smells[:5]
+
+    findings = []
+
+    # 1. Component-level diagnostic (God Class / Large Component)
+    if smell_ratio > 25.0 and total_nodes > 40:
+        findings.append(
+            f"• ANTI-PATTERN: God Class / Large Component (Architectural Smell)\n"
+            f"  - Severity: CRITICAL ({num_flagged} of {total_nodes} nodes flagged, {smell_ratio:.1f}% density).\n"
+            f"  - Diagnosis: The component accumulates excessive responsibilities across multiple disparate domains.\n"
+            f"  - Refactoring Action: Decompose into single-responsibility classes (e.g., extract service & repository classes) and apply Dependency Injection."
+        )
+
+    # 2. Parameter-level diagnostic (Long Parameter List)
+    param_smells = label_counts.get("PARAM", 0) + label_counts.get("METHOD_PARAMETER_IN", 0)
+    if param_smells >= 4:
+        findings.append(
+            f"• ANTI-PATTERN: Long Parameter List\n"
+            f"  - Severity: HIGH ({param_smells} parameter nodes flagged).\n"
+            f"  - Diagnosis: Function signatures accept too many discrete parameters.\n"
+            f"  - Refactoring Action: Encapsulate related parameters into a dataclass, dictionary, or configuration object."
+        )
+
+    # 3. Control structure diagnostic (Deep Nesting / Cyclomatic Complexity)
+    ctrl_smells = label_counts.get("CONTROL_STRUCTURE", 0)
+    if ctrl_smells >= 3:
+        findings.append(
+            f"• ANTI-PATTERN: High Cyclomatic Complexity / Deep Nesting\n"
+            f"  - Severity: HIGH ({ctrl_smells} control flow structures flagged).\n"
+            f"  - Diagnosis: Deeply nested branching and conditional logic impair maintainability.\n"
+            f"  - Refactoring Action: Flatten nesting with early returns, guard clauses, or lookup tables."
+        )
+
+    # 4. Critical Node Hotspots (capped to 5 items)
+    hotspots = []
+    for s in highest_prob_nodes:
+        name_info = f" '{s.get('name')}'" if s.get("name") else ""
+        hotspots.append(
+            f"  - Line {s.get('line')}: {s.get('label')}{name_info} (smell confidence: {s.get('smell_probability', 0)*100:.1f}%)"
+        )
+    if hotspots:
+        findings.append("• Critical Flaw Hotspots:\n" + "\n".join(hotspots))
+
+    return "\n\n".join(findings)
+
+
 @app.post("/analyze-and-refactor", response_model=AnalyzeResponse)
 async def analyze_and_refactor(req: AnalyzeRequest):
     """
@@ -358,10 +443,10 @@ async def analyze_and_refactor(req: AnalyzeRequest):
     llm_metrics = None
 
     if req.invoke_llm:
-        smell_summary_text = "\n".join([
-            f"- Node {s['node_id']} ({s['label']}) at line {s['line']}: probability {s.get('smell_probability', 0):.2f}"
-            for s in detailed_smells
-        ]) or "No high-confidence smells detected; perform structural cleanup and dead-code removal."
+        smell_summary_text = format_architectural_smell_summary(
+            detailed_smells=detailed_smells,
+            total_nodes=G.number_of_nodes()
+        )
 
         llm_res = await state.ollama_client.generate_refactoring(
             source_code=code,
@@ -389,6 +474,7 @@ async def analyze_and_refactor(req: AnalyzeRequest):
         flagged_smelly_nodes=detailed_smells,
         compression_summary=compression_schema.get("summary", {}),
         compressed_graph_context=compressed_text,
+        compressed_graph_nodes=compression_schema.get("retained_nodes", []),
         refactored_code_patch=refactored_patch,
         llm_metrics=llm_metrics,
         execution_time_seconds=elapsed

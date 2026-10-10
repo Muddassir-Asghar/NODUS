@@ -160,35 +160,70 @@ def extract_structural_anchors(G: nx.DiGraph) -> Set[str]:
 def prune_leaf_nodes(
     subgraph: nx.DiGraph,
     khop_nodes: Set[str],
-    flagged_nodes: Set[str]
+    flagged_nodes: Set[str],
+    max_budget: int = 40
 ) -> nx.DiGraph:
     """
-    Mathematically prunes uninformative leaf nodes (degree <= 1 such as isolated
-    IDENTIFIER / LITERAL nodes) that do not lie within the immediate k-hop radius
-    of the flagged smells and are not structural anchors.
+    Mathematically prunes uninformative leaf nodes (such as IDENTIFIER, LITERAL,
+    LOCAL, and trivial BLOCK nodes) to conserve strict LLM token budgets.
+    If the graph exceeds max_budget, aggressively prunes leaf tokens even if flagged,
+    retaining high-level structural anchors (TYPE_DECL, METHOD, PARAM, CALL, CONTROL_STRUCTURE).
     """
     pruned_G = subgraph.copy()
     nodes_to_remove: List[str] = []
+    current_count = pruned_G.number_of_nodes()
 
+    # Pass 1: Prune token leaves (IDENTIFIER, LITERAL, LOCAL, MODIFIER, etc.)
     for node_id, attrs in pruned_G.nodes(data=True):
-        # Never prune flagged nodes or structural anchors
-        if node_id in flagged_nodes:
-            continue
-
         label = str(attrs.get("label", "")).upper()
         if label in STRUCTURAL_ANCHOR_LABELS:
             continue
 
-        # Check if node is a candidate leaf
         degree = pruned_G.degree(node_id)
         is_prunable_type = label in PRUNABLE_LEAF_LABELS
 
-        # If it is outside the direct k-hop neighborhood OR is an uninformative isolated leaf
-        if (node_id not in khop_nodes and is_prunable_type) or (is_prunable_type and degree <= 1 and node_id not in khop_nodes):
-            nodes_to_remove.append(node_id)
+        # If graph is large (exceeds budget), eliminate all leaf tokens regardless of flag status
+        if current_count > max_budget:
+            if is_prunable_type:
+                nodes_to_remove.append(node_id)
+            elif label == "BLOCK" and degree <= 2:
+                nodes_to_remove.append(node_id)
+        else:
+            # If graph is within budget, prune only peripheral uninformative leaves
+            if (node_id not in khop_nodes and is_prunable_type) or (is_prunable_type and degree <= 1 and node_id not in flagged_nodes):
+                nodes_to_remove.append(node_id)
 
     pruned_G.remove_nodes_from(nodes_to_remove)
-    logger.debug(f"Pruned {len(nodes_to_remove)} redundant leaf nodes from subgraph.")
+    logger.debug(f"Pass 1: Pruned {len(nodes_to_remove)} leaf nodes. Remaining: {pruned_G.number_of_nodes()}")
+
+    # Pass 2: If still exceeding budget, prioritize by structural hierarchy
+    if pruned_G.number_of_nodes() > max_budget:
+        def node_priority(nid: str) -> int:
+            lbl = str(pruned_G.nodes[nid].get("label", "")).upper()
+            is_flg = 1 if nid in flagged_nodes else 0
+            deg = pruned_G.degree(nid)
+            # Priorities: TYPE_DECL > METHOD > PARAM > CALL > CONTROL_STRUCTURE > others
+            base_score = 0
+            if lbl == "TYPE_DECL":
+                base_score = 1000
+            elif lbl == "METHOD":
+                base_score = 800
+            elif lbl in {"PARAM", "METHOD_PARAMETER_IN"}:
+                base_score = 600
+            elif lbl == "CALL":
+                base_score = 400
+            elif lbl in {"CONTROL_STRUCTURE", "RETURN"}:
+                base_score = 300
+            else:
+                base_score = 50
+            return base_score + (is_flg * 100) + min(deg, 20)
+
+        sorted_nodes = sorted(pruned_G.nodes(), key=node_priority, reverse=True)
+        keep_nodes = set(sorted_nodes[:max_budget])
+        excess_nodes = set(pruned_G.nodes()) - keep_nodes
+        pruned_G.remove_nodes_from(excess_nodes)
+        logger.debug(f"Pass 2: Trimmed {len(excess_nodes)} excess nodes to meet budget {max_budget}.")
+
     return pruned_G
 
 
@@ -196,13 +231,14 @@ def compress_cpg(
     graph: Union[nx.DiGraph, "Data"],
     flagged_node_ids: List[Union[int, str]],
     k_hop: int = 2,
-    output_format: str = "yaml"
+    output_format: str = "yaml",
+    max_budget: int = 35
 ) -> Tuple[Dict[str, Any], str]:
     """
     Full Context Compression Pipeline:
-    1. Extracts k-hop neighborhood (k=2) around GNN-flagged nodes.
-    2. Unions with critical structural anchors (Class boundaries, Method signatures).
-    3. Prunes irrelevant leaf tokens.
+    1. Extracts k-hop neighborhood around GNN-flagged structural anchors.
+    2. Unions with critical structural anchors (Class boundaries, Method signatures, Calls).
+    3. Prunes non-informative leaf tokens (IDENTIFIER, LITERAL) under strict node budgets.
     4. Serializes the compressed graph into structured YAML / JSON text string for LLM prompting.
 
     Returns:
@@ -211,29 +247,53 @@ def compress_cpg(
     G, flagged_str = _ensure_networkx_graph(graph, flagged_node_ids)
     flagged_set = set(flagged_str)
 
-    # 1. K-hop neighborhood expansion
-    khop_nodes = extract_khop_subgraph(G, flagged_str, k=k_hop)
-
-    # 2. Structural anchors
+    # 1. Structural anchors across the entire component
     anchor_nodes = extract_structural_anchors(G)
 
-    # If no flagged nodes were found, retain all structural anchors to preserve program summary
-    if not khop_nodes:
-        retained_node_ids = anchor_nodes if anchor_nodes else set(list(G.nodes())[:50])
+    # 2. Seed selection for K-hop expansion
+    # In large God Classes, hundreds of nodes may be flagged. Seeding k-hop from all 400+ nodes
+    # expands to the entire graph. We prioritize structural flagged nodes as expansion seeds.
+    structural_flagged = [
+        fid for fid in flagged_str
+        if G.nodes[fid].get("label", "").upper() in STRUCTURAL_ANCHOR_LABELS
+    ]
+    if structural_flagged:
+        expansion_seeds = structural_flagged[:20]
+    elif flagged_str:
+        # Fallback: pick top flagged nodes by connectivity degree
+        sorted_flagged = sorted(flagged_str, key=lambda nid: G.degree(nid) if nid in G else 0, reverse=True)
+        expansion_seeds = sorted_flagged[:15]
+    else:
+        expansion_seeds = []
+
+    if expansion_seeds:
+        khop_nodes = extract_khop_subgraph(G, expansion_seeds, k=k_hop)
+    else:
+        khop_nodes = set()
+
+    # 3. Initial Subgraph Formation
+    if not khop_nodes and not anchor_nodes:
+        retained_node_ids = set(list(G.nodes())[:max_budget])
     else:
         retained_node_ids = khop_nodes.union(anchor_nodes)
 
     subgraph = G.subgraph(retained_node_ids).copy()
 
-    # 3. Mathematical Pruning of peripheral leaves
-    compressed_G = prune_leaf_nodes(subgraph, khop_nodes=khop_nodes, flagged_nodes=flagged_set)
+    # 4. Mathematical Pruning of peripheral leaves with strict budget capping
+    compressed_G = prune_leaf_nodes(
+        subgraph,
+        khop_nodes=khop_nodes,
+        flagged_nodes=flagged_set,
+        max_budget=max_budget
+    )
 
-    # 4. Convert to structured schema
+    # 5. Convert to structured schema
     classes_map: Dict[str, Dict[str, Any]] = {}
     methods_list: List[Dict[str, Any]] = []
     flagged_smells_summary: List[Dict[str, Any]] = []
 
     # Map node info
+    retained_nodes_list: List[Dict[str, Any]] = []
     for node_id, attrs in compressed_G.nodes(data=True):
         label = str(attrs.get("label", "UNKNOWN")).upper()
         code_text = str(attrs.get("code", "")).strip()
@@ -245,17 +305,19 @@ def compress_cpg(
             "id": node_id,
             "type": label,
             "name": name,
-            "code": code_text[:200],  # Bound code length to conserve LLM tokens
+            "code": code_text[:120],  # Bound code length to conserve LLM tokens
             "line": line_no,
             "is_flagged_smell": is_smelly
         }
+        retained_nodes_list.append(entry)
 
         if is_smelly:
             flagged_smells_summary.append({
                 "node_id": node_id,
                 "type": label,
+                "name": name,
                 "line": line_no,
-                "code_snippet": code_text[:120]
+                "code_snippet": code_text[:80]
             })
 
         if label == "TYPE_DECL":
@@ -266,6 +328,15 @@ def compress_cpg(
             }
         elif label == "METHOD":
             methods_list.append(entry)
+
+    # Prioritize and cap flagged smells in YAML to the most critical structural hotspots
+    # to avoid blowing up the LLM prompt when hundreds of nodes are flagged in God Classes
+    structural_priority = {"TYPE_DECL": 5, "METHOD": 4, "PARAM": 3, "CALL": 2, "CONTROL_STRUCTURE": 1}
+    flagged_smells_summary.sort(
+        key=lambda s: (structural_priority.get(s["type"], 0), -s["line"]),
+        reverse=True
+    )
+    capped_smells_for_yaml = flagged_smells_summary[:12]
 
     # Compile compressed edges (AST, CFG, DDG, CALL)
     edges_list: List[Dict[str, str]] = []
@@ -285,17 +356,19 @@ def compress_cpg(
             "compression_ratio": round(
                 (1.0 - (compressed_G.number_of_nodes() / max(G.number_of_nodes(), 1))) * 100, 2
             ),
+            "total_flagged_in_original_graph": len(flagged_set),
             "flagged_smell_nodes_count": len(flagged_smells_summary)
         },
-        "flagged_code_smells": flagged_smells_summary,
+        "flagged_code_smells": capped_smells_for_yaml,
         "structural_hierarchy": {
             "classes": list(classes_map.values()),
             "methods": methods_list
         },
-        "dependency_graph_edges": edges_list[:80]  # Cap edges to prevent token explosion
+        "retained_nodes": retained_nodes_list,
+        "dependency_graph_edges": edges_list[:45]  # Cap edges to prevent token explosion
     }
 
-    # 5. Serialization into YAML or JSON
+    # 6. Serialization into YAML or JSON
     if output_format.lower() == "json":
         text_output = json.dumps(compressed_schema, indent=2)
     else:

@@ -539,6 +539,8 @@ class CPGGraphConverter:
         Locates the original Python source file in data/raw corresponding to a directory slug
         in O(1) time using the precomputed in-memory cache.
         """
+        if not slug or not slug.strip():
+            return None
         self._ensure_raw_cache()
         slug_clean = slug.replace(".py", "").lower()
         if slug_clean in self._raw_slug_cache:
