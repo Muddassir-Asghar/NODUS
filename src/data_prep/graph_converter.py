@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -113,10 +114,61 @@ class CPGGraphConverter:
     into NetworkX DiGraphs and serializes them into optimized PyTorch Geometric Data tensors.
     """
 
-    def __init__(self, labels_csv: Optional[Path] = None, raw_dir: Optional[Path] = None):
+    def __init__(
+        self,
+        labels_csv: Optional[Path] = None,
+        raw_dir: Optional[Path] = None,
+        stream_cleanup: bool = True
+    ):
         self.device = torch.device("cpu")  # Ensure CPU-only processing for zero VRAM consumption
         self.labels_map = self._load_labels_map(labels_csv) if labels_csv else {}
         self.raw_dir = raw_dir or Path("data/raw")
+        self.stream_cleanup = stream_cleanup
+        self._raw_slug_cache: Dict[str, Path] = {}
+        self._raw_stem_cache: Dict[str, Path] = {}
+        self._cache_initialized = False
+
+    def _ensure_raw_cache(self) -> None:
+        if self._cache_initialized or not self.raw_dir.exists():
+            return
+        logger.info(f"Indexing raw Python files in {self.raw_dir} for instant O(1) fallback matching...")
+        for py_file in self.raw_dir.rglob("*.py"):
+            py_stem = py_file.stem.lower()
+            rel_slug = str(py_file.relative_to(self.raw_dir)).replace(os.sep, "_").replace(".py", "").lower()
+            self._raw_slug_cache[rel_slug] = py_file
+            if py_stem not in self._raw_stem_cache:
+                self._raw_stem_cache[py_stem] = py_file
+        self._cache_initialized = True
+        logger.info(f"Indexed {len(self._raw_slug_cache)} raw Python files into lookup cache.")
+
+    def cleanup_cpg_json_target(self, target_path: Path) -> int:
+        """
+        Deletes the raw Joern JSON file(s) or directory from data/cpg_json/
+        immediately after successful conversion to PyG binary tensor to prevent SSD exhaustion.
+        Returns the count of deleted files.
+        """
+        deleted_count = 0
+        try:
+            if target_path.is_file():
+                if target_path.exists():
+                    os.remove(target_path)
+                    deleted_count += 1
+                    logger.debug(f"Removed Joern JSON file: {target_path}")
+            elif target_path.is_dir():
+                for item in list(target_path.rglob("*")):
+                    if item.is_file() and not item.name.startswith(".") and item.name != ".gitkeep":
+                        try:
+                            os.remove(item)
+                            deleted_count += 1
+                        except OSError as e:
+                            logger.debug(f"Could not remove {item}: {e}")
+                try:
+                    shutil.rmtree(target_path)
+                except OSError as e:
+                    logger.debug(f"Could not rmtree {target_path}: {e}")
+        except Exception as e:
+            logger.warning(f"Error during streaming cleanup of {target_path}: {e}")
+        return deleted_count
 
     def _load_labels_map(self, labels_csv: Path) -> Dict[str, List[str]]:
         """
@@ -484,29 +536,23 @@ class CPGGraphConverter:
 
     def _find_matching_raw_python(self, slug: str) -> Optional[Path]:
         """
-        Locates the original Python source file in data/raw corresponding to a directory slug.
+        Locates the original Python source file in data/raw corresponding to a directory slug
+        in O(1) time using the precomputed in-memory cache.
         """
-        if not self.raw_dir.exists():
-            return None
+        self._ensure_raw_cache()
+        slug_clean = slug.replace(".py", "").lower()
+        if slug_clean in self._raw_slug_cache:
+            return self._raw_slug_cache[slug_clean]
 
-        # Clean slug to extract potential filename stems
-        slug_clean = slug.replace(".py", "")
+        for rel_slug, path in self._raw_slug_cache.items():
+            if slug_clean.endswith(rel_slug) or rel_slug.endswith(slug_clean):
+                return path
+
         slug_parts = [p.lower() for p in slug_clean.split("_") if p]
+        if slug_parts and slug_parts[-1] in self._raw_stem_cache:
+            return self._raw_stem_cache[slug_parts[-1]]
 
-        best_match: Optional[Path] = None
-        for py_file in self.raw_dir.rglob("*.py"):
-            py_stem = py_file.stem.lower()
-            rel_slug = str(py_file.relative_to(self.raw_dir)).replace(os.sep, "_").replace(".py", "").lower()
-
-            # Exact relative slug match
-            if rel_slug == slug_clean.lower() or slug_clean.lower().endswith(rel_slug):
-                return py_file
-
-            # Stem match on the last slug segment
-            if slug_parts and py_stem == slug_parts[-1]:
-                best_match = py_file
-
-        return best_match
+        return None
 
     def build_networkx_graph_from_target(self, target_path: Path, slug: str) -> nx.DiGraph:
         """
@@ -716,8 +762,10 @@ class CPGGraphConverter:
         for slug, target_path in tqdm(potential_targets, desc="Converting CPG to PyG"):
             out_pt_path = processed_dir / f"{slug}.pt"
 
-            if out_pt_path.exists():
+            if out_pt_path.exists() and out_pt_path.stat().st_size > 0:
                 stats["converted"] += 1
+                if self.stream_cleanup and target_path.exists():
+                    self.cleanup_cpg_json_target(target_path)
                 continue
 
             # Build unified NetworkX graph
@@ -740,7 +788,12 @@ class CPGGraphConverter:
 
             # Save tensor object to disk
             torch.save(pyg_data, out_pt_path)
-            stats["converted"] += 1
+
+            # Streaming cleanup: Immediately delete raw Joern JSON to conserve SSD storage
+            if out_pt_path.exists() and out_pt_path.stat().st_size > 0:
+                stats["converted"] += 1
+                if self.stream_cleanup:
+                    self.cleanup_cpg_json_target(target_path)
 
             manifest_entries.append({
                 "graph_id": slug,
@@ -798,6 +851,11 @@ def main():
         default=None,
         help="Limit number of graphs to convert (useful for testing)."
     )
+    parser.add_argument(
+        "--keep-json",
+        action="store_true",
+        help="Preserve raw Joern JSON files instead of deleting them dynamically (WARNING: high SSD usage)."
+    )
     args = parser.parse_args()
 
     cpg_dir = Path(args.cpg_dir).resolve()
@@ -807,8 +865,13 @@ def main():
 
     logger.info(f"Reading CPG graphs from: {cpg_dir}")
     logger.info(f"Writing PyG .pt files to: {processed_dir}")
+    logger.info(f"Streaming JSON cleanup enabled: {not args.keep_json}")
 
-    converter = CPGGraphConverter(labels_csv=labels_csv, raw_dir=raw_dir)
+    converter = CPGGraphConverter(
+        labels_csv=labels_csv,
+        raw_dir=raw_dir,
+        stream_cleanup=not args.keep_json
+    )
     stats = converter.process_all(
         cpg_json_dir=cpg_dir,
         processed_dir=processed_dir,

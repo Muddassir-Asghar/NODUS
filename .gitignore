@@ -84,3 +84,5 @@ data/labels/*
 *.log
 scratch/
 .system_generated/
+.smellcheck-cache/
+**/.smellcheck-cache/

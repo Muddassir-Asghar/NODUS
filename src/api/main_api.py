@@ -250,9 +250,8 @@ def run_gnn_inference(
             # 2. Semantic embeddings
             if state.embedder is not None:
                 codes = getattr(pyg_data, "node_codes", [""] * pyg_data.num_nodes)
-                types = getattr(pyg_data, "node_types", ["UNKNOWN"] * pyg_data.num_nodes)
-                corpus = [f"__{str(t).lower()}__ {c}" for t, c in zip(types, codes)]
-                sem_emb = state.embedder.transform(corpus)
+                codes = [str(c) if c is not None else "" for c in codes]
+                sem_emb = state.embedder.transform(codes)
                 x_full = torch.cat([x_struct, sem_emb], dim=-1).to(DEVICE)
             else:
                 # Pad to expected feature dim if embedder is unavailable
