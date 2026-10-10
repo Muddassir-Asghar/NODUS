@@ -1,24 +1,4 @@
 
----
-
-### Copy and Paste this Prompt to your Coding Agent:
-
-**Prompt:**
-
-> "You are an elite, expert-level AI Developer and Machine Learning Engineer. I am building my Data Science Final Year Project named **Nodus**, an Architecture-Aware Multi-Agent System for Repository-Level Refactoring.
-> We have successfully completed Phases 1 through 3 on a small proof-of-concept dataset. We are now executing **Phase 4: Large-Scale Custom Corpus Generation**. Because my machine is an RTX 5060 laptop with 8GB of VRAM and limited SSD storage, strict memory and storage management are absolute priorities.
-> I have attached a file called `instructions_phase4.md`. This file contains the precise architectural design and functional requirements to transition our pipeline from pre-packaged datasets to mining massive real-world repositories (like Django and NumPy) using automated static analysis oracles.
-> **Your execution rules are as follows:**
-> 1. Read the attached markdown file thoroughly.
-> 2. Write complete, production-ready Python/Bash code. **DO NOT** use lazy placeholders like `# TODO: implement logic here`. Write the actual logic for subprocess execution, CSV aggregation, and file deletion.
-> 3. Ensure all code includes proper error handling, especially for the static analysis tools (Radon, Pylint, Smellcheck) and file streaming (deleting JSONs to save SSD space).
-> 4. Output the code block by block, clearly stating the file path and name above each block (e.g., `src/data_prep/auto_oracle.py`).
-> 
-> 
-> Please acknowledge that you understand the context and storage constraints, and then provide the code for Phase 4."
-
----
-
 # Phase 4: Large-Scale Custom Corpus Generation & Pipeline Streaming
 
 ## Context
