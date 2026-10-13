@@ -164,7 +164,7 @@ if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
-@app.get("/", include_in_schema=False)
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
 async def serve_dashboard():
     """Serves the interactive NODUS refactoring dashboard."""
     index_file = STATIC_DIR / "index.html"
@@ -197,6 +197,139 @@ class AnalyzeResponse(BaseModel):
     error_message: Optional[str] = None
 
 
+class ApplyRefactorRequest(BaseModel):
+    file_path: str = Field(..., description="Target file path (e.g. 'samples/user_manager.py' or 'src/user_manager.py').")
+    source_code: str = Field(..., description="Refactored source code to write directly to disk.")
+    backup: Optional[bool] = Field(True, description="Whether to ensure an original backup is preserved.")
+
+
+class ApplyRefactorResponse(BaseModel):
+    success: bool
+    file_path: str
+    target_written_path: str
+    bytes_written: int
+    message: str
+
+
+class RevertFileRequest(BaseModel):
+    file_path: str = Field(..., description="Target file path to revert to original code.")
+    original_code: Optional[str] = Field(None, description="Optional original code to restore if available.")
+
+
+class RevertFileResponse(BaseModel):
+    success: bool
+    file_path: str
+    target_written_path: str
+    message: str
+
+
+@app.post("/apply-refactor", response_model=ApplyRefactorResponse)
+async def apply_refactor(req: ApplyRefactorRequest):
+    """
+    Implements refactored code changes directly into the respective file on disk.
+    Avoids requiring the user to download patches and manually apply them.
+    """
+    clean_path = req.file_path.strip().replace("\\", "/")
+    filename = Path(clean_path).name
+
+    targets_to_write: List[Path] = []
+    sample_file = PROJECT_ROOT / "samples" / filename
+    exact_file = PROJECT_ROOT / clean_path
+
+    if sample_file.exists():
+        targets_to_write.append(sample_file)
+    if exact_file.exists() and exact_file != sample_file:
+        targets_to_write.append(exact_file)
+
+    if not targets_to_write:
+        targets_to_write.append(sample_file)
+
+    try:
+        # Preserve original backup in samples - Copy if not already existing
+        if req.backup and sample_file.exists():
+            backup_dir = PROJECT_ROOT / "samples - Copy"
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            backup_file = backup_dir / filename
+            if not backup_file.exists():
+                backup_file.write_text(sample_file.read_text(encoding="utf-8"), encoding="utf-8")
+
+        for target in targets_to_write:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(req.source_code, encoding="utf-8")
+            logger.info(f"Refactored code implemented directly in file: {target}")
+
+        primary_target = targets_to_write[0]
+        rel_path = str(primary_target.relative_to(PROJECT_ROOT))
+
+        return ApplyRefactorResponse(
+            success=True,
+            file_path=req.file_path,
+            target_written_path=rel_path,
+            bytes_written=len(req.source_code.encode("utf-8")),
+            message=f"Changes successfully implemented in {rel_path}"
+        )
+    except Exception as e:
+        logger.error(f"Error implementing refactoring in file: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to implement changes in file: {str(e)}"
+        )
+
+
+@app.post("/revert-file", response_model=RevertFileResponse)
+async def revert_file(req: RevertFileRequest):
+    """
+    Reverts a file on disk back to its original smelly implementation.
+    """
+    clean_path = req.file_path.strip().replace("\\", "/")
+    filename = Path(clean_path).name
+
+    sample_file = PROJECT_ROOT / "samples" / filename
+    exact_file = PROJECT_ROOT / clean_path
+    backup_file = PROJECT_ROOT / "samples - Copy" / filename
+
+    targets_to_revert: List[Path] = []
+    if sample_file.exists():
+        targets_to_revert.append(sample_file)
+    if exact_file.exists() and exact_file != sample_file:
+        targets_to_revert.append(exact_file)
+    if not targets_to_revert:
+        targets_to_revert.append(sample_file)
+
+    content_to_restore = None
+    if req.original_code and req.original_code.strip():
+        content_to_restore = req.original_code
+    elif backup_file.exists():
+        content_to_restore = backup_file.read_text(encoding="utf-8")
+
+    if content_to_restore is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No backup or original code available to revert {filename}"
+        )
+
+    try:
+        for target in targets_to_revert:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content_to_restore, encoding="utf-8")
+            logger.info(f"Reverted file to original state: {target}")
+
+        primary_target = targets_to_revert[0]
+        rel_path = str(primary_target.relative_to(PROJECT_ROOT))
+        return RevertFileResponse(
+            success=True,
+            file_path=req.file_path,
+            target_written_path=rel_path,
+            message=f"Reverted {rel_path} back to original implementation."
+        )
+    except Exception as e:
+        logger.error(f"Error reverting file: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to revert file: {str(e)}"
+        )
+
+
 @app.get("/health", status_code=status.HTTP_200_OK)
 async def health_check():
     """System health check and Ollama connectivity status."""
@@ -219,6 +352,7 @@ def parse_code_to_cpg(source_code: str, file_name: str) -> nx.DiGraph:
     """
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_file = Path(temp_dir) / file_name
+        temp_file.parent.mkdir(parents=True, exist_ok=True)
         temp_file.write_text(source_code, encoding="utf-8")
         cpg_out_dir = Path(temp_dir) / "cpg_out"
 

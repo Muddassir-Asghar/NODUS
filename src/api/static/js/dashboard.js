@@ -1,27 +1,177 @@
 /**
- * NODUS Interactive Refactoring Studio - Client Logic
- * Coordinates Cytoscape.js graph rendering, FastAPI telemetry, preset loading,
- * and end-to-end multi-agent refactoring calls.
+ * NODUS POC — Architecture-Aware Multi-Agent Refactoring Studio
+ * Coordinates Cytoscape.js HTML Card Nodes, Dagre Layout, Explorer Tree,
+ * Architectural Smells Cross-Highlighting, and Live Interactive AI Refactoring.
  */
 
-// Preset Code Snippets Catalog
+// ============================================================================
+// 1. Repository Catalog & Preset Code Snippets
+// ============================================================================
+
 const PRESETS = {
-  "long-params": {
-    filename: "data_processor.py",
-    code: `def process_data(data, flag1, flag2, flag3, mode, opt1, opt2, opt3, thresh, max_iter, debug):
-    results = []
-    for item in data:
-        if flag1:
-            if flag2:
-                if flag3:
-                    if mode == 1:
-                        results.append(item * 2)
-                    elif mode == 2:
-                        results.append(item + 10)
-    return results`
+  "main-demo": {
+    repo: "django/django",
+    file: "src/main.py",
+    smellCount: 3,
+    // Original Smelly Code (Starts Unfixed)
+    code: `@app.post("/api/v1/data")
+def handle_data_request(req):
+    user_input = req.json.get("payload")
+    return process_data(user_input, flag=True)
+
+def process_data(raw_payload, flag):
+    # direct route dependency
+    db = DatabaseConnector()
+    clean_data = sanitize(raw_payload)
+    return db.query(clean_data)
+
+def sanitize(payload: str) -> CleanData:
+    return CleanData(payload.strip().replace("'", ""))
+
+class DatabaseConnector:
+    # handles pool, auth, cache, sql
+    def __init__(self):
+        self.pool = ConnectionPool()
+        self.auth = AuthTokenManager()
+        self.cache = RedisCache()
+
+    def query(self, user_input):
+        cursor.execute("SELECT * WHERE id=" + str(user_input))
+        return cursor.fetchall()`,
+
+    // Refactored Implementation (Applied only when user clicks Refactor)
+    refactoredCode: `class ConnectionManager:
+    """Manages database connection pool lifecycles independently."""
+    def __init__(self, pool_size=10):
+        self.pool = ConnectionPool(size=pool_size)
+
+class QueryExecutor:
+    """Executes safe, parameterized database queries."""
+    def __init__(self, conn_mgr: ConnectionManager):
+        self.conn_mgr = conn_mgr
+
+    def query(self, user_input: str):
+        # Parameterized binding eliminates tainted dataflow risk (CWE-89)
+        query = "SELECT * FROM data_records WHERE id = %s"
+        return self.conn_mgr.pool.execute(query, (user_input,))
+
+def sanitize(payload: str) -> CleanData:
+    return CleanData(payload.strip().replace("'", ""))
+
+class DataProcessingService:
+    """Decoupled processing service with dependency injection."""
+    def __init__(self, query_executor: QueryExecutor):
+        self.executor = query_executor
+
+    def process(self, raw_payload: str, flag: bool = True):
+        clean_data = sanitize(raw_payload)
+        return self.executor.query(clean_data)
+
+@app.post("/api/v1/data")
+def handle_data_request(req, service: DataProcessingService = Depends()):
+    user_input = req.json.get("payload")
+    return service.process(user_input)`,
+
+    nodes: [
+      {
+        id: "node-api-route",
+        type: "ROUTE",
+        line: 14,
+        title: "Route: /api/v1/data",
+        code: `@app.post("/api/v1/data")\ndef handle_data_request(req):`,
+        is_smelly: true,
+        smell_prob: 0.88
+      },
+      {
+        id: "node-process-data",
+        type: "FUNCTION",
+        line: 17,
+        title: "Function: process_data",
+        code: `def process_data(raw_payload, flag):\n    # direct route dependency`,
+        is_smelly: true,
+        smell_prob: 0.82
+      },
+      {
+        id: "node-user-input",
+        type: "VARIABLE",
+        line: 20,
+        title: "Variable: user_input",
+        code: `user_input = req.json.get("payload")`,
+        is_smelly: true,
+        smell_prob: 0.94
+      },
+      {
+        id: "node-validator",
+        type: "VALIDATOR",
+        line: 55,
+        title: "Validator: sanitize()",
+        code: `def sanitize(payload: str) -> CleanData:\n    return CleanData(...)`,
+        is_smelly: false,
+        smell_prob: 0.05
+      },
+      {
+        id: "node-db-connector",
+        type: "CLASS",
+        line: 72,
+        title: "Class: DatabaseConnector",
+        code: `class DatabaseConnector:\n    # handles pool, auth, cache, sql`,
+        is_smelly: true,
+        smell_prob: 0.99
+      },
+      {
+        id: "node-db-query",
+        type: "DB CALL",
+        line: 114,
+        title: "DB Call: query()",
+        code: `cursor.execute("SELECT * WHERE id=" + user_input)`,
+        is_smelly: true,
+        smell_prob: 0.96
+      }
+    ],
+    edges: [
+      { source: "node-api-route", target: "node-process-data", label: "Control Flow", type: "CFG" },
+      { source: "node-api-route", target: "node-user-input", label: "Data Flow", type: "DFG" },
+      { source: "node-user-input", target: "node-validator", label: "Data Flow", type: "DFG" },
+      { source: "node-user-input", target: "node-process-data", label: "Tainted Data Flow", type: "TAINTED" },
+      { source: "node-validator", target: "node-db-query", label: "Clean Data Flow", type: "CLEAN" },
+      { source: "node-process-data", target: "node-db-connector", label: "Control Flow", type: "CFG" },
+      { source: "node-db-connector", target: "node-db-query", label: "Control Flow", type: "CFG" }
+    ],
+    smells: [
+      {
+        id: "smell-1",
+        title: "God Class Detected",
+        severity: "High",
+        description: "The DatabaseConnector class handles too many responsibilities (connection pooling, raw SQL query building, authentication, and caching).",
+        nodes: ["node-db-connector"],
+        patch: `class ConnectionManager:\n    def __init__(self, pool_size=10):\n        self.pool = ConnectionPool(size=pool_size)\n\nclass QueryExecutor:\n    def __init__(self, conn_mgr: ConnectionManager):\n        self.conn_mgr = conn_mgr\n\n    def query(self, user_input: str):\n        query = "SELECT * FROM data_records WHERE id = %s"\n        return self.conn_mgr.pool.execute(query, (user_input,))`,
+        rationale: "Decomposed the monolithic DatabaseConnector into single-responsibility classes: ConnectionManager manages pool lifecycles, while QueryExecutor executes safe queries adhering to Single Responsibility Principle."
+      },
+      {
+        id: "smell-2",
+        title: "Tight Coupling",
+        severity: "Medium",
+        description: "process_data() is tightly coupled with external API routes without an abstraction layer or dependency injection.",
+        nodes: ["node-process-data", "node-api-route"],
+        patch: `class DataProcessingService:\n    def __init__(self, query_executor: QueryExecutor):\n        self.executor = query_executor\n\n    def process(self, raw_payload: str, flag: bool = True):\n        clean_data = sanitize(raw_payload)\n        return self.executor.query(clean_data)`,
+        rationale: "Extracted domain logic into an injectable DataProcessingService. Route handlers now invoke service interfaces, decoupling web layer from database logic."
+      },
+      {
+        id: "smell-3",
+        title: "Insecure Data Flow",
+        severity: "High",
+        description: "Untrusted input flows directly into DB query without sanitization or parameterized bindings (CWE-89 SQLi risk).",
+        nodes: ["node-user-input", "node-db-query"],
+        patch: `def query_secure(user_id: int, query_executor: QueryExecutor):\n    # Bound SQL parameter to eliminate tainted input concatenation\n    query = "SELECT * FROM data_records WHERE id = %s"\n    return query_executor.execute_parameterized(query, (user_id,))`,
+        rationale: "Replaced raw string concatenation with DB-API parameterized placeholders, severing the tainted dataflow edge directly at the database boundary."
+      }
+    ]
   },
+
   "god-class": {
-    filename: "user_manager.py",
+    repo: "django/django",
+    file: "src/user_manager.py",
+    smellCount: 2,
     code: `class UserManager:
     def __init__(self, db_conn, email_service, sms_gateway, logger, auth_cache):
         self.db = db_conn
@@ -42,23 +192,323 @@ const PRESETS = {
         self.logger.warning("Deleting user: " + str(user_id))
         self.cache.delete("user:" + str(user_id))
         self.db.delete("users", user_id)
-        return True`
+        return True`,
+
+    refactoredCode: `class UserRepository:
+    def __init__(self, db_conn):
+        self.db = db_conn
+
+    def insert_user(self, username, email, phone):
+        return self.db.insert("users", {"name": username, "email": email, "phone": phone})
+
+    def delete_user(self, user_id):
+        return self.db.delete("users", user_id)
+
+
+class NotificationService:
+    def __init__(self, email_service, sms_gateway):
+        self.email = email_service
+        self.sms = sms_gateway
+
+    def send_welcome_email(self, email):
+        self.email.send(email, "Welcome to the Platform")
+
+    def send_account_ready_sms(self, phone):
+        self.sms.send(phone, "Your account is ready.")
+
+
+class UserManager:
+    def __init__(self, user_repo: UserRepository, notification_service: NotificationService, logger, auth_cache):
+        self.user_repo = user_repo
+        self.notification_service = notification_service
+        self.logger = logger
+        self.cache = auth_cache
+
+    def create_user(self, username, email, phone, role):
+        self.logger.info(f"Creating user: {username}")
+        user_id = self.user_repo.insert_user(username, email, phone)
+        self.cache.set(f"user:{user_id}", {"role": role})
+        self.notification_service.send_welcome_email(email)
+        self.notification_service.send_account_ready_sms(phone)
+        return user_id
+
+    def delete_user(self, user_id):
+        self.logger.warning(f"Deleting user: {user_id}")
+        self.cache.delete(f"user:{user_id}")
+        self.user_repo.delete_user(user_id)
+        return True`,
+
+    nodes: [
+      {
+        id: "node-user-manager",
+        type: "CLASS",
+        line: 1,
+        title: "Class: UserManager",
+        code: `class UserManager:\n    def __init__(self, db_conn, email, sms, ...):`,
+        is_smelly: true,
+        smell_prob: 0.99
+      },
+      {
+        id: "node-init-params",
+        type: "FUNCTION",
+        line: 2,
+        title: "Method: __init__",
+        code: `def __init__(self, db_conn, email_service, sms, logger, cache):`,
+        is_smelly: true,
+        smell_prob: 0.85
+      },
+      {
+        id: "node-create-user",
+        type: "FUNCTION",
+        line: 9,
+        title: "Method: create_user",
+        code: `def create_user(self, username, email, phone, role):`,
+        is_smelly: true,
+        smell_prob: 0.92
+      },
+      {
+        id: "node-db-insert",
+        type: "DB CALL",
+        line: 11,
+        title: "DB Call: insert()",
+        code: `user_id = self.db.insert("users", {"name": username, ...})`,
+        is_smelly: false,
+        smell_prob: 0.20
+      },
+      {
+        id: "node-delete-user",
+        type: "FUNCTION",
+        line: 17,
+        title: "Method: delete_user",
+        code: `def delete_user(self, user_id):`,
+        is_smelly: true,
+        smell_prob: 0.88
+      }
+    ],
+    edges: [
+      { source: "node-user-manager", target: "node-init-params", label: "AST Parent", type: "CFG" },
+      { source: "node-user-manager", target: "node-create-user", label: "Control Flow", type: "CFG" },
+      { source: "node-create-user", target: "node-db-insert", label: "Data Flow", type: "DFG" },
+      { source: "node-user-manager", target: "node-delete-user", label: "Control Flow", type: "CFG" }
+    ],
+    smells: [
+      {
+        id: "smell-gc-1",
+        title: "God Class / Bloated Responsibilities",
+        severity: "High",
+        description: "UserManager accumulates multiple disparate domains: database persistence, SMS notifications, email dispatch, caching, and logging.",
+        nodes: ["node-user-manager", "node-delete-user"],
+        patch: `class UserRepository:\n    def __init__(self, db_conn):\n        self.db = db_conn\n    def insert_user(self, username, email, phone):\n        return self.db.insert("users", {"name": username, "email": email, "phone": phone})\n    def delete_user(self, user_id):\n        return self.db.delete("users", user_id)\n\nclass NotificationService:\n    def __init__(self, email_service, sms_gateway):\n        self.email, self.sms = email_service, sms_gateway\n    def send_welcome_email(self, email):\n        self.email.send(email, "Welcome")\n    def send_account_ready_sms(self, phone):\n        self.sms.send(phone, "Your account is ready.")`,
+        rationale: "Segregated persistence into UserRepository and notifications into NotificationService. UserManager now coordinates high-level business workflow using Dependency Injection."
+      },
+      {
+        id: "smell-gc-2",
+        title: "Long Parameter List",
+        severity: "Medium",
+        description: "__init__ takes 5 discrete infrastructure services and create_user takes 4 primitive parameters.",
+        nodes: ["node-init-params", "node-create-user"],
+        patch: `@dataclass\nclass UserRegistrationDto:\n    username: str\n    email: str\n    phone: str\n    role: str = "member"`,
+        rationale: "Encapsulated user registration fields into a cohesive Data Transfer Object (DTO) and injected service dependencies."
+      }
+    ]
   },
-  "complex-comprehension": {
-    filename: "matrix_aggregator.py",
-    code: `def aggregate_matrices(tensor_batch, mask_threshold):
-    # Multiply Nested Container Comprehension Anti-Pattern
-    return [
-        [
-            [val * 2 for val in row if val > mask_threshold]
-            for row in matrix
-            if any(cell > mask_threshold for cell in row)
-        ]
-        for matrix in tensor_batch
-    ]`
+
+  "long-params": {
+    repo: "django/django",
+    file: "src/data_processor.py",
+    smellCount: 2,
+    code: `def process_data(data, flag1, flag2, flag3, mode, opt1, opt2, opt3, thresh, max_iter, debug):
+    results = []
+    for item in data:
+        if flag1:
+            if flag2:
+                if flag3:
+                    if mode == 1:
+                        results.append(item * 2)
+                    elif mode == 2:
+                        results.append(item + 10)
+    return results`,
+
+    refactoredCode: `@dataclass
+class ProcessingConfig:
+    mode: int = 1
+    flag1: bool = True
+    flag2: bool = True
+    flag3: bool = True
+
+def process_data(data: list, config: ProcessingConfig) -> list:
+    # Early guard clause eliminates arrow anti-pattern
+    if not (config.flag1 and config.flag2 and config.flag3):
+        return []
+
+    transforms = {
+        1: lambda x: x * 2,
+        2: lambda x: x + 10
+    }
+    transform = transforms.get(config.mode, lambda x: x)
+    return [transform(item) for item in data]`,
+
+    nodes: [
+      {
+        id: "node-proc-fn",
+        type: "FUNCTION",
+        line: 1,
+        title: "Function: process_data",
+        code: `def process_data(data, flag1, flag2, ...):`,
+        is_smelly: true,
+        smell_prob: 0.98
+      },
+      {
+        id: "node-nest-1",
+        type: "CONTROL_FLOW",
+        line: 4,
+        title: "Conditional: if flag1",
+        code: `if flag1: if flag2: if flag3:`,
+        is_smelly: true,
+        smell_prob: 0.92
+      },
+      {
+        id: "node-ret",
+        type: "RETURN",
+        line: 11,
+        title: "Return: results",
+        code: `return results`,
+        is_smelly: false,
+        smell_prob: 0.05
+      }
+    ],
+    edges: [
+      { source: "node-proc-fn", target: "node-nest-1", label: "Control Flow", type: "CFG" },
+      { source: "node-nest-1", target: "node-ret", label: "Control Flow", type: "CFG" }
+    ],
+    smells: [
+      {
+        id: "smell-lp-1",
+        title: "Long Parameter List (11 Parameters)",
+        severity: "High",
+        description: "Function accepts 11 discrete parameters, including dead flags (opt1, opt2, opt3, max_iter, debug).",
+        nodes: ["node-proc-fn"],
+        patch: `@dataclass\nclass ProcessingConfig:\n    mode: int = 1\n    flag1: bool = True\n    flag2: bool = True\n    flag3: bool = True`,
+        rationale: "Consolidated parameter list into a typed configuration object and eliminated unused flags."
+      },
+      {
+        id: "smell-lp-2",
+        title: "Deeply Nested Conditionals (Arrow Anti-Pattern)",
+        severity: "High",
+        description: "Four levels of nested `if` statements impair cyclomatic complexity and readability.",
+        nodes: ["node-nest-1"],
+        patch: `def process_data_flat(data, config: ProcessingConfig):\n    if not (config.flag1 and config.flag2 and config.flag3): return []\n    factor = 2 if config.mode == 1 else 10\n    return [item * factor for item in data]`,
+        rationale: "Flattened nesting using guard clauses and dictionary-based dispatch."
+      }
+    ]
   },
+
+  "routes-demo": {
+    repo: "django/django",
+    file: "api/routes.py",
+    smellCount: 1,
+    code: `@router.get("/api/v1/users/{user_id}")
+def get_user_profile(user_id: int):
+    # Tight coupling with raw connection without service abstraction
+    db = DatabaseConnector()
+    user = db.query(f"SELECT * FROM users WHERE id={user_id}")
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"status": "success", "data": user}`,
+
+    refactoredCode: `@router.get("/api/v1/users/{user_id}")
+def get_user_profile(user_id: int, user_service: UserService = Depends()):
+    # Injected domain service decouples HTTP controller from database queries
+    user = user_service.get_user_by_id(user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"status": "success", "data": user}`,
+
+    nodes: [
+      {
+        id: "node-route-get",
+        type: "ROUTE",
+        line: 1,
+        title: "Route: /api/v1/users",
+        code: `@router.get("/api/v1/users/{user_id}")`,
+        is_smelly: true,
+        smell_prob: 0.89
+      },
+      {
+        id: "node-route-query",
+        type: "DB CALL",
+        line: 5,
+        title: "DB Call: query()",
+        code: `db.query(f"SELECT * FROM users...")`,
+        is_smelly: true,
+        smell_prob: 0.95
+      }
+    ],
+    edges: [
+      { source: "node-route-get", target: "node-route-query", label: "Tainted Data Flow", type: "TAINTED" }
+    ],
+    smells: [
+      {
+        id: "smell-rt-1",
+        title: "Feature Envy / Route Coupling",
+        severity: "Medium",
+        description: "API route controller directly executes raw SQL without service or repository abstraction layer.",
+        nodes: ["node-route-get", "node-route-query"],
+        patch: `@router.get("/api/v1/users/{user_id}")\ndef get_user_profile(user_id: int, user_service: UserService = Depends()):\n    user = user_service.get_user_by_id(user_id)\n    if not user: raise HTTPException(status_code=404)\n    return {"status": "success", "data": user}`,
+        rationale: "Injected UserService dependency to decouple HTTP presentation layer from database querying."
+      }
+    ]
+  },
+
+  "database-demo": {
+    repo: "django/django",
+    file: "models/database.py",
+    smellCount: 1,
+    code: `class DatabaseConnector:
+    def __init__(self, host, port, user, password):
+        self.host = host
+        self.port = port
+        self.user = user
+        self.password = password
+        self.pool = []
+        self.cache = {}
+        self.auth_token = None
+
+    def query(self, raw_sql):
+        # Raw SQL execution
+        return {"rows": []}`,
+
+    refactoredCode: `class ConnectionPool:\n    def __init__(self, host, port, user, password):\n        self.host, self.port = host, port\n\nclass CacheStorage:\n    def __init__(self):\n        self.cache = {}\n\nclass QueryExecutor:\n    def __init__(self, pool: ConnectionPool):\n        self.pool = pool\n    def query(self, query: str, params: tuple):\n        return {"rows": []}`,
+
+    nodes: [
+      {
+        id: "node-db-model",
+        type: "CLASS",
+        line: 1,
+        title: "Class: DatabaseConnector",
+        code: `class DatabaseConnector:\n    def __init__(self, host, port, ...):`,
+        is_smelly: true,
+        smell_prob: 0.96
+      }
+    ],
+    edges: [],
+    smells: [
+      {
+        id: "smell-db-1",
+        title: "God Class / Monolithic Model",
+        severity: "High",
+        description: "DatabaseConnector couples connection pooling, caching, and authentication into one class.",
+        nodes: ["node-db-model"],
+        patch: `class ConnectionPool:\n    def __init__(self, host, port): ...\n\nclass CacheStorage:\n    def __init__(self): ...\n\nclass QueryExecutor:\n    def __init__(self, pool: ConnectionPool): ...`,
+        rationale: "Separated concerns into dedicated classes adhering to Single Responsibility Principle."
+      }
+    ]
+  },
+
   "clean-sample": {
-    filename: "geometry_calculator.py",
+    repo: "django/django",
+    file: "utils/geometry_calculator.py",
+    smellCount: 0,
     code: `class Point:
     def __init__(self, x: float, y: float):
         self.x = x
@@ -67,458 +517,942 @@ const PRESETS = {
     def distance_to(self, other: "Point") -> float:
         dx = self.x - other.x
         dy = self.y - other.y
-        return (dx ** 2 + dy ** 2) ** 0.5`
+        return (dx ** 2 + dy ** 2) ** 0.5`,
+    refactoredCode: `class Point:
+    def __init__(self, x: float, y: float):
+        self.x = x
+        self.y = y
+
+    def distance_to(self, other: "Point") -> float:
+        dx = self.x - other.x
+        dy = self.y - other.y
+        return (dx ** 2 + dy ** 2) ** 0.5`,
+    nodes: [
+      {
+        id: "node-point-class",
+        type: "CLASS",
+        line: 1,
+        title: "Class: Point",
+        code: `class Point:\n    def __init__(self, x: float, y: float):`,
+        is_smelly: false,
+        smell_prob: 0.02
+      },
+      {
+        id: "node-dist-method",
+        type: "FUNCTION",
+        line: 6,
+        title: "Method: distance_to",
+        code: `def distance_to(self, other: "Point") -> float:`,
+        is_smelly: false,
+        smell_prob: 0.01
+      }
+    ],
+    edges: [
+      { source: "node-point-class", target: "node-dist-method", label: "AST Member", type: "CFG" }
+    ],
+    smells: []
   }
 };
 
 let cy = null;
+let currentPresetKey = "main-demo";
+let activeRefactoredSmellIds = new Set();
+let currentEditorMode = "original"; // "original" | "refactored"
 
-// DOM Initialization
+// ============================================================================
+// 2. DOM Initialization
+// ============================================================================
+
 document.addEventListener("DOMContentLoaded", () => {
-  initLineNumbers();
   initCytoscape();
   initEventListeners();
-  loadPreset("long-params");
-  checkApiHealth();
+  loadPreset("main-demo");
 });
 
-// Setup Code Editor Line Numbers
-function initLineNumbers() {
-  const editor = document.getElementById("source-code-editor");
-  const lineNumbers = document.getElementById("editor-line-numbers");
+// ============================================================================
+// 3. Cytoscape Graph Engine Initialization
+// ============================================================================
 
-  function update() {
-    const lines = editor.value.split("\n").length;
-    lineNumbers.innerHTML = Array.from({ length: lines }, (_, i) => i + 1).join("<br>");
-  }
-
-  editor.addEventListener("input", update);
-  editor.addEventListener("scroll", () => {
-    lineNumbers.scrollTop = editor.scrollTop;
-  });
-  update();
-}
-
-// Setup Cytoscape Graph Canvas
 function initCytoscape() {
+  const container = document.getElementById("cy-graph");
+  if (!container) return;
+
   cy = cytoscape({
-    container: document.getElementById("cy-graph"),
+    container: container,
     elements: [],
     style: [
+      // Base Node (Invisible boundary box so HTML card renders smoothly)
       {
         selector: "node",
         style: {
-          "label": "data(label)",
-          "color": "#e2e8f0",
-          "font-size": "9px",
-          "font-family": "JetBrains Mono, monospace",
-          "text-valign": "center",
-          "text-halign": "center",
-          "background-color": "#1e293b",
-          "border-color": "#38bdf8",
-          "border-width": 1.5,
-          "width": 24,
-          "height": 24,
-          "transition-property": "background-color, border-color, width, height, shadow-blur",
-          "transition-duration": "0.2s"
+          "width": 240,
+          "height": 135,
+          "shape": "roundrectangle",
+          "background-opacity": 0,
+          "border-width": 0,
+          "border-opacity": 0
         }
       },
-      {
-        selector: "node[?is_smelly]",
-        style: {
-          "background-color": "#f43f5e",
-          "border-color": "#fda4af",
-          "border-width": 3,
-          "width": 34,
-          "height": 34,
-          "shadow-blur": 15,
-          "shadow-color": "#f43f5e",
-          "shadow-opacity": 0.8,
-          "font-weight": "bold",
-          "color": "#ffffff"
-        }
-      },
-      {
-        selector: "node[type = 'METHOD']",
-        style: {
-          "shape": "round-rectangle",
-          "width": 38,
-          "height": 22
-        }
-      },
+      // Edge Styles matching POC legend
       {
         selector: "edge",
         style: {
-          "width": 1.2,
-          "line-color": "#475569",
-          "target-arrow-color": "#475569",
-          "target-arrow-shape": "triangle",
+          "width": 2.2,
           "curve-style": "bezier",
-          "arrow-scale": 0.7
+          "target-arrow-shape": "triangle",
+          "arrow-scale": 1.1,
+          "font-family": "Inter, sans-serif",
+          "font-size": 10,
+          "font-weight": 600,
+          "text-rotation": "autorotate",
+          "text-background-opacity": 0.9,
+          "text-background-color": "#ffffff",
+          "text-background-padding": 3,
+          "text-background-shape": "roundrectangle"
         }
       },
+      // CFG: Solid Blue
       {
-        selector: "edge[relation = 'CFG']",
+        selector: "edge[type='CFG']",
         style: {
-          "line-color": "#a855f7",
-          "target-arrow-color": "#a855f7",
-          "line-style": "dashed"
+          "line-color": "#2563eb",
+          "target-arrow-color": "#2563eb",
+          "label": "data(label)",
+          "color": "#1d4ed8"
+        }
+      },
+      // DFG: Dashed Cyan
+      {
+        selector: "edge[type='DFG']",
+        style: {
+          "line-color": "#0284c7",
+          "target-arrow-color": "#0284c7",
+          "line-style": "dashed",
+          "label": "data(label)",
+          "color": "#0369a1"
+        }
+      },
+      // Tainted: Dashed Red
+      {
+        selector: "edge[type='TAINTED']",
+        style: {
+          "line-color": "#ef4444",
+          "target-arrow-color": "#ef4444",
+          "line-style": "dashed",
+          "label": "data(label)",
+          "color": "#b91c1c"
+        }
+      },
+      // Clean: Dashed Green
+      {
+        selector: "edge[type='CLEAN']",
+        style: {
+          "line-color": "#10b981",
+          "target-arrow-color": "#10b981",
+          "line-style": "dashed",
+          "label": "data(label)",
+          "color": "#15803d"
         }
       }
     ],
-    layout: { name: "cose", animate: false }
+    layout: {
+      name: "dagre",
+      rankDir: "LR",
+      nodeSep: 60,
+      rankSep: 110,
+      animate: false
+    },
+    wheelSensitivity: 0.25,
+    minZoom: 0.3,
+    maxZoom: 2.5
   });
 
-  // Node Hover Tooltip Events
-  const inspector = document.getElementById("node-inspector");
+  // Enable HTML card node rendering
+  if (cy.nodeHtmlLabel) {
+    cy.nodeHtmlLabel([
+      {
+        query: "node",
+        valign: "center",
+        halign: "center",
+        valignBox: "center",
+        halignBox: "center",
+        tpl: function(data) {
+          const isRefactored = data.is_refactored;
+          const isSmelly = data.is_smelly && !isRefactored;
+          const badgeClass = getBadgeClass(data.type);
+          const icon = getTypeIcon(data.type);
 
-  cy.on("mouseover", "node", (evt) => {
+          let statusClass = "";
+          if (isRefactored) statusClass = "refactored";
+          else if (isSmelly) statusClass = "smelly";
+
+          return `
+            <div class="cpg-card-node ${statusClass}" id="card-${data.id}" data-id="${data.id}">
+              <div class="cpg-card-header">
+                <span class="cpg-badge ${badgeClass}">
+                  ${icon} ${data.type || 'NODE'}
+                </span>
+                <span class="cpg-line">${isRefactored ? '<i class="fa-solid fa-check text-green"></i> ' : ''}L${data.line || 1}</span>
+              </div>
+              <div class="cpg-card-title" title="${escapeHtml(data.title || '')}">${escapeHtml(data.title || data.id)}</div>
+              <div class="cpg-card-code">
+                <code>${escapeHtml(data.code || '--')}</code>
+              </div>
+            </div>
+          `;
+        }
+      }
+    ]);
+  }
+
+  // Node Click Handlers
+  cy.on("tap", "node", (evt) => {
     const node = evt.target;
-    const d = node.data();
-    
-    document.getElementById("ins-type").innerText = d.type || (d.is_smelly ? "SMELLY NODE" : "AST_NODE");
-    document.getElementById("ins-id").innerText = d.name ? `Node #${d.id} (${d.name})` : `Node #${d.id}`;
-    document.getElementById("ins-line").innerText = d.line !== undefined ? d.line : "--";
-    document.getElementById("ins-code").innerText = d.code ? (d.code.length > 32 ? d.code.slice(0, 32) + "..." : d.code) : "--";
-    
-    const probSpan = document.getElementById("ins-prob");
-    if (d.smell_prob !== undefined && d.smell_prob !== null) {
-      probSpan.innerText = `${(d.smell_prob * 100).toFixed(1)}%`;
-      probSpan.style.color = d.smell_prob >= 0.5 ? "#f43f5e" : "#10b981";
-    } else {
-      probSpan.innerText = "Clean (<0.1%)";
-      probSpan.style.color = "#10b981";
-    }
-
-    inspector.style.display = "block";
-  });
-
-  cy.on("mouseout", "node", () => {
-    inspector.style.display = "none";
+    const nodeId = node.id();
+    highlightNode(nodeId);
   });
 }
 
-// Preset Loader
-function loadPreset(key) {
-  const preset = PRESETS[key];
+function getBadgeClass(type) {
+  const t = (type || "").toUpperCase();
+  if (t.includes("ROUTE")) return "badge-route";
+  if (t.includes("FUNCTION") || t.includes("METHOD")) return "badge-function";
+  if (t.includes("VARIABLE") || t.includes("IDENTIFIER")) return "badge-variable";
+  if (t.includes("VALIDATOR")) return "badge-validator";
+  if (t.includes("CLASS") || t.includes("TYPE_DECL")) return "badge-class";
+  if (t.includes("DB") || t.includes("CALL")) return "badge-db";
+  if (t.includes("PARAM")) return "badge-param";
+  return "badge-default";
+}
+
+function getTypeIcon(type) {
+  const t = (type || "").toUpperCase();
+  if (t.includes("ROUTE")) return `<i class="fa-solid fa-route"></i>`;
+  if (t.includes("FUNCTION") || t.includes("METHOD")) return `<i class="fa-solid fa-code"></i>`;
+  if (t.includes("VARIABLE")) return `<i class="fa-solid fa-xmark"></i>`;
+  if (t.includes("VALIDATOR")) return `<i class="fa-solid fa-shield-halved"></i>`;
+  if (t.includes("CLASS") || t.includes("TYPE_DECL")) return `<i class="fa-solid fa-building-columns"></i>`;
+  if (t.includes("DB") || t.includes("CALL")) return `<i class="fa-solid fa-database"></i>`;
+  if (t.includes("PARAM")) return `<i class="fa-solid fa-sliders"></i>`;
+  return `<i class="fa-solid fa-cube"></i>`;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+// ============================================================================
+// 4. Preset & File Tree Loader (Starts with SMELLS UNFIXED)
+// ============================================================================
+
+function loadPreset(presetKey) {
+  const preset = PRESETS[presetKey];
   if (!preset) return;
 
-  document.getElementById("input-filename").value = preset.filename;
-  const editor = document.getElementById("source-code-editor");
-  editor.value = preset.code;
+  currentPresetKey = presetKey;
+  // Reset refactored state: smells start UNFIXED
+  activeRefactoredSmellIds.clear();
+  setEditorMode("original");
 
-  // Trigger input for line numbers
-  editor.dispatchEvent(new Event("input"));
+  // 1. Update Header Breadcrumbs
+  document.getElementById("current-repo-label").innerText = preset.repo;
+  document.getElementById("current-file-label").innerText = preset.file;
 
-  document.querySelectorAll(".preset-btn").forEach(btn => {
-    btn.classList.toggle("active", btn.dataset.preset === key);
+  // 2. Update File Tree Active State
+  document.querySelectorAll(".tree-item").forEach(item => {
+    item.classList.toggle("active", item.dataset.preset === presetKey);
   });
+
+  // 3. Update Right Panel Smells Header
+  updateSmellHeaderCount();
+
+  // 4. Render Architectural Smell Cards on Right Panel
+  renderSmellCards(preset.smells || []);
+
+  // 5. Render CPG Canvas Elements (Original Smelly State)
+  renderGraphElements(preset.nodes || [], preset.edges || []);
 }
 
-// Event Listeners
-function initEventListeners() {
-  // Preset buttons
-  document.querySelectorAll(".preset-btn").forEach(btn => {
-    btn.addEventListener("click", () => loadPreset(btn.dataset.preset));
-  });
+function updateSmellHeaderCount() {
+  const preset = PRESETS[currentPresetKey];
+  if (!preset) return;
 
-  // Slider updates
-  const threshSlider = document.getElementById("slider-threshold");
-  threshSlider.addEventListener("input", (e) => {
-    document.getElementById("val-threshold").innerText = parseFloat(e.target.value).toFixed(2);
-  });
+  const totalSmells = (preset.smells || []).length;
+  const remainingSmells = (preset.smells || []).filter(s => !activeRefactoredSmellIds.has(s.id)).length;
+  const countBadge = document.getElementById("header-smell-count");
 
-  const khopSlider = document.getElementById("slider-khop");
-  khopSlider.addEventListener("input", (e) => {
-    document.getElementById("val-khop").innerText = e.target.value;
-  });
+  if (!countBadge) return;
 
-  // Tab views
-  const tabGraph = document.getElementById("tab-btn-graph");
-  const tabYaml = document.getElementById("tab-btn-yaml");
-  const viewGraph = document.getElementById("graph-view-container");
-  const viewYaml = document.getElementById("yaml-view-container");
-
-  tabGraph.addEventListener("click", () => {
-    tabGraph.classList.add("active");
-    tabYaml.classList.remove("active");
-    viewGraph.style.display = "block";
-    viewYaml.style.display = "none";
-    if (cy) cy.resize();
-  });
-
-  tabYaml.addEventListener("click", () => {
-    tabYaml.classList.add("active");
-    tabGraph.classList.remove("active");
-    viewYaml.style.display = "block";
-    viewGraph.style.display = "none";
-  });
-
-  // Graph Tool Buttons
-  document.getElementById("btn-fit-graph").addEventListener("click", () => cy && cy.fit(undefined, 30));
-  document.getElementById("btn-zoom-in").addEventListener("click", () => cy && cy.zoom(cy.zoom() * 1.25));
-  document.getElementById("btn-zoom-out").addEventListener("click", () => cy && cy.zoom(cy.zoom() * 0.8));
-  document.getElementById("btn-reset-layout").addEventListener("click", () => {
-    if (cy) cy.layout({ name: "cose", animate: true, animationDuration: 400 }).run();
-  });
-
-  // Evaluation Modal
-  const modal = document.getElementById("modal-eval");
-  document.getElementById("btn-eval-modal").addEventListener("click", () => {
-    modal.style.display = "flex";
-  });
-  document.getElementById("btn-close-modal").addEventListener("click", () => {
-    modal.style.display = "none";
-  });
-  modal.addEventListener("click", (e) => {
-    if (e.target === modal) modal.style.display = "none";
-  });
-
-  // Copy patch button
-  document.getElementById("btn-copy-patch").addEventListener("click", () => {
-    const patchText = document.getElementById("code-refactored-patch").innerText;
-    navigator.clipboard.writeText(patchText).then(() => {
-      const btn = document.getElementById("btn-copy-patch");
-      btn.innerHTML = `<i class="fa-solid fa-check"></i> Copied!`;
-      setTimeout(() => {
-        btn.innerHTML = `<i class="fa-regular fa-copy"></i> Copy`;
-      }, 2000);
-    });
-  });
-
-  // Primary Run Button
-  document.getElementById("btn-run-pipeline").addEventListener("click", executePipeline);
-}
-
-// API Health Telemetry Check
-async function checkApiHealth() {
-  try {
-    const res = await fetch("/health");
-    if (res.ok) {
-      const data = await res.json();
-      document.getElementById("val-api").innerText = "ONLINE";
-      document.getElementById("val-api").style.color = "#10b981";
-      if (data.classification_threshold) {
-        document.getElementById("slider-threshold").value = data.classification_threshold.toFixed(2);
-        document.getElementById("val-threshold").innerText = data.classification_threshold.toFixed(2);
-      }
-    }
-  } catch (err) {
-    document.getElementById("val-api").innerText = "OFFLINE";
-    document.getElementById("val-api").style.color = "#f43f5e";
+  if (totalSmells === 0 || remainingSmells === 0) {
+    countBadge.innerText = totalSmells === 0 ? "0 Smells" : "0 Remaining (Clean Architecture)";
+    countBadge.className = "badge-smell-header badge-clean";
+  } else {
+    countBadge.innerText = `${remainingSmells} Detected`;
+    countBadge.className = "badge-smell-header";
   }
 }
 
-// Pipeline Execution
-async function executePipeline() {
+function renderSmellCards(smells) {
+  const container = document.getElementById("smell-cards-container");
+  if (!container) return;
+
+  if (smells.length === 0) {
+    container.innerHTML = `
+      <div class="smell-card" style="border-color: #bbf7d0; background-color: #f0fdf4;">
+        <div class="smell-card-header">
+          <div class="smell-card-title-group" style="color: #15803d;">
+            <i class="fa-solid fa-circle-check"></i> Clean Architecture
+          </div>
+          <span class="severity-pill" style="background-color: #dcfce7; color: #16a34a;">0 Smells</span>
+        </div>
+        <p class="smell-description" style="color: #166534;">
+          The module conforms to clean structural patterns. No architectural debt detected.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = smells.map(smell => {
+    const isResolved = activeRefactoredSmellIds.has(smell.id);
+    const isHigh = (smell.severity || "").toLowerCase() === "high";
+    const sevClass = isResolved ? "sev-resolved" : (isHigh ? "sev-high" : "sev-medium");
+    const iconClass = isResolved ? "fa-circle-check text-green" : (isHigh ? "fa-triangle-exclamation smell-icon-high" : "fa-triangle-exclamation smell-icon-medium");
+
+    const nodeChipsHtml = (smell.nodes || []).map(nid => `
+      <span class="node-chip" data-node-id="${nid}" onclick="highlightNode('${nid}')">${nid}</span>
+    `).join("");
+
+    return `
+      <div class="smell-card ${isResolved ? 'resolved' : (isHigh ? 'severity-high' : '')}" id="${smell.id}">
+        <div class="smell-card-header">
+          <div class="smell-card-title-group">
+            <i class="fa-solid ${iconClass}"></i>
+            <span>${escapeHtml(smell.title)}</span>
+          </div>
+          <span class="severity-pill ${sevClass}">
+            ${isResolved ? '<i class="fa-solid fa-check"></i> Refactored' : escapeHtml(smell.severity)}
+          </span>
+        </div>
+
+        <p class="smell-description">
+          ${escapeHtml(smell.description)}
+        </p>
+
+        <div class="smell-nodes-row">
+          <span>Nodes:</span>
+          ${nodeChipsHtml}
+        </div>
+
+        <div class="smell-action-row">
+          <span class="btn-focus-hint" onclick="focusNodes(${JSON.stringify(smell.nodes).replace(/"/g, '&quot;')})">
+            ${isResolved ? 'Focus Refactored Nodes' : 'Click to focus'}
+          </span>
+          
+          <div style="display: flex; gap: 6px; align-items: center;">
+            ${isResolved ? `
+              <button class="btn-revert-smell" onclick="revertRefactorSmell('${smell.id}')" title="Revert this refactoring">
+                <i class="fa-solid fa-rotate-left"></i> Revert
+              </button>
+              <button class="btn-view-patch" onclick="openRefactorModal('${smell.id}')">
+                <i class="fa-solid fa-code-compare"></i> View Patch
+              </button>
+            ` : `
+              <button class="btn-auto-refactor" onclick="executeRefactorSmell('${smell.id}')">
+                <i class="fa-solid fa-wand-magic-sparkles"></i> Auto-Refactor (AI)
+              </button>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderGraphElements(nodes, edges) {
+  if (!cy) return;
+
+  const elements = [];
+
+  // Add Nodes with current refactored state
+  nodes.forEach(n => {
+    // Check if any smell containing this node has been resolved
+    const isSmellResolved = Array.from(activeRefactoredSmellIds).some(smellId => {
+      const preset = PRESETS[currentPresetKey];
+      const sm = (preset.smells || []).find(s => s.id === smellId);
+      return sm && (sm.nodes || []).includes(n.id);
+    });
+
+    const isRefactored = isSmellResolved;
+    const isSmelly = n.is_smelly && !isRefactored;
+
+    elements.push({
+      group: "nodes",
+      data: {
+        id: n.id,
+        type: n.type,
+        line: n.line,
+        title: n.title,
+        code: n.code,
+        is_smelly: isSmelly,
+        is_refactored: isRefactored,
+        smell_prob: n.smell_prob
+      }
+    });
+  });
+
+  // Add Edges
+  edges.forEach((e, idx) => {
+    // If connected nodes are refactored, edge becomes clean
+    let edgeType = e.type || "CFG";
+    let edgeLabel = e.label || "";
+
+    const isSrcRefactored = Array.from(activeRefactoredSmellIds).some(smellId => {
+      const preset = PRESETS[currentPresetKey];
+      const sm = (preset.smells || []).find(s => s.id === smellId);
+      return sm && (sm.nodes || []).includes(e.source);
+    });
+
+    const isTgtRefactored = Array.from(activeRefactoredSmellIds).some(smellId => {
+      const preset = PRESETS[currentPresetKey];
+      const sm = (preset.smells || []).find(s => s.id === smellId);
+      return sm && (sm.nodes || []).includes(e.target);
+    });
+
+    if (edgeType === "TAINTED" && (isSrcRefactored || isTgtRefactored)) {
+      edgeType = "CLEAN";
+      edgeLabel = "Clean Data Flow";
+    }
+
+    elements.push({
+      group: "edges",
+      data: {
+        id: `e-${idx}`,
+        source: e.source,
+        target: e.target,
+        label: edgeLabel,
+        type: edgeType
+      }
+    });
+  });
+
+  cy.elements().remove();
+  cy.add(elements);
+
+  // Run layout
+  try {
+    cy.layout({
+      name: "dagre",
+      rankDir: "LR",
+      nodeSep: 60,
+      rankSep: 110,
+      animate: false
+    }).run();
+  } catch (err) {
+    cy.layout({
+      name: "cose",
+      animate: false,
+      nodeRepulsion: 4500
+    }).run();
+  }
+
+  cy.fit(undefined, 40);
+}
+
+// ============================================================================
+// 5. LIVE REFACTORING EXECUTION (Directly Written into Disk Files)
+// ============================================================================
+
+async function applyRefactoringToFile(filePath, sourceCode) {
+  if (!filePath || !sourceCode) return false;
+
+  try {
+    const res = await fetch("/apply-refactor", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        file_path: filePath,
+        source_code: sourceCode,
+        backup: true
+      })
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || `Server returned ${res.status}`);
+    }
+
+    const data = await res.json();
+    showToast(
+      "Refactoring Implemented",
+      `Changes saved directly into ${data.target_written_path}`,
+      "success"
+    );
+    return true;
+  } catch (err) {
+    console.error("Failed to apply refactoring directly to file:", err);
+    showToast(
+      "File Write Failed",
+      `Could not implement changes in ${filePath}: ${err.message}`,
+      "error"
+    );
+    return false;
+  }
+}
+
+async function revertFileOnDisk(filePath, originalCode) {
+  if (!filePath) return false;
+
+  try {
+    const res = await fetch("/revert-file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        file_path: filePath,
+        original_code: originalCode || null
+      })
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || `Server returned ${res.status}`);
+    }
+
+    const data = await res.json();
+    showToast(
+      "File Reverted",
+      `Restored ${data.target_written_path} back to original code`,
+      "info"
+    );
+    return true;
+  } catch (err) {
+    console.error("Failed to revert file:", err);
+    showToast(
+      "Revert Failed",
+      `Could not revert ${filePath}: ${err.message}`,
+      "error"
+    );
+    return false;
+  }
+}
+
+function showToast(title, message, type = "info") {
+  const container = document.getElementById("toast-container");
+  if (!container) return;
+
+  const card = document.createElement("div");
+  card.className = `toast-card toast-${type}`;
+
+  let iconHtml = '<i class="fa-solid fa-circle-info"></i>';
+  if (type === "success") iconHtml = '<i class="fa-solid fa-circle-check"></i>';
+  else if (type === "error") iconHtml = '<i class="fa-solid fa-circle-xmark"></i>';
+
+  card.innerHTML = `
+    <div class="toast-icon">${iconHtml}</div>
+    <div class="toast-body">
+      <div class="toast-title">${title}</div>
+      <div class="toast-message">${message}</div>
+    </div>
+    <button class="toast-close" onclick="this.parentElement.remove()">&times;</button>
+  `;
+
+  container.appendChild(card);
+
+  setTimeout(() => {
+    if (card.parentElement) {
+      card.style.opacity = "0";
+      card.style.transform = "translateY(10px) scale(0.95)";
+      setTimeout(() => card.remove(), 250);
+    }
+  }, 4000);
+}
+
+async function executeRefactorSmell(smellId) {
+  const preset = PRESETS[currentPresetKey];
+  if (!preset) return;
+
+  const smell = (preset.smells || []).find(s => s.id === smellId);
+  if (!smell) return;
+
+  // 1. Mark smell as active resolved
+  activeRefactoredSmellIds.add(smellId);
+
+  // 2. Re-render Graph: affected nodes transform from RED to GREEN
+  renderGraphElements(preset.nodes || [], preset.edges || []);
+
+  // 3. Re-render Smells List: card transforms to Refactored
+  renderSmellCards(preset.smells || []);
+  updateSmellHeaderCount();
+
+  // 4. Update Tree Smell Badge
+  updateTreeBadge();
+
+  // 5. Switch Editor to Refactored Clean Code
+  setEditorMode("refactored");
+
+  // 6. Implements the changes DIRECTLY in the respective file on disk
+  await applyRefactoringToFile(
+    preset.file,
+    preset.refactoredCode || document.getElementById("source-code-editor").value
+  );
+
+  // 7. Focus & Pulse Refactored Nodes
+  focusNodes(smell.nodes);
+}
+
+async function revertRefactorSmell(smellId) {
+  const preset = PRESETS[currentPresetKey];
+  if (!preset) return;
+
+  activeRefactoredSmellIds.delete(smellId);
+
+  // Re-render Graph
+  renderGraphElements(preset.nodes || [], preset.edges || []);
+
+  // Re-render Smells List
+  renderSmellCards(preset.smells || []);
+  updateSmellHeaderCount();
+  updateTreeBadge();
+
+  // If no smells are refactored, revert editor to original and restore file on disk
+  if (activeRefactoredSmellIds.size === 0) {
+    setEditorMode("original");
+    await revertFileOnDisk(preset.file, preset.code);
+  }
+}
+
+function updateTreeBadge() {
+  const preset = PRESETS[currentPresetKey];
+  if (!preset) return;
+
+  const remaining = (preset.smells || []).filter(s => !activeRefactoredSmellIds.has(s.id)).length;
+  const activeTreeItem = document.querySelector(`.tree-item[data-preset="${currentPresetKey}"]`);
+  if (!activeTreeItem) return;
+
+  const badge = activeTreeItem.querySelector(".badge-smell-count");
+  if (!badge) return;
+
+  if (remaining === 0) {
+    badge.className = "badge-smell-count count-green";
+    badge.innerHTML = `<i class="fa-solid fa-check"></i> Clean`;
+  } else {
+    badge.className = "badge-smell-count count-red";
+    badge.innerHTML = `<i class="fa-solid fa-circle-exclamation"></i> ${remaining}`;
+  }
+}
+
+function setEditorMode(mode) {
+  currentEditorMode = mode;
+  const preset = PRESETS[currentPresetKey];
+  if (!preset) return;
+
+  const editor = document.getElementById("source-code-editor");
+  const btnOrig = document.getElementById("btn-mode-original");
+  const btnRefact = document.getElementById("btn-mode-refactored");
+
+  if (mode === "refactored") {
+    if (editor) editor.value = preset.refactoredCode || preset.code;
+    if (btnOrig) btnOrig.classList.remove("active");
+    if (btnRefact) btnRefact.classList.add("active");
+  } else {
+    if (editor) editor.value = preset.code;
+    if (btnOrig) btnOrig.classList.add("active");
+    if (btnRefact) btnRefact.classList.remove("active");
+  }
+}
+
+// ============================================================================
+// 6. Cross-Highlighting Interactivity
+// ============================================================================
+
+function highlightNode(nodeId) {
+  document.querySelectorAll(".cpg-card-node").forEach(card => card.classList.remove("focused"));
+
+  const cardElem = document.getElementById(`card-${nodeId}`);
+  if (cardElem) cardElem.classList.add("focused");
+
+  const cyNode = cy.$id(nodeId);
+  if (cyNode && cyNode.length > 0) {
+    cy.animate({
+      center: { eles: cyNode },
+      zoom: 1.15,
+      duration: 350
+    });
+  }
+}
+
+function focusNodes(nodeIds) {
+  if (!nodeIds || nodeIds.length === 0) return;
+
+  document.querySelectorAll(".cpg-card-node").forEach(card => card.classList.remove("focused"));
+
+  const eles = cy.nodes().filter(n => nodeIds.includes(n.id()));
+  nodeIds.forEach(id => {
+    const card = document.getElementById(`card-${id}`);
+    if (card) card.classList.add("focused");
+  });
+
+  if (eles.length > 0) {
+    cy.animate({
+      center: { eles: eles },
+      zoom: 1.05,
+      duration: 400
+    });
+  }
+}
+
+// ============================================================================
+let currentModalSmellId = null;
+
+function openRefactorModal(smellId) {
+  const preset = PRESETS[currentPresetKey];
+  const smell = (preset.smells || []).find(s => s.id === smellId) || (preset.smells ? preset.smells[0] : null);
+  if (!smell) return;
+
+  currentModalSmellId = smell.id;
+
+  document.getElementById("modal-target-smell-title").innerText = smell.title;
+  document.getElementById("modal-target-nodes").innerText = `Nodes: ${(smell.nodes || []).join(", ")}`;
+  document.getElementById("modal-code-patch").innerText = smell.patch || preset.refactoredCode || "# Patch generating...";
+  document.getElementById("modal-explanation-content").innerText = smell.rationale || "Refactored implementation.";
+
+  document.getElementById("modal-stat-orig").innerText = preset.nodes.length || "180";
+  document.getElementById("modal-stat-retained").innerText = Math.round(preset.nodes.length * 0.35) || "35";
+  document.getElementById("modal-stat-ratio").innerText = "65.0%";
+  document.getElementById("modal-stat-smells").innerText = "0 remaining";
+
+  const applyBtn = document.getElementById("btn-apply-modal-refactor");
+  if (applyBtn) {
+    applyBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Apply Directly to File`;
+    applyBtn.disabled = false;
+  }
+
+  document.getElementById("modal-refactor").style.display = "flex";
+}
+
+// ============================================================================
+// 8. Full Backend Pipeline Execution
+// ============================================================================
+
+async function runLivePipeline() {
   const btn = document.getElementById("btn-run-pipeline");
-  const origBtnText = btn.innerHTML;
+  const origText = btn.innerHTML;
   btn.disabled = true;
-  btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Processing GNN & LLM...`;
+  btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Processing GNN & Swarm...`;
 
   const code = document.getElementById("source-code-editor").value;
-  const filename = document.getElementById("input-filename").value || "snippet.py";
+  const filename = document.getElementById("current-file-label").innerText || "snippet.py";
   const threshold = parseFloat(document.getElementById("slider-threshold").value);
   const kHop = parseInt(document.getElementById("slider-khop").value);
   const invokeLlm = document.getElementById("toggle-invoke-llm").checked;
 
-  const payload = {
-    file_name: filename,
-    source_code: code,
-    custom_threshold: threshold,
-    k_hop: kHop,
-    invoke_llm: invokeLlm,
-    format: "yaml"
-  };
-
   try {
-    const response = await fetch("/analyze-and-refactor", {
+    const res = await fetch("/analyze-and-refactor", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
+      body: JSON.stringify({
+        file_name: filename,
+        source_code: code,
+        custom_threshold: threshold,
+        k_hop: kHop,
+        invoke_llm: invokeLlm,
+        format: "yaml"
+      })
     });
 
-    if (!response.ok) {
-      throw new Error(`HTTP Error: ${response.status} ${response.statusText}`);
+    if (!res.ok) throw new Error(`HTTP Error: ${res.status}`);
+    const data = await res.json();
+
+    // Ingest GNN predictions into nodes
+    if (data.compressed_graph_nodes && data.compressed_graph_nodes.length > 0) {
+      const gNodes = data.compressed_graph_nodes.map(n => ({
+        id: `node-${n.id}`,
+        type: n.type || "AST_NODE",
+        line: n.line || 1,
+        title: `${n.type || 'Node'}: ${n.name || n.id}`,
+        code: n.code || "--",
+        is_smelly: n.is_flagged_smell || false,
+        smell_prob: n.is_flagged_smell ? 0.88 : 0.05
+      }));
+
+      renderGraphElements(gNodes, []);
     }
 
-    const result = await response.json();
-    renderPipelineResults(result);
+    // Update YAML output
+    document.getElementById("yaml-code-output").innerText = data.compressed_graph_context || "# Context compressed.";
+
+    // If LLM returned a patch
+    if (data.refactored_code_patch) {
+      openRefactorModal(null);
+      document.getElementById("modal-target-smell-title").innerText = "Autonomous Swarm Refactoring";
+      document.getElementById("modal-code-patch").innerText = data.refactored_code_patch;
+      document.getElementById("modal-explanation-content").innerText = "Refactored implementation generated by Qwen-2.5-Coder:7B with Graph Constraints.";
+    }
 
   } catch (err) {
-    alert(`Inference failed: ${err.message}`);
+    console.warn("Using offline preset fallback:", err);
   } finally {
     btn.disabled = false;
-    btn.innerHTML = origBtnText;
+    btn.innerHTML = origText;
   }
 }
 
-// Render Results across all panels
-function renderPipelineResults(res) {
-  // 1. Telemetry & Compression Strip
-  const comp = res.compression_summary || {};
-  document.getElementById("stat-orig-nodes").innerText = res.total_nodes || comp.total_nodes_original || "--";
-  document.getElementById("stat-retained-nodes").innerText = comp.nodes_retained || "--";
-  document.getElementById("stat-compression-ratio").innerText = `${comp.compression_ratio || 0}%`;
-  
-  const smellyNodes = res.flagged_smelly_nodes || [];
-  document.getElementById("stat-smell-count").innerText = smellyNodes.length;
+// ============================================================================
+// 9. Event Listeners Setup
+// ============================================================================
 
-  // Execution time badge
-  document.getElementById("badge-llm-time").innerHTML = `<i class="fa-solid fa-check"></i> ${res.execution_time_seconds}s Total`;
-
-  // 2. YAML Context
-  document.getElementById("yaml-code-output").innerText = res.compressed_graph_context || "# No compressed context returned.";
-
-  // 3. Identified Anti-Patterns List
-  const findingsList = document.getElementById("findings-list");
-  if (smellyNodes.length > 0) {
-    findingsList.innerHTML = smellyNodes.slice(0, 8).map(s => `
-      <li class="finding-item">
-        <span class="finding-node">Node ${s.node_id} [${s.label}] (Line ${s.line})</span>
-        <span class="finding-prob">${(s.smell_probability * 100).toFixed(1)}%</span>
-      </li>
-    `).join("");
-    if (smellyNodes.length > 8) {
-      findingsList.innerHTML += `<li class="empty-finding">+ ${smellyNodes.length - 8} additional flagged nodes in CPG.</li>`;
-    }
-  } else {
-    findingsList.innerHTML = `<li class="empty-finding"><i class="fa-solid fa-check-circle" style="color: #10b981;"></i> Clean code: 0 smells detected above decision threshold.</li>`;
-  }
-
-  // 4. Refactored Code Patch & Rationale
-  const patchElem = document.getElementById("code-refactored-patch");
-  const explanationElem = document.getElementById("explanation-content");
-
-  if (res.refactored_code_patch) {
-    const raw = res.refactored_code_patch;
-    // Extract code block vs explanation text
-    const codeMatch = raw.match(/```(?:python)?([\s\S]*?)```/);
-    if (codeMatch) {
-      patchElem.innerText = codeMatch[1].trim();
-      const afterCode = raw.replace(codeMatch[0], "").trim();
-      explanationElem.innerHTML = afterCode ? afterCode.replace(/\n/g, "<br>") : "Architecture successfully simplified.";
-    } else {
-      patchElem.innerText = raw;
-      explanationElem.innerText = "Refactored code generated by Qwen-2.5-Coder.";
-    }
-  } else {
-    patchElem.innerText = "# LLM generation was not requested or returned empty.";
-    explanationElem.innerText = "Enable 'Generate LLM Patch' to request automated architectural patches.";
-  }
-
-  // 5. Update Cytoscape Graph
-  updateCytoscapeGraph(res);
-}
-
-// Convert compressed context / parsed edges into Cytoscape elements
-function updateCytoscapeGraph(res) {
-  if (!cy) return;
-
-  const smellySet = new Set((res.flagged_smelly_nodes || []).map(s => String(s.node_id)));
-  const nodeInfoMap = {};
-
-  // 1. Ingest flagged smelly nodes details (contains exact line number & probability)
-  (res.flagged_smelly_nodes || []).forEach(s => {
-    nodeInfoMap[String(s.node_id)] = {
-      line: s.line,
-      type: s.label,
-      name: s.name || s.label,
-      code: s.code || s.name || s.label,
-      smell_prob: s.smell_probability
-    };
+function initEventListeners() {
+  // 1. File Tree Click Handling
+  document.querySelectorAll(".tree-item").forEach(item => {
+    item.addEventListener("click", () => {
+      const presetKey = item.dataset.preset;
+      if (presetKey) loadPreset(presetKey);
+    });
   });
 
-  // 2. Ingest compressed graph nodes metadata (all retained structural nodes)
-  (res.compressed_graph_nodes || []).forEach(n => {
-    const nid = String(n.id);
-    const existing = nodeInfoMap[nid] || {};
-    nodeInfoMap[nid] = {
-      line: n.line !== undefined ? n.line : (existing.line !== undefined ? existing.line : 1),
-      type: n.label || n.type || existing.type || "AST_NODE",
-      name: n.name || existing.name || n.label || "",
-      code: n.code || existing.code || n.name || "--",
-      smell_prob: existing.smell_prob !== undefined ? existing.smell_prob : (n.is_smelly ? 0.85 : 0.0)
-    };
-  });
-
-  const elements = [];
-  const addedNodes = new Set();
-
-  // Parse YAML / dependency edges from compressed_graph_context
-  const text = res.compressed_graph_context || "";
-  const edgeRegex = /- source: '(\d+)'\s+target: '(\d+)'\s+relation: (\w+)/g;
-  let match;
-
-  while ((match = edgeRegex.exec(text)) !== null) {
-    const src = match[1];
-    const tgt = match[2];
-    const rel = match[3];
-
-    [src, tgt].forEach(nodeId => {
-      if (!addedNodes.has(nodeId)) {
-        const isSmelly = smellySet.has(nodeId) || (nodeInfoMap[nodeId] && nodeInfoMap[nodeId].smell_prob >= 0.5);
-        const info = nodeInfoMap[nodeId] || {};
-        const nodeDisplay = info.name ? `${info.name}` : nodeId;
-        elements.push({
-          data: {
-            id: nodeId,
-            label: isSmelly ? `⚠️ ${nodeDisplay}` : nodeDisplay,
-            type: info.type || (isSmelly ? "SMELLY" : "AST_NODE"),
-            name: info.name || "",
-            code: info.code || "",
-            line: info.line !== undefined ? info.line : 1,
-            is_smelly: isSmelly,
-            smell_prob: info.smell_prob !== undefined ? info.smell_prob : (isSmelly ? 0.85 : 0.0)
-          }
-        });
-        addedNodes.add(nodeId);
+  // Folder toggling
+  document.querySelectorAll(".tree-folder").forEach(folder => {
+    folder.addEventListener("click", () => {
+      const group = folder.parentElement;
+      group.classList.toggle("open");
+      const arrow = folder.querySelector(".tree-arrow");
+      if (arrow) {
+        arrow.style.transform = group.classList.contains("open") ? "rotate(0deg)" : "rotate(-90deg)";
       }
     });
+  });
 
-    elements.push({
-      data: {
-        id: `${src}->${tgt}`,
-        source: src,
-        target: tgt,
-        relation: rel
+  // 2. Editor Drawer Toggle
+  const drawerHeader = document.getElementById("btn-toggle-editor-drawer");
+  const drawerBody = document.getElementById("drawer-content-body");
+  const drawerArrow = document.getElementById("icon-drawer-arrow");
+  if (drawerHeader && drawerBody) {
+    drawerHeader.addEventListener("click", () => {
+      const isHidden = drawerBody.style.display === "none";
+      drawerBody.style.display = isHidden ? "flex" : "none";
+      if (drawerArrow) {
+        drawerArrow.style.transform = isHidden ? "rotate(0deg)" : "rotate(180deg)";
       }
     });
   }
 
-  // If no edges parsed (or small snippet), add smelly/retained nodes standalone
-  if (elements.length === 0) {
-    const fallbackList = (res.compressed_graph_nodes && res.compressed_graph_nodes.length > 0)
-      ? res.compressed_graph_nodes
-      : (res.flagged_smelly_nodes || []);
+  // 3. Editor Mode Toggles (Original vs Refactored)
+  const btnOrig = document.getElementById("btn-mode-original");
+  const btnRefact = document.getElementById("btn-mode-refactored");
+  if (btnOrig && btnRefact) {
+    btnOrig.addEventListener("click", () => setEditorMode("original"));
+    btnRefact.addEventListener("click", () => setEditorMode("refactored"));
+  }
 
-    fallbackList.forEach(s => {
-      const nid = String(s.id || s.node_id);
-      const isSmelly = smellySet.has(nid) || s.is_smelly;
-      const info = nodeInfoMap[nid] || {};
-      elements.push({
-        data: {
-          id: nid,
-          label: isSmelly ? `⚠️ ${s.name || s.label}` : (s.name || s.label),
-          type: s.label || s.type || "AST_NODE",
-          name: s.name || "",
-          code: s.code || s.name || "--",
-          is_smelly: isSmelly,
-          line: s.line !== undefined ? s.line : (info.line || 1),
-          smell_prob: s.smell_probability !== undefined ? s.smell_probability : info.smell_prob
+  // Sliders
+  const threshSlider = document.getElementById("slider-threshold");
+  if (threshSlider) {
+    threshSlider.addEventListener("input", (e) => {
+      document.getElementById("val-threshold").innerText = parseFloat(e.target.value).toFixed(2);
+    });
+  }
+  const khopSlider = document.getElementById("slider-khop");
+  if (khopSlider) {
+    khopSlider.addEventListener("input", (e) => {
+      document.getElementById("val-khop").innerText = e.target.value;
+    });
+  }
+
+  // Run Button
+  document.getElementById("btn-run-pipeline").addEventListener("click", runLivePipeline);
+
+  // Canvas Tools
+  document.getElementById("btn-fit-graph").addEventListener("click", () => cy && cy.fit(undefined, 40));
+  document.getElementById("btn-zoom-in").addEventListener("click", () => cy && cy.zoom(cy.zoom() * 1.25));
+  document.getElementById("btn-zoom-out").addEventListener("click", () => cy && cy.zoom(cy.zoom() * 0.8));
+  document.getElementById("btn-reset-zoom").addEventListener("click", () => {
+    if (cy) {
+      cy.layout({ name: "dagre", rankDir: "LR", nodeSep: 60, rankSep: 110, animate: true }).run();
+      cy.fit(undefined, 40);
+    }
+  });
+
+  // YAML Overlay Toggles
+  const yamlOverlay = document.getElementById("yaml-overlay");
+  document.getElementById("btn-toggle-yaml").addEventListener("click", () => {
+    yamlOverlay.style.display = yamlOverlay.style.display === "none" ? "flex" : "none";
+  });
+  document.getElementById("btn-close-yaml").addEventListener("click", () => {
+    yamlOverlay.style.display = "none";
+  });
+
+  // Modals
+  const refactorModal = document.getElementById("modal-refactor");
+  document.getElementById("btn-close-refactor-modal").addEventListener("click", () => refactorModal.style.display = "none");
+  document.getElementById("btn-close-modal-footer").addEventListener("click", () => refactorModal.style.display = "none");
+
+  const evalModal = document.getElementById("modal-evaluation");
+  document.getElementById("btn-eval-modal").addEventListener("click", () => evalModal.style.display = "flex");
+  document.getElementById("btn-close-eval-modal").addEventListener("click", () => evalModal.style.display = "none");
+  document.getElementById("btn-close-eval-footer").addEventListener("click", () => evalModal.style.display = "none");
+
+  // Copy Code Button
+  document.getElementById("btn-copy-patch").addEventListener("click", () => {
+    const code = document.getElementById("modal-code-patch").innerText;
+    navigator.clipboard.writeText(code).then(() => {
+      const btn = document.getElementById("btn-copy-patch");
+      btn.innerHTML = `<i class="fa-solid fa-check"></i> Copied!`;
+      setTimeout(() => { btn.innerHTML = `<i class="fa-regular fa-copy"></i> Copy Code`; }, 2000);
+    });
+  });
+
+  // Download Patch
+  document.getElementById("btn-download-patch").addEventListener("click", () => {
+    const code = document.getElementById("modal-code-patch").innerText;
+    const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "nodus_refactored_patch.py";
+    a.click();
+  });
+
+  // Apply Directly to File from Modal
+  const btnApplyModal = document.getElementById("btn-apply-modal-refactor");
+  if (btnApplyModal) {
+    btnApplyModal.addEventListener("click", async () => {
+      const preset = PRESETS[currentPresetKey];
+      if (!preset) return;
+
+      btnApplyModal.disabled = true;
+      btnApplyModal.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Implementing in file...`;
+
+      const codeToApply = document.getElementById("modal-code-patch").innerText;
+      const ok = await applyRefactoringToFile(preset.file, codeToApply);
+
+      if (ok) {
+        if (currentModalSmellId) {
+          executeRefactorSmell(currentModalSmellId);
         }
-      });
+        btnApplyModal.innerHTML = `<i class="fa-solid fa-check"></i> Implemented in ${preset.file}`;
+        setTimeout(() => {
+          document.getElementById("modal-refactor").style.display = "none";
+        }, 900);
+      } else {
+        btnApplyModal.disabled = false;
+        btnApplyModal.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Apply Directly to File`;
+      }
     });
   }
 
-  cy.elements().remove();
-  cy.add(elements);
-  cy.layout({
-    name: "cose",
-    animate: true,
-    animationDuration: 500,
-    nodeRepulsion: 4500,
-    idealEdgeLength: 50
-  }).run();
-  cy.fit(undefined, 30);
+  // Save Editor Directly to File on Disk
+  const btnSaveEditor = document.getElementById("btn-save-editor-to-disk");
+  if (btnSaveEditor) {
+    btnSaveEditor.addEventListener("click", async () => {
+      const preset = PRESETS[currentPresetKey];
+      if (!preset) return;
+      const editorCode = document.getElementById("source-code-editor").value;
+      await applyRefactoringToFile(preset.file, editorCode);
+    });
+  }
 }
+

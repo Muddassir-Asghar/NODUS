@@ -3,326 +3,450 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>NODUS — Architecture-Aware Multi-Agent Refactoring System</title>
-  <meta name="description" content="Production-grade Graph Neural Network (GNN) and Multi-Agent Code Smells Detection and Refactoring Dashboard">
+  <title>Nodus POC — Architecture-Aware Multi-Agent Refactoring System</title>
+  <meta name="description" content="Nodus Architecture-Aware Multi-Agent System - Code Property Graph (CPG) Canvas & Autonomous Refactoring Studio">
   
   <!-- Modern Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   
-  <!-- FontAwesome Icons & Cytoscape.js Graph Engine -->
+  <!-- FontAwesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  
+  <!-- Cytoscape Graph Engine + Dagre Layout + HTML Label Plugin -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/cytoscape-dagre@2.5.0/cytoscape-dagre.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/cytoscape-node-html-label@1.2.2/dist/cytoscape-node-html-label.min.js"></script>
   
   <!-- Dashboard Custom Stylesheet -->
   <link rel="stylesheet" href="/static/css/dashboard.css">
 </head>
-<body class="dark-theme">
-  <!-- Top Navigation Bar -->
+<body class="light-theme">
+  <!-- Top Navigation Header -->
   <header class="app-header">
     <div class="header-left">
-      <div class="logo-container">
-        <div class="logo-symbol">
-          <i class="fa-solid fa-diagram-project"></i>
+      <div class="brand-container">
+        <div class="brand-icon">
+          <i class="fa-solid fa-layer-group"></i>
         </div>
-        <div class="logo-text">
-          <h1>NODUS <span class="badge-version">v2.0</span></h1>
-          <p class="subtitle">Architecture-Aware Multi-Agent Refactoring System</p>
+        <div class="brand-meta">
+          <div class="brand-title-row">
+            <span class="brand-name">Nodus</span>
+            <span class="badge-poc">POC</span>
+          </div>
+          <span class="brand-sub">Architecture-Aware Multi-Agent System</span>
         </div>
       </div>
-    </div>
 
-    <!-- Live System Telemetry Pills -->
-    <div class="header-center">
-      <div class="telemetry-pill" id="pill-api" title="FastAPI Backend Status">
-        <span class="status-dot green"></span>
-        <span class="pill-label">API:</span>
-        <span class="pill-val" id="val-api">ONLINE</span>
-      </div>
-      <div class="telemetry-pill" id="pill-gnn" title="NodusGNN GATv2 Model Status">
-        <span class="status-dot green"></span>
-        <span class="pill-label">GNN:</span>
-        <span class="pill-val">GATv2 (95.3% AUC)</span>
-      </div>
-      <div class="telemetry-pill" id="pill-device" title="Active Compute Device">
-        <i class="fa-solid fa-bolt device-icon"></i>
-        <span class="pill-label">VRAM:</span>
-        <span class="pill-val">RTX 5060 (2.06 GiB)</span>
-      </div>
-      <div class="telemetry-pill" id="pill-llm" title="Ollama Local LLM Agent">
-        <span class="status-dot green"></span>
-        <span class="pill-label">Agent:</span>
-        <span class="pill-val">Qwen-2.5-Coder:7B</span>
+      <!-- Active Breadcrumb Selector -->
+      <div class="breadcrumb-selector" id="repo-breadcrumb" title="Current Repository Target">
+        <i class="fa-solid fa-code-fork fork-icon"></i>
+        <span class="repo-name" id="current-repo-label">django/django</span>
+        <span class="breadcrumb-divider">&gt;</span>
+        <span class="file-name" id="current-file-label">src/main.py</span>
       </div>
     </div>
 
     <div class="header-right">
-      <button class="btn btn-secondary" id="btn-eval-modal">
+      <div class="telemetry-pill-swarm" id="pill-swarm-status">
+        <span class="status-dot green"></span>
+        <span class="pill-text">Multi-Agent Swarm Online</span>
+      </div>
+
+      <button class="btn btn-header btn-outline" id="btn-connect-github">
+        <i class="fa-solid fa-link"></i> Connect GitHub
+      </button>
+
+      <button class="btn btn-header btn-outline" id="btn-switch-repo">
+        <i class="fa-solid fa-repeat"></i> Switch Repo
+      </button>
+
+      <button class="btn btn-header btn-eval" id="btn-eval-modal" title="View Academic Evaluation Figures & Report">
         <i class="fa-solid fa-chart-line"></i> Evaluation Report
       </button>
-      <a href="/docs" target="_blank" class="btn btn-icon" title="FastAPI Swagger Documentation">
-        <i class="fa-solid fa-book-open"></i>
-      </a>
-      <a href="https://github.com/Muddassir-Asghar/NODUS" target="_blank" class="btn btn-icon" title="GitHub Repository">
-        <i class="fa-brands fa-github"></i>
-      </a>
     </div>
   </header>
 
-  <!-- Main Application Workspace -->
-  <main class="dashboard-workspace">
+  <!-- Main 3-Column Studio Grid -->
+  <main class="studio-layout">
     
-    <!-- Presets Bar -->
-    <section class="presets-bar">
-      <span class="presets-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Code Smell Presets:</span>
-      <div class="preset-buttons">
-        <button class="preset-btn active" data-preset="long-params">
-          <i class="fa-solid fa-list-ol"></i> Long Parameter List & Nested IFs
-        </button>
-        <button class="preset-btn" data-preset="god-class">
-          <i class="fa-solid fa-crown"></i> Large Class / God Class
-        </button>
-        <button class="preset-btn" data-preset="complex-comprehension">
-          <i class="fa-solid fa-cubes-stacked"></i> Multiply Nested Comprehension
-        </button>
-        <button class="preset-btn" data-preset="clean-sample">
-          <i class="fa-solid fa-shield-check"></i> Clean Control Sample
-        </button>
+    <!-- LEFT PANEL: Repository Explorer -->
+    <aside class="panel-explorer">
+      <div class="panel-header">
+        <div class="panel-header-title">
+          <i class="fa-regular fa-folder"></i>
+          <span>EXPLORER</span>
+        </div>
+        <div class="panel-header-badges">
+          <span class="badge-tag">Python CPG</span>
+          <span class="badge-tag">AST v2</span>
+        </div>
       </div>
-    </section>
 
-    <!-- 3-Column Studio Grid -->
-    <div class="studio-grid">
-      
-      <!-- Panel 1: Code Input & Inference Controls -->
-      <section class="studio-card panel-input" id="panel-editor">
-        <div class="card-header">
-          <div class="card-title">
-            <i class="fa-solid fa-code"></i> Python Source Module
+      <div class="explorer-path">
+        <span>repository / cpg_target</span>
+      </div>
+
+      <!-- File Navigation Tree -->
+      <nav class="file-tree" id="file-tree-container">
+        <!-- src folder -->
+        <div class="tree-group open">
+          <div class="tree-folder">
+            <i class="fa-solid fa-chevron-down tree-arrow"></i>
+            <i class="fa-regular fa-folder-open folder-icon"></i>
+            <span>src</span>
           </div>
-          <div class="file-name-badge">
-            <i class="fa-brands fa-python"></i>
-            <input type="text" id="input-filename" value="data_processor.py" spellcheck="false">
+          <div class="tree-children">
+            <div class="tree-item active" data-file="src/main.py" data-preset="main-demo">
+              <i class="fa-brands fa-python file-icon"></i>
+              <span class="item-name">main.py</span>
+              <span class="badge-smell-count count-red"><i class="fa-solid fa-circle-exclamation"></i> 3</span>
+            </div>
+            <div class="tree-item" data-file="src/user_manager.py" data-preset="god-class">
+              <i class="fa-brands fa-python file-icon"></i>
+              <span class="item-name">user_manager.py</span>
+              <span class="badge-smell-count count-red"><i class="fa-solid fa-circle-exclamation"></i> 4</span>
+            </div>
+            <div class="tree-item" data-file="src/data_processor.py" data-preset="long-params">
+              <i class="fa-brands fa-python file-icon"></i>
+              <span class="item-name">data_processor.py</span>
+              <span class="badge-smell-count count-red"><i class="fa-solid fa-circle-exclamation"></i> 3</span>
+            </div>
           </div>
         </div>
 
-        <div class="editor-wrapper">
-          <div class="line-numbers" id="editor-line-numbers"></div>
-          <textarea id="source-code-editor" spellcheck="false" placeholder="Paste or type Python code here..."></textarea>
+        <!-- api folder -->
+        <div class="tree-group open">
+          <div class="tree-folder">
+            <i class="fa-solid fa-chevron-down tree-arrow"></i>
+            <i class="fa-regular fa-folder-open folder-icon"></i>
+            <span>api</span>
+          </div>
+          <div class="tree-children">
+            <div class="tree-item" data-file="api/routes.py" data-preset="routes-demo">
+              <i class="fa-brands fa-python file-icon"></i>
+              <span class="item-name">routes.py</span>
+              <span class="badge-smell-count count-orange"><i class="fa-solid fa-circle-exclamation"></i> 1</span>
+            </div>
+          </div>
         </div>
 
-        <div class="controls-drawer">
-          <div class="controls-row">
-            <div class="control-group">
-              <label for="slider-threshold">
-                <span>Decision Threshold</span>
-                <span class="control-val" id="val-threshold">0.51</span>
-              </label>
+        <!-- models folder -->
+        <div class="tree-group open">
+          <div class="tree-folder">
+            <i class="fa-solid fa-chevron-down tree-arrow"></i>
+            <i class="fa-regular fa-folder-open folder-icon"></i>
+            <span>models</span>
+          </div>
+          <div class="tree-children">
+            <div class="tree-item" data-file="models/database.py" data-preset="database-demo">
+              <i class="fa-brands fa-python file-icon"></i>
+              <span class="item-name">database.py</span>
+              <span class="badge-smell-count count-orange"><i class="fa-solid fa-circle-exclamation"></i> 1</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- utils folder -->
+        <div class="tree-group open">
+          <div class="tree-folder">
+            <i class="fa-solid fa-chevron-down tree-arrow"></i>
+            <i class="fa-regular fa-folder-open folder-icon"></i>
+            <span>utils</span>
+          </div>
+          <div class="tree-children">
+            <div class="tree-item" data-file="utils/geometry_calculator.py" data-preset="clean-sample">
+              <i class="fa-brands fa-python file-icon"></i>
+              <span class="item-name">geometry_calculator.py</span>
+              <span class="badge-smell-count count-green"><i class="fa-solid fa-check"></i> Clean</span>
+            </div>
+          </div>
+        </div>
+      </nav>
+
+      <!-- Collapsible Live Source Editor Drawer -->
+      <div class="explorer-editor-drawer" id="explorer-editor-drawer">
+        <div class="drawer-header" id="btn-toggle-editor-drawer">
+          <span><i class="fa-solid fa-code"></i> Python Source Editor</span>
+          <i class="fa-solid fa-chevron-up drawer-toggle-icon" id="icon-drawer-arrow"></i>
+        </div>
+        <div class="drawer-content" id="drawer-content-body">
+          <div class="editor-mode-toggle-bar">
+            <button class="editor-mode-btn active" id="btn-mode-original" title="View original code with architectural smells">
+              <i class="fa-solid fa-code"></i> Original (Smelly)
+            </button>
+            <button class="editor-mode-btn mode-clean" id="btn-mode-refactored" title="View AI refactored implementation">
+              <i class="fa-solid fa-wand-magic-sparkles"></i> Refactored (Clean)
+            </button>
+            <button class="editor-mode-btn mode-save-disk" id="btn-save-editor-to-disk" title="Write editor code directly into file on disk">
+              <i class="fa-solid fa-floppy-disk"></i> Apply to File
+            </button>
+          </div>
+          <textarea id="source-code-editor" spellcheck="false" placeholder="Python source code..."></textarea>
+          
+          <div class="drawer-actions">
+            <div class="drawer-settings-row">
+              <label>Threshold: <strong id="val-threshold">0.51</strong></label>
               <input type="range" id="slider-threshold" min="0.10" max="0.99" step="0.01" value="0.51">
             </div>
-            <div class="control-group">
-              <label for="slider-khop">
-                <span>k-Hop Neighborhood</span>
-                <span class="control-val" id="val-khop">2</span>
-              </label>
+            <div class="drawer-settings-row">
+              <label>k-Hop: <strong id="val-khop">2</strong></label>
               <input type="range" id="slider-khop" min="1" max="4" step="1" value="2">
             </div>
-          </div>
-
-          <div class="controls-footer">
-            <label class="toggle-switch">
-              <input type="checkbox" id="toggle-invoke-llm" checked>
-              <span class="switch-slider"></span>
-              <span class="switch-label">Generate LLM Patch (Qwen-2.5)</span>
-            </label>
-
-            <button class="btn btn-primary btn-pulse" id="btn-run-pipeline">
-              <i class="fa-solid fa-play"></i> Analyze & Refactor
+            <div class="drawer-toggle-row">
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggle-invoke-llm" checked>
+                <span class="switch-slider"></span>
+                <span class="switch-label">Autonomous LLM Swarm (Qwen-2.5)</span>
+              </label>
+            </div>
+            <button class="btn btn-primary btn-block" id="btn-run-pipeline">
+              <i class="fa-solid fa-play"></i> Run Full Nodus Pipeline
             </button>
           </div>
         </div>
-      </section>
+      </div>
 
-      <!-- Panel 2: Interactive CPG Graph & Compression -->
-      <section class="studio-card panel-graph" id="panel-visualization">
-        <div class="card-header">
-          <div class="card-title">
-            <i class="fa-solid fa-circle-nodes"></i> Code Property Graph (CPG)
+      <div class="explorer-footer">
+        <div class="footer-row">
+          <span class="footer-label">Active Project</span>
+          <span class="footer-val">Python 3.11</span>
+        </div>
+        <div class="footer-row">
+          <span class="footer-label">CPG Extraction</span>
+          <span class="footer-val val-green">Synchronized</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER PANEL: Code Property Graph (CPG) Canvas -->
+    <section class="panel-canvas">
+      <div class="canvas-header">
+        <div class="canvas-title-group">
+          <i class="fa-solid fa-chart-line canvas-icon"></i>
+          <span class="canvas-title">Code Property Graph (CPG) Canvas</span>
+          <span class="badge-tag-canvas">Interactive Pan &amp; Zoom</span>
+        </div>
+
+        <!-- Center Graph HUD Legend -->
+        <div class="canvas-legend">
+          <div class="legend-entry">
+            <span class="legend-line line-cfg"></span>
+            <span>Control Flow (CFG)</span>
           </div>
-          <div class="graph-view-tabs">
-            <button class="tab-btn active" id="tab-btn-graph"><i class="fa-solid fa-diagram-project"></i> Graph</button>
-            <button class="tab-btn" id="tab-btn-yaml"><i class="fa-solid fa-file-code"></i> Compressed YAML</button>
+          <div class="legend-entry">
+            <span class="legend-line line-dfg"></span>
+            <span>Data Flow (DFG)</span>
+          </div>
+          <div class="legend-entry">
+            <span class="legend-dot dot-smell"></span>
+            <span>Smell Target</span>
+          </div>
+          <div class="legend-entry">
+            <span class="legend-dot dot-refactored"></span>
+            <span>Refactored</span>
           </div>
         </div>
 
-        <!-- Cytoscape Graph Canvas -->
-        <div class="graph-canvas-container" id="graph-view-container">
-          <div id="cy-graph"></div>
-          
-          <!-- Graph HUD Legend -->
-          <div class="graph-hud">
-            <div class="legend-item"><span class="legend-dot red"></span> Smelly Node (GNN Flagged)</div>
-            <div class="legend-item"><span class="legend-dot blue"></span> Clean AST/CFG Node</div>
-            <div class="legend-item"><span class="legend-line solid"></span> AST Edge</div>
-            <div class="legend-item"><span class="legend-line dashed"></span> CFG Edge</div>
-          </div>
+        <div class="canvas-actions">
+          <button class="btn btn-canvas-tool" id="btn-fit-graph" title="Fit Entire Graph to View">
+            <i class="fa-solid fa-expand"></i> Fit Graph
+          </button>
+          <button class="btn btn-canvas-tool" id="btn-toggle-yaml" title="Toggle Raw Compressed YAML">
+            <i class="fa-solid fa-file-code"></i> YAML
+          </button>
+        </div>
+      </div>
 
-          <!-- Graph Controls Float -->
-          <div class="graph-toolbar">
-            <button class="tool-btn" id="btn-fit-graph" title="Fit to View"><i class="fa-solid fa-expand"></i></button>
-            <button class="tool-btn" id="btn-zoom-in" title="Zoom In"><i class="fa-solid fa-plus"></i></button>
-            <button class="tool-btn" id="btn-zoom-out" title="Zoom Out"><i class="fa-solid fa-minus"></i></button>
-            <button class="tool-btn" id="btn-reset-layout" title="Re-organize Layout"><i class="fa-solid fa-arrows-rotate"></i></button>
-          </div>
+      <!-- Graph Viewport Container -->
+      <div class="canvas-viewport" id="canvas-viewport">
+        <!-- Cytoscape Target Container -->
+        <div id="cy-graph"></div>
 
-          <!-- Node Details Hover Popup -->
-          <div class="node-inspector-card" id="node-inspector" style="display: none;">
-            <div class="inspector-header">
-              <span class="inspector-badge" id="ins-type">TYPE</span>
-              <span class="inspector-id" id="ins-id">Node #0</span>
-            </div>
-            <div class="inspector-body">
-              <div class="inspector-row"><span>Line:</span> <strong id="ins-line">1</strong></div>
-              <div class="inspector-row"><span>Code:</span> <code id="ins-code">--</code></div>
-              <div class="inspector-row"><span>Smell Probability:</span> <strong id="ins-prob" class="smell-prob-val">0.00%</strong></div>
-            </div>
+        <!-- Floating YAML Context Overlay -->
+        <div class="yaml-overlay" id="yaml-overlay" style="display: none;">
+          <div class="yaml-overlay-header">
+            <span><i class="fa-solid fa-compress"></i> Compressed Graph Context (LLM Input Schema)</span>
+            <button class="btn-close-yaml" id="btn-close-yaml">&times;</button>
           </div>
+          <pre><code id="yaml-code-output"># Loading compressed graph context...</code></pre>
         </div>
 
-        <!-- Raw YAML View -->
-        <div class="yaml-view-container" id="yaml-view-container" style="display: none;">
-          <pre><code id="yaml-code-output"># Run analysis to generate compressed graph context...</code></pre>
+        <!-- Canvas Bottom-Left Controls -->
+        <div class="canvas-controls-float">
+          <button class="canvas-btn" id="btn-zoom-in" title="Zoom In"><i class="fa-solid fa-plus"></i></button>
+          <button class="canvas-btn" id="btn-zoom-out" title="Zoom Out"><i class="fa-solid fa-minus"></i></button>
+          <button class="canvas-btn" id="btn-reset-zoom" title="Reset View"><i class="fa-solid fa-arrows-rotate"></i></button>
         </div>
 
-        <!-- Context Compression Metrics Strip -->
-        <div class="compression-strip">
-          <div class="metric-chip">
-            <span class="chip-label">Original Nodes:</span>
-            <span class="chip-val" id="stat-orig-nodes">--</span>
-          </div>
-          <div class="metric-chip">
-            <span class="chip-label">Pruned Context:</span>
-            <span class="chip-val highlight" id="stat-retained-nodes">--</span>
-          </div>
-          <div class="metric-chip">
-            <span class="chip-label">Compression Ratio:</span>
-            <span class="chip-val green" id="stat-compression-ratio">--%</span>
-          </div>
-          <div class="metric-chip">
-            <span class="chip-label">Smell Detections:</span>
-            <span class="chip-val red" id="stat-smell-count">--</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- Panel 3: AI Refactoring Studio -->
-      <section class="studio-card panel-refactor" id="panel-output">
-        <div class="card-header">
-          <div class="card-title">
-            <i class="fa-solid fa-sparkles"></i> AI Refactored Patch
-          </div>
-          <div class="execution-badge" id="badge-llm-time">
-            <i class="fa-solid fa-clock"></i> <span>Ready</span>
-          </div>
+        <!-- Canvas Bottom-Left Info Hint -->
+        <div class="canvas-hint">
+          <i class="fa-solid fa-circle-info"></i> Click any Code Smell on the right to focus and auto-highlight CPG nodes
         </div>
 
-        <div class="patch-studio-body">
-          <!-- Flagged Smells Summary Card -->
-          <div class="smell-findings-card">
-            <div class="findings-header">
-              <i class="fa-solid fa-triangle-exclamation"></i> Identified Anti-Patterns
-            </div>
-            <ul class="findings-list" id="findings-list">
-              <li class="empty-finding">Click "Analyze & Refactor" to trigger GNN flaw detection.</li>
-            </ul>
-          </div>
-
-          <!-- Code Diff / Patch Card -->
-          <div class="patch-code-wrapper">
-            <div class="patch-header">
-              <span><i class="fa-solid fa-code-compare"></i> Refactored Implementation</span>
-              <button class="btn btn-sm btn-ghost" id="btn-copy-patch" title="Copy Code">
-                <i class="fa-regular fa-copy"></i> Copy
-              </button>
-            </div>
-            <pre class="patch-code-block"><code id="code-refactored-patch"># Optimized code patch will appear here...</code></pre>
-          </div>
-
-          <!-- Refactoring Explanation & Rationale -->
-          <div class="explanation-box" id="explanation-box">
-            <h4><i class="fa-solid fa-lightbulb"></i> Architectural Rationale:</h4>
-            <div id="explanation-content" class="explanation-text">
-              The multi-agent system uses GNN-pinpointed structural nodes to guide local LLM synthesis, preserving API signatures while eliminating architectural smells.
-            </div>
+        <!-- Canvas Bottom-Right Mini-Map Navigator Box -->
+        <div class="canvas-minimap-box" id="canvas-minimap-box">
+          <div class="minimap-grid">
+            <div class="minimap-node node-1"></div>
+            <div class="minimap-node node-2"></div>
+            <div class="minimap-node node-3"></div>
+            <div class="minimap-node node-4"></div>
+            <div class="minimap-node node-5"></div>
+            <div class="minimap-node node-6"></div>
           </div>
         </div>
-      </section>
+      </div>
+    </section>
 
-    </div>
+    <!-- RIGHT PANEL: Architectural Smells & Actionable AI Refactoring -->
+    <aside class="panel-smells">
+      <div class="panel-header">
+        <div class="panel-header-title">
+          <i class="fa-solid fa-triangle-exclamation text-red"></i>
+          <span>ARCHITECTURAL SMELLS</span>
+        </div>
+        <span class="badge-smell-header" id="header-smell-count">3 Detected</span>
+      </div>
+
+      <div class="smells-subtitle">
+        Click a smell to cross-highlight the affected CPG nodes.
+      </div>
+
+      <!-- Actionable Architectural Smell Cards List -->
+      <div class="smell-cards-list" id="smell-cards-container">
+        <!-- Cards dynamically populated via JS -->
+      </div>
+
+      <!-- Right Panel Bottom Footer -->
+      <div class="panel-smells-footer">
+        <div class="footer-brand">
+          <i class="fa-solid fa-layer-group text-orange"></i>
+          <span>Multi-Agent Refactoring Swarm</span>
+        </div>
+        <span class="badge-autonomous">Autonomous</span>
+      </div>
+    </aside>
   </main>
 
-  <!-- Model Evaluation Modal -->
-  <div class="modal-backdrop" id="modal-eval" style="display: none;">
-    <div class="modal-dialog">
+  <!-- Autonomous Refactoring AI Modal (Opens when 'Auto-Refactor (AI)' is clicked) -->
+  <div class="modal-backdrop" id="modal-refactor" style="display: none;">
+    <div class="modal-container modal-lg">
       <div class="modal-header">
-        <div class="modal-title">
-          <i class="fa-solid fa-chart-pie"></i> NODUS: Large-Scale Corpus Evaluation Report
+        <div class="modal-title-group">
+          <div class="modal-icon-badge">
+            <i class="fa-solid fa-wand-magic-sparkles text-orange"></i>
+          </div>
+          <div>
+            <h3>Autonomous AI Refactored Patch</h3>
+            <p class="modal-subtitle">Synthesized by Qwen-2.5-Coder:7B with Graph Property Constraints</p>
+          </div>
         </div>
-        <button class="modal-close-btn" id="btn-close-modal">&times;</button>
+        <button class="modal-close" id="btn-close-refactor-modal">&times;</button>
       </div>
+
       <div class="modal-body">
-        
-        <!-- Summary Stat Cards -->
-        <div class="modal-stats-grid">
-          <div class="stat-card">
-            <div class="stat-val">4,510</div>
-            <div class="stat-desc">Analyzed CPG Graphs</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-val">7,072,655</div>
-            <div class="stat-desc">Total AST/CPG Nodes</div>
-          </div>
-          <div class="stat-card highlight">
-            <div class="stat-val">95.33%</div>
-            <div class="stat-desc">Validation ROC-AUC</div>
-          </div>
-          <div class="stat-card highlight">
-            <div class="stat-val">94.79%</div>
-            <div class="stat-desc">Average Precision (AP)</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-val">97.62%</div>
-            <div class="stat-desc">Smell Recall @ 0.5</div>
-          </div>
-          <div class="stat-card green">
-            <div class="stat-val">2.06 GiB</div>
-            <div class="stat-desc">Peak RTX 5060 VRAM</div>
-          </div>
+        <!-- Target Smell Context Chip -->
+        <div class="refactor-context-banner" id="modal-refactor-context">
+          <span class="context-pill"><i class="fa-solid fa-tag"></i> <strong id="modal-target-smell-title">God Class Detected</strong></span>
+          <span class="context-nodes" id="modal-target-nodes">Nodes: node-db-connector</span>
+          <span class="context-time" id="modal-llm-time"><i class="fa-solid fa-stopwatch"></i> Generated in 3.48s</span>
         </div>
 
-        <!-- Evaluation Figures Carousel / Grid -->
-        <h3 class="modal-section-title"><i class="fa-solid fa-image"></i> Publication-Grade Validation Figures</h3>
-        <div class="figures-gallery">
-          <div class="figure-frame">
-            <img src="/static/figures/loss_convergence.png" alt="Loss Convergence Curve">
-            <div class="figure-caption">Figure 1: Training vs. Validation Binary Cross Entropy Loss Convergence (50 Epochs)</div>
+        <div class="refactor-split-view">
+          <!-- Refactored Implementation -->
+          <div class="refactor-code-pane">
+            <div class="pane-title-bar">
+              <span><i class="fa-solid fa-code"></i> Refactored Implementation</span>
+              <button class="btn btn-sm btn-ghost" id="btn-copy-patch">
+                <i class="fa-regular fa-copy"></i> Copy Code
+              </button>
+            </div>
+            <pre class="code-preview"><code id="modal-code-patch"># Code patch will load here...</code></pre>
           </div>
-          <div class="figure-frame">
-            <img src="/static/figures/metrics_progression.png" alt="Metrics Progression">
-            <div class="figure-caption">Figure 2: Progression of ROC-AUC, Average Precision, Recall, and F1-Score across 7M Nodes</div>
-          </div>
-          <div class="figure-frame">
-            <img src="/static/figures/corpus_distribution.png" alt="Corpus Distribution">
-            <div class="figure-caption">Figure 3: Open-Source Repository Volume & 51.5% Ground-Truth Smell Balance</div>
+
+          <!-- Architectural Rationale & Metrics -->
+          <div class="refactor-rationale-pane">
+            <div class="pane-title-bar">
+              <span><i class="fa-solid fa-diagram-project"></i> Architectural Rationale</span>
+            </div>
+            <div class="rationale-content" id="modal-explanation-content">
+              Architectural diagnosis and step-by-step refactoring transformations.
+            </div>
+
+            <div class="compression-metrics-card">
+              <h4>Context Compression Telemetry</h4>
+              <div class="metrics-grid">
+                <div class="m-item"><span>Original CPG:</span> <strong id="modal-stat-orig">--</strong></div>
+                <div class="m-item"><span>Retained Nodes:</span> <strong id="modal-stat-retained" class="text-orange">--</strong></div>
+                <div class="m-item"><span>Pruning Ratio:</span> <strong id="modal-stat-ratio" class="text-green">--%</strong></div>
+                <div class="m-item"><span>Flaws Neutralized:</span> <strong id="modal-stat-smells" class="text-red">--</strong></div>
+              </div>
+            </div>
           </div>
         </div>
+      </div>
 
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btn-close-modal-footer">Close</button>
+        <button class="btn btn-success" id="btn-apply-modal-refactor">
+          <i class="fa-solid fa-floppy-disk"></i> Apply Directly to File
+        </button>
+        <button class="btn btn-outline" id="btn-download-patch">
+          <i class="fa-solid fa-download"></i> Download Patch (.py)
+        </button>
       </div>
     </div>
   </div>
 
-  <!-- Client Interactive Script -->
+  <!-- Academic Evaluation Report Modal -->
+  <div class="modal-backdrop" id="modal-evaluation" style="display: none;">
+    <div class="modal-container modal-xl">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="modal-icon-badge">
+            <i class="fa-solid fa-chart-pie text-orange"></i>
+          </div>
+          <div>
+            <h3>NODUS Phase 4: Experimental Evaluation &amp; Verification</h3>
+            <p class="modal-subtitle">Publication-grade artifacts derived from 4,510 graphs &amp; 7.07M CPG nodes</p>
+          </div>
+        </div>
+        <button class="modal-close" id="btn-close-eval-modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="figures-gallery">
+          <div class="figure-card">
+            <h4>Figure 1: GATv2 Convergence (Loss vs Epoch)</h4>
+            <img src="/static/figures/loss_convergence.png" alt="Loss Convergence Curve" class="eval-img">
+            <p class="fig-caption">Monotonic BCE loss minimization across 50 epochs (0 OOM events, 2.06 GiB peak VRAM).</p>
+          </div>
+          <div class="figure-card">
+            <h4>Figure 2: Performance Progression (ROC-AUC &amp; AP)</h4>
+            <img src="/static/figures/metrics_progression.png" alt="Metrics Progression" class="eval-img">
+            <p class="fig-caption">Validation ROC-AUC achieved 95.33%, Average Precision reached 94.79% across 1.41M validation nodes.</p>
+          </div>
+          <div class="figure-card">
+            <h4>Figure 3: Multi-Repository Balanced Corpus</h4>
+            <img src="/static/figures/corpus_distribution.png" alt="Corpus Distribution" class="eval-img">
+            <p class="fig-caption">Balanced ground-truth (51.5% smelly / 48.5% clean) preventing majority-class trivial collapse.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <a href="/docs" target="_blank" class="btn btn-secondary"><i class="fa-solid fa-book"></i> Interactive API Docs</a>
+        <button class="btn btn-primary" id="btn-close-eval-footer">Close Report</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notifications Container -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- Main JavaScript Controller -->
   <script src="/static/js/dashboard.js"></script>
 </body>
 </html>
