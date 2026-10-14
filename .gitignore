@@ -89,3 +89,13 @@ scratch/
 * - Copy/
 * - Copy
 * - copy/
+
+# LaTeX auxiliary / intermediate build files
+*.aux
+*.lof
+*.lot
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz

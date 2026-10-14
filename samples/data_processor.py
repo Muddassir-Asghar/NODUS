@@ -1,26 +1,18 @@
-"""
-NODUS Test Sample: data_processor.py
-Demonstrates architectural code smells:
-1. Long Parameter List (11 parameters)
-2. High Cyclomatic Complexity / Deeply Nested Conditionals (4 levels of nested if-statements)
-3. Dead Parameters / Unused Flags (flag1, flag2, flag3, opt1, opt2, opt3, max_iter, debug)
-"""
+@dataclass
+class ProcessingConfig:
+    mode: int = 1
+    flag1: bool = True
+    flag2: bool = True
+    flag3: bool = True
 
-def process_data(data, flag1, flag2, flag3, mode, opt1, opt2, opt3, thresh, max_iter, debug):
-    results = []
-    for item in data:
-        if flag1:
-            if flag2:
-                if flag3:
-                    if mode == 1:
-                        results.append(item * 2)
-                    elif mode == 2:
-                        results.append(item + 10)
-    return results
+def process_data(data: list, config: ProcessingConfig) -> list:
+    # Early guard clause eliminates arrow anti-pattern
+    if not (config.flag1 and config.flag2 and config.flag3):
+        return []
 
-
-if __name__ == "__main__":
-    test_data = [1, 2, 3, 4, 5]
-    print("Testing original process_data:")
-    out = process_data(test_data, True, True, True, 1, None, None, None, 0.5, 100, False)
-    print("Result:", out)
+    transforms = {
+        1: lambda x: x * 2,
+        2: lambda x: x + 10
+    }
+    transform = transforms.get(config.mode, lambda x: x)
+    return [transform(item) for item in data]

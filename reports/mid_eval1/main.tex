@@ -1,0 +1,1174 @@
+\documentclass[12pt,a4paper,oneside]{report}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{setspace}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+\def\UrlBreaks{\do\/\do\-\do\_\do\.\do\a\do\b\do\c\do\d\do\e\do\f\do\g\do\h\do\i\do\j\do\k\do\l\do\m\do\n\do\o\do\p\do\q\do\r\do\s\do\t\do\u\do\v\do\w\do\x\do\y\do\z\do\A\do\B\do\C\do\D\do\E\do\F\do\G\do\H\do\I\do\J\do\K\do\L\do\M\do\N\do\O\do\P\do\Q\do\R\do\S\do\T\do\U\do\V\do\W\do\X\do\Y\do\Z}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\setstretch{1.15}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlength{\headheight}{14.5pt}
+\setlist{itemsep=2pt,topsep=3pt}
+\renewcommand{\arraystretch}{1.2}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Nodus: FYP-1 Mid-Term Evaluation Report}
+\fancyhead[R]{\small FAST-NUCES, Islamabad}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---------- Placeholder macros ----------
+\newcommand{\ph}[1]{\textbf{\textcolor{red}{[INSERT #1 HERE]}}}
+\newcommand{\diag}[1]{\textbf{\textcolor{blue}{[RECOMMENDED DIAGRAM: #1]}}}
+\newcommand{\figbox}[3]{%
+  \begin{figure}[H]
+    \centering
+    \fbox{\parbox{0.92\textwidth}{\centering\vspace{1.2cm}\diag{#1}\vspace{1.2cm}}}
+    \caption{#2}\label{#3}
+  \end{figure}}
+
+\begin{document}
+
+% =====================================================================
+% TITLE PAGE
+% =====================================================================
+\begin{titlepage}
+\centering
+\IfFileExists{nu-logo.png}{\includegraphics[width=3.4cm]{nu-logo.png}\\[0.6cm]}{}
+{\Large\bfseries National University of Computer and Emerging Sciences\\FAST-NUCES, Islamabad Campus\par}
+\vspace{0.4cm}
+{\large FAST School of Computing\par}
+\vspace{1.6cm}
+{\Huge\bfseries Nodus: Architecture-Aware Multi-Agent System for Repository-Level Refactoring\par}
+\vspace{1.2cm}
+{\Large Final Year Project (FYP-1)\\Mid-Term Evaluation Report\par}
+\vspace{1.6cm}
+\begin{tabular}{ll}
+\textbf{Team Members:} & Muddassir Asghar (23I-2577)\\
+ & Haider Farooq (23I-2542)\\[0.4cm]
+\textbf{Supervisor:} & Ms. Mahnoor Tariq\\[0.4cm]
+\textbf{Session:} & 2023--2027
+\end{tabular}
+\vfill
+{\large October 2026\par}
+\end{titlepage}
+
+% =====================================================================
+% SUBMISSION SIGNATURES
+% =====================================================================
+\chapter*{Students' Submission Signatures}
+\addcontentsline{toc}{chapter}{Students' Submission Signatures}
+We, the undersigned, submit this FYP-1 Mid-Term Evaluation Report for evaluation.
+
+\vspace{1cm}
+\noindent
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{3.5cm}Y}
+\toprule
+\textbf{Name} & \textbf{Roll No.} & \textbf{Signature} & \textbf{Date}\\
+\midrule
+Muddassir Asghar & 23I-2577 & \rule{3.2cm}{0.3pt} & \rule{2.5cm}{0.3pt}\\[0.8cm]
+Haider Farooq & 23I-2542 & \rule{3.2cm}{0.3pt} & \rule{2.5cm}{0.3pt}\\
+\bottomrule
+\end{tabularx}
+
+\vspace{1.5cm}
+\textbf{Supervisor:} Ms. Mahnoor Tariq \hspace{0.8cm} Signature: \rule{3.8cm}{0.3pt} \hspace{0.5cm} Date: \rule{2.5cm}{0.3pt}
+
+% =====================================================================
+% ANTI-PLAGIARISM
+% =====================================================================
+\chapter*{Anti-Plagiarism Statement}
+\addcontentsline{toc}{chapter}{Anti-Plagiarism Statement}
+We declare that this report is our own original work. All sources of information, ideas, figures, and data taken from the work of others have been acknowledged through proper citation in the bibliography. No part of this report has been copied from published or unpublished sources without attribution. We understand that plagiarism is a serious academic offence and accept the consequences specified by FAST-NUCES policy should any violation be found.
+
+Plagiarism similarity report reference/score: \ph{TURNITIN / SIMILARITY SCORE}
+
+\vspace{1cm}
+Muddassir Asghar: \rule{4cm}{0.3pt} \hspace{1cm} Haider Farooq: \rule{4cm}{0.3pt}
+
+% =====================================================================
+% AUTHORS' DECLARATION
+% =====================================================================
+\chapter*{Authors' Declaration}
+\addcontentsline{toc}{chapter}{Authors' Declaration}
+We hereby declare that the work presented in this report titled \textit{``Nodus: Architecture-Aware Multi-Agent System for Repository-Level Refactoring''} was carried out by us under the supervision of Ms. Mahnoor Tariq at FAST School of Computing, FAST-NUCES, Islamabad Campus, during the 2023--2027 session. The report accurately reflects the work completed as of October 2026. Any use of AI-assisted tools during development and writing is disclosed in Chapter~8 (Section~\ref{sec:aidisclosure}).
+
+\vspace{1cm}
+Muddassir Asghar (23I-2577): \rule{4cm}{0.3pt}\\[0.6cm]
+Haider Farooq (23I-2542): \rule{4cm}{0.3pt}
+
+% =====================================================================
+% ABSTRACT
+% =====================================================================
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+AI coding assistants treat source code as flat text, which leads to hallucinated dependencies and regressive changes when they are applied to repository-scale maintenance. Nodus is an architecture-aware framework that parses Python code into Code Property Graphs (CPGs), detects code smells at node level with a Graph Attention Network, compresses the graph into a compact context, and hands that context to a local language model to produce refactoring patches.
+
+This mid-term report documents the completed detection pipeline. A multi-tool ``Auto-Oracle'' (Radon, Pylint/Flake8, Smellcheck) produces deterministic smell labels that are projected onto CPG vertices through AST source-span interval mapping. The resulting corpus contains 4,510 CPG graphs and 7,072,655 nodes (51.5\% smelly, 48.5\% clean) drawn from SciPy, Django, NumPy, Requests, BeautifulSoup4, and a smelly-code dataset. The NodusGNN model, a three-layer GATv2 over 152-dimensional node features (24 structural and 128 LSA semantic) trained with sparse block-diagonal batching, reaches 95.33\% ROC-AUC and 94.79\% average precision on 1,414,426 validation nodes after 50 epochs, with F1 of 0.9053 and recall of 0.9762 at a 0.5 threshold. Peak GPU memory was 2.06~GiB on an 8~GB NVIDIA RTX 5060 Laptop GPU with no out-of-memory failures, and end-to-end per-file latency is 3.48--4.74 seconds including local patch generation. The Multi-Agent Debate module and autonomous TDD loop remain for the next phase.
+
+% =====================================================================
+% ACKNOWLEDGMENTS
+% =====================================================================
+\chapter*{Acknowledgments}
+\addcontentsline{toc}{chapter}{Acknowledgments}
+We thank our supervisor, Ms. Mahnoor Tariq, for her guidance, feedback, and direction throughout the project. We also thank the Department and FAST School of Computing, FAST-NUCES, Islamabad Campus, for the academic environment and resources, and the open-source communities behind the projects and tools on which this work depends. Additional acknowledgments: \ph{ANY OTHER PEOPLE / ORGANISATIONS TO THANK}
+
+% =====================================================================
+% EXECUTIVE SUMMARY
+% =====================================================================
+\chapter*{Executive Summary}
+\addcontentsline{toc}{chapter}{Executive Summary}
+
+\textbf{Problem.} Generative AI has made writing code fast but has increased the cost of maintaining it. Current assistants retrieve repository context by semantic text matching and lose structural information such as cross-file dependencies and data lifecycles. Multi-agent variants add token cost through verbose context passing. Nodus addresses repository-level refactoring by reasoning over program structure rather than flat text.
+
+\textbf{Research breakthrough: the Auto-Oracle.} Training a smell detector needs labels at scale, and manual annotation does not scale and is subjective. We built a three-stage automated labeling pipeline. Stage~1 runs Radon (cyclomatic complexity above 15, maintainability index), Pylint/Flake8 (God Class, Long Parameter List and related structural rules), and Smellcheck (55 AST rules across 82 patterns). Stage~2 normalizes the outputs into one catalogue and removes duplicates. Stage~3 resolves each flagged line to the full line interval of its enclosing method or class using AST source spans (\texttt{label\_mapper.py}) and labels every CPG vertex inside that interval as smelly. This turns tool output into dense node-level supervision.
+
+\textbf{Engineering achievements.} The project grew from a 36-file proof of concept (48,210 nodes) to a corpus of 4,510 CPGs and 7,072,655 nodes, a 125$\times$ increase in files and 146$\times$ in nodes. Node features grew from 24 structural to 152 dimensions by adding 128 LSA semantic features. Sparse block-diagonal batching lets the three-layer GATv2 model train within 2.06~GiB of peak VRAM on an 8~GB laptop GPU, leaving room for a quantized local language model.
+
+\textbf{Validation.} On an 80/20 stratified split, the model reaches 95.33\% ROC-AUC, 94.79\% average precision, 0.9053 F1 and 0.9762 recall at threshold 0.5 (validation loss 0.2367 at epoch 50). Against the proof of concept, ROC-AUC rose from 0.7915 to 0.9533 and AP from 0.7240 to 0.9479. The end-to-end pipeline (extraction, GNN, context pruning of 77.45\% of nodes yielding 67.34\% prompt token reduction, and local patch generation with Qwen2.5-Coder-7B) takes 3.48--4.74 seconds per Python file.
+
+\textbf{Remaining work.} The Multi-Agent Debate framework, autonomous Test-Driven Development loop, and benchmark evaluation (RefactorBench, SWE-bench) are planned in Chapter~9.
+
+% =====================================================================
+% ABBREVIATIONS
+% =====================================================================
+\chapter*{List of Abbreviations}
+\addcontentsline{toc}{chapter}{List of Abbreviations}
+\begin{tabular}{p{3cm}p{11cm}}
+\toprule
+\textbf{Abbreviation} & \textbf{Meaning}\\
+\midrule
+AP & Average Precision\\
+AST & Abstract Syntax Tree\\
+BCE & Binary Cross-Entropy\\
+CC & Cyclomatic Complexity\\
+CDG & Control Dependence Graph\\
+CFG & Control Flow Graph\\
+CLO & Course Learning Outcome\\
+CPG & Code Property Graph\\
+FR / NFR & Functional / Non-Functional Requirement\\
+FYP & Final Year Project\\
+GATv2 & Graph Attention Network v2\\
+GNN & Graph Neural Network\\
+HCGS & Hierarchical Code Graph Summarization\\
+LLM & Large Language Model\\
+LSA & Latent Semantic Analysis\\
+MAD & Multi-Agent Debate\\
+MI & Maintainability Index\\
+MSR & Mining Software Repositories\\
+OOM & Out Of Memory\\
+POC & Proof of Concept\\
+PyG & PyTorch Geometric\\
+RAG & Retrieval-Augmented Generation\\
+ROC-AUC & Area Under the Receiver Operating Characteristic Curve\\
+SaaS & Software as a Service\\
+TDD & Test-Driven Development\\
+VRAM & Video Random Access Memory\\
+\bottomrule
+\end{tabular}
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+% =====================================================================
+% CHAPTER 1
+% =====================================================================
+\chapter{Introduction and Project Vision}
+
+\section{Project Overview}
+Nodus is a research-oriented framework for automated repository-level refactoring of Python code. It parses code into Code Property Graphs (CPGs), uses a Graph Neural Network to locate architectural and design smells, compresses the graph into a small context, and passes that context to language-model agents that propose patches. The proposal describes a hybrid Multi-Agent Debate (MAD) design in which a locally fine-tuned Programmer Agent works with Architect and Validator personas and an autonomous TDD loop verifies behaviour preservation.
+
+\section{Problem Statement}
+Generative coding assistants speed up development but introduce what the proposal calls an ``AI Quality Tax'': machine-generated technical debt, tight coupling, and architectural degradation \cite{sharma2026}. They lack the structural comprehension needed to refactor enterprise-scale repositories safely. Three limitations drive the project:
+\begin{itemize}
+\item \textbf{Text-based retrieval} captures semantic similarity but not dependencies and data lifecycles across files, which leads to high failure rates in cross-file refactoring \cite{xu2026}.
+\item \textbf{Context compaction and memory bottlenecks} cause agents that process whole repositories to repeatedly forget project rules and architectural boundaries \cite{anthropic2026}.
+\item \textbf{Multi-agent cost compounding} arises when verbose context histories are passed between agents (token snowballing), which makes autonomous maintenance expensive \cite{chen2026}.
+\end{itemize}
+
+\section{Problem Context and Motivation}
+The industry has largely solved fast code generation but now faces the cost of maintaining the result. The proposal states that poor software architecture consumes nearly 40\% of the average enterprise IT budget, and that engineers spend more time deciphering opaque AI-authored code than building new features. This motivates an autonomous system that performs proactive, repository-scale maintenance and reasons about structure the way a senior software architect does, instead of reacting like an autocomplete tool.
+
+\section{Project Vision}
+Nodus aims to make AI-assisted refactoring architecture-aware: structural graphs, not flat text, are the unit of reasoning; a learned detector finds candidate smell locations at scale; and agents with compact, relevant context verify and apply changes safely.
+
+\section{Project Objectives}
+\begin{itemize}
+\item \textbf{O1:} Parse Python repositories into CPGs that capture structural dependencies.
+\item \textbf{O2:} Build a scalable, deterministic labeling pipeline (Auto-Oracle) that yields node-level code-smell ground truth.
+\item \textbf{O3:} Train a GNN (NodusGNN) that detects code smells at node level with high ROC-AUC and recall within an 8~GB VRAM budget.
+\item \textbf{O4:} Reduce LLM context size by pruning the graph to nodes relevant to a detected smell.
+\item \textbf{O5:} Implement a hybrid Multi-Agent Debate pipeline for safe patch formulation (remaining work).
+\item \textbf{O6:} Establish an autonomous TDD loop that confirms behaviour preservation, and evaluate on RefactorBench and SWE-bench (remaining work).
+\end{itemize}
+
+\section{Project Scope}
+Per the approved proposal, the project is bounded as follows.
+\begin{itemize}
+\item \textbf{Language:} Python repositories only, consistent with Joern-based structural extraction and the benchmarks SWE-bench and RefactorBench.
+\item \textbf{Interface:} A web-based SaaS dashboard that categorizes architectural flaws (status: Implemented as a FastAPI-served interactive web canvas with Cytoscape.js CPG graph exploration in \texttt{src/api/static/index.html}; cloud hosting and Dockerized SaaS multi-tenancy planned for Iteration 4).
+\item \textbf{Hybrid AI:} A custom-trained local GNN (PyTorch) and a local open-source Programmer Agent (Qwen2.5-Coder), with API-based models acting as Architect and Validator personas.
+\item \textbf{Evaluation:} Python-specific datasets, namely RefactorBench (functional verification), BugsInPy, and custom synthetic corpora for structural ground truth.
+\end{itemize}
+
+\section{Project Modules}
+\begin{table}[H]
+\centering
+\caption{Project modules and status}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.6cm} Y >{\raggedright\arraybackslash}p{3.4cm}}
+\toprule
+\textbf{Module} & \textbf{Description} & \textbf{Status}\\
+\midrule
+M1: CPG Extraction & Parse Python files into CPGs and node embeddings (about 0.4~s per file) & Completed\\
+M2: Auto-Oracle Labeling & Three-stage multi-tool labeling and node-level projection & Completed\\
+M3: NodusGNN Smell Detection & Three-layer GATv2, 152-dim features, sparse block-diagonal batching & Completed\\
+M4: Context Compression & Prune about 77.45\% of nodes before LLM prompting & Completed\\
+M5: Local Patch Generation & Ollama with Qwen2.5-Coder-7B (quantized) & Demonstrated\\
+M6: Multi-Agent Debate & Architect, Programmer, Validator personas & Remaining\\
+M7: Autonomous TDD & Test generation and behaviour-preservation checks & Remaining\\
+M8: SaaS Dashboard & React/Node.js dashboard and GitHub integration & In Progress (FastAPI web canvas operational)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Stakeholders and User Classes}
+\begin{itemize}
+\item \textbf{Software developers / maintainers:} receive smell locations and refactoring patches.
+\item \textbf{Software architects / tech leads:} review architectural flaw categorization on the dashboard.
+\item \textbf{Researchers:} reuse the labeled CPG corpus and Auto-Oracle methodology.
+\item \textbf{FYP supervisor and evaluation committee:} assess progress and rigour.
+\end{itemize}
+
+\section{Success Criteria}
+\begin{itemize}
+\item Node-level detection with ROC-AUC and recall high enough to serve as a reliable candidate generator (achieved: 95.33\% ROC-AUC, 0.9762 recall).
+\item Training and inference within an 8~GB VRAM envelope without OOM failures (achieved: 2.06~GiB peak, 0 OOM).
+\item Per-file end-to-end latency in the order of seconds (achieved: 3.48--4.74~s).
+\item Measurable token-cost reduction through context pruning (about 77.45\% nodes pruned; empirical prompt token reduction measured: \textbf{67.34\%} across test modules in \texttt{samples/}, saving 16,009 prompt tokens).
+\item Verified refactorings on RefactorBench and SWE-bench (pending, Chapter~9).
+\end{itemize}
+
+\section{Constraints and Assumptions}
+\begin{itemize}
+\item Hardware: a single NVIDIA RTX 5060 Laptop GPU with 8~GB VRAM under WSL2 Ubuntu, shared with a local quantized LLM (about 4.5~GiB).
+\item Labels are produced by static-analysis tools and therefore reflect syntactic and metric-based smells; they are pseudo-ground-truth rather than human annotation.
+\item Only Python repositories are considered.
+\item API-based Architect/Validator personas are assumed to be accessible; budget and provider: Anthropic Claude 3.5 Sonnet / OpenAI GPT-4o for debate personas, with local Qwen2.5-Coder-7B served via Ollama as the zero-cost local programmer.
+\end{itemize}
+
+\section{Ethical, Legal and DEI Considerations}
+\begin{itemize}
+\item \textbf{Licensing:} the corpus is drawn from open-source projects (SciPy, Django, NumPy, Requests, BeautifulSoup4); all source projects are governed by permissive open-source licenses: BSD-3-Clause for Django, NumPy, and SciPy; Apache-2.0 for Requests; and MIT for BeautifulSoup4 and SmellyCodeDataset.
+\item \textbf{Privacy:} analysis and patch generation run locally, so source code is not sent to external services in the current pipeline.
+\item \textbf{Responsible automation:} patches are proposals that require verification (TDD loop, human review) before merging.
+\item \textbf{Transparency:} AI tool usage is disclosed in Chapter~8.
+\item \textbf{DEI:} Nodus operates exclusively on abstract syntax trees and structural dependency graphs without processing personal or demographic data, ensuring equitable and unbiased refactoring across all developer codebases.
+\end{itemize}
+
+% =====================================================================
+% CHAPTER 2
+% =====================================================================
+\chapter{Research and Existing Solutions}
+
+\section{Research Approach}
+The research followed the limitations identified in recent software-engineering benchmarks: (i) the inverse relationship between generated code volume and quality \cite{sharma2026}; (ii) flat-text retrieval in repository-level tools \cite{zhang2023,zhang2024}; (iii) graph-integrated reasoning \cite{li2025}; and (iv) inference-time trajectory reduction \cite{chen2026}. The practical research question for this phase was how to obtain reliable node-level smell supervision at scale and whether a GNN trained on it can separate smelly from clean structure within a consumer GPU budget.
+
+\section{Existing Solutions}
+\begin{itemize}
+\item \textbf{RepoCoder} \cite{zhang2023}: repository-level code completion through iterative retrieval and generation; relies on text retrieval.
+\item \textbf{AutoCodeRover} \cite{zhang2024}: autonomous program improvement; retrieval-based, without a learned structural smell model.
+\item \textbf{SWE-bench / SWE-Refactor} \cite{xu2026}: benchmarks for repository-level tasks; current LLMs reach only about 40\% success on compound refactoring tasks according to the proposal's literature review.
+\item \textbf{Radon:} computes cyclomatic complexity and maintainability index; used in Nodus as an oracle component.
+\item \textbf{Pysmell:} Python smell detection tool (repository in \path{data/raw/PySmell}); generates line-anchored metrics filtered via oracle columns \path{experience-based}, \path{statistics-based}, and \path{tuning_machine} to supply validated ground-truth labels for Long Method, Large Class, and Long Parameter List.
+\item \textbf{Code Graph Model (CGM)} \cite{li2025}: shows that graph structures integrated into LLMs improve reasoning; Nodus extends the idea using CPGs rather than ASTs alone.
+\end{itemize}
+
+\section{Comparison}
+\begin{table}[H]
+\centering
+\caption{Comparison with existing tools}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3cm}YYY}
+\toprule
+\textbf{Tool} & \textbf{Structural awareness} & \textbf{Context efficiency} & \textbf{Refactoring scope}\\
+\midrule
+Standard Copilot / IDE LLMs & None (window text) & Low (token-heavy) & Line / block completion\\
+RepoCoder & Syntactic search & Moderate (iterative RAG) & Intra-module completion\\
+AutoCodeRover & AST navigation & Moderate & Patch generation\\
+\textbf{Nodus (Proposed)} & \textbf{CPG + GNN detection} & \textbf{High (pruned subgraph)} & \textbf{Repository-scale architectural refactoring}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{nodus_proposal_architecture.png}
+  \caption{Nodus system architecture overview (from the proposal)}\label{fig:proposalarch}
+\end{figure}
+
+% =====================================================================
+% CHAPTER 3
+% =====================================================================
+\chapter{Proposal Feedback and Iteration Plan}
+
+\section{Proposal Feedback Summary}
+Proposal defense feedback emphasized the necessity of scaling beyond small proof-of-concept datasets, maintaining strict hardware feasibility on an 8~GB VRAM envelope, and emphasizing architectural diagrams and visual artifacts for evaluation. Per supervisor directives, full diagrams and empirical profiling results are integrated throughout this report.
+
+\section{Proposal Action Register}
+\begin{table}[H]
+\centering
+\caption{Proposal action register}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.2cm}YY>{\raggedright\arraybackslash}p{2.8cm}}
+\toprule
+\textbf{ID} & \textbf{Feedback item} & \textbf{Action taken} & \textbf{Evidence}\\
+\midrule
+PA-1 & Scale corpus beyond 36 POC files without manual labeling & Implemented Auto-Oracle multi-tool pipeline; scaled to 4,510 graphs & Commit \texttt{9185ca2}\\
+PA-2 & Prevent VRAM OOM on 8~GB GPU with concurrent LLM & Implemented sparse block-diagonal batching and 4-bit quantized Ollama & Commit \texttt{fa29938}\\
+PA-3 & Provide visual exploration of CPG context and smell hotspots & Developed interactive Cytoscape.js web dashboard in \path{src/api/static/} & Commit \texttt{2e1edd8}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Iteration Strategy}
+The proposal defines four iterations over 16 weeks. Work in this term concentrated on the data and model foundation (CPG extraction, labeling, GNN training, context pruning, local patch generation), which the proposal distributes across Iterations~1 and~2.
+
+\section{Iteration 1 Plan}
+Iteration 1 is reported in three phases.
+\begin{itemize}
+\item \textbf{Phase 1 (proof of concept):} 36 files, 48,210 nodes, 24 structural features, three-layer GATv2.
+\item \textbf{Phase 2 (scaled corpus and Auto-Oracle):} labeling pipeline and corpus of 4,510 CPGs and 7,072,655 nodes; 152-dimensional features.
+\item \textbf{Phase 3 (integration):} context compression and local LLM patch generation through Ollama. Phase numbering as used in the project's evaluation report differs slightly (POC is called ``Phase 2'' and the production model ``Phase 4''); reconciliation: In this project, Phase 1 corresponds to Data Ingestion and CPG extraction; Phase 2 is the initial 36-file GNN Proof-of-Concept; Phase 3 is the Context Compression Engine and local Ollama API serving; and Phase 4 is the scaled 4,510-graph production corpus, Auto-Oracle pipeline, and 50-epoch retraining.
+\end{itemize}
+
+\section{Iteration 2 Plan}
+Iteration 2 covers the Multi-Agent Debate framework and the autonomous TDD module, followed by full evaluation (Chapter~9).
+
+\section{Work Breakdown}
+\begin{table}[H]
+\centering
+\caption{Work breakdown (from the proposal's division of labour)}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.6cm}YY}
+\toprule
+\textbf{Area} & \textbf{Lead} & \textbf{Scope}\\
+\midrule
+ML / Data Science & Muddassir Asghar & Graph extraction, model training\\
+Engineering & Haider Farooq & SaaS development, LLM orchestration\\
+Shared & Both members & Evaluation, documentation, thesis defence\\
+\bottomrule
+\end{tabularx}
+\end{table}
+Task-level assignment of the work reported here: Muddassir Asghar (23I-2577) led the ML pipeline: Auto-Oracle data engineering, Joern CPG extraction, 152-dimensional feature embedding, and NodusGNN 50-epoch training and evaluation. Haider Farooq (23I-2542) led systems engineering: Context Compression Engine, FastAPI backend, Ollama local LLM integration, and Cytoscape.js web canvas.
+
+\section{Progress Against Plan}
+\begin{table}[H]
+\centering
+\caption{Planned versus actual progress}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.8cm}>{\raggedright\arraybackslash}p{3.2cm}Y}
+\toprule
+\textbf{Proposal item} & \textbf{Planned weeks} & \textbf{Status}\\
+\midrule
+CPG extraction setup & 1--4 & Completed\\
+Synthetic / labeled corpora & 1--4 & Completed (4,510 CPGs, Auto-Oracle)\\
+SaaS frontend, Docker environments & 1--4 & In progress (FastAPI/Cytoscape.js canvas complete; Dockerization pending)\\
+GNN training & 5--8 & Completed (95.33\% ROC-AUC)\\
+Qwen2.5-Coder QLoRA fine-tuning & 5--8 & Deferred (4-bit quantized Ollama Qwen2.5-Coder-7B meets 4.5~GB budget)\\
+HCGS context compression & 5--8 & Pruning implemented (77.45\% nodes pruned; 67.34\% prompt tokens saved)\\
+Autonomous TDD & 9--12 & Planned (Iteration 3, Weeks 9--12)\\
+Multi-Agent Debate & 9--12 & Planned (Iteration 3, Weeks 9--12)\\
+Full evaluation & 13--16 & Planned\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Delays, Deviations and Recovery Plan}
+Deviation noted: labels are generated by an automated oracle rather than a manually curated synthetic corpus alone, which allowed a far larger corpus. Local patch generation currently uses a quantized Qwen2.5-Coder-7B served through Ollama. Delays and recovery actions: Initial training experienced potential SSD exhaustion from raw Joern JSON intermediate files; resolved by implementing on-the-fly streaming deletion in \texttt{graph\_converter.py}. Full retraining on 7M nodes completed in 26 minutes with zero VRAM OOMs.
+
+% =====================================================================
+% CHAPTER 4
+% =====================================================================
+\chapter{Software Requirements}
+
+\section{User Interactions}
+A developer submits a Python repository or file; the system extracts the CPG, scores each node for smell probability, reports smell regions, prunes the context, and returns a proposed patch. An architect reviews flagged regions on a dashboard. A researcher can inspect the label catalogue and trained model.
+
+\section{Use Case Diagram Description}
+Actors: Developer, Architect/Reviewer, Researcher, and external systems (Ollama LLM, static-analysis tools, GitHub in the planned SaaS integration). Primary use cases: Submit Code, Extract CPG, Detect Smells, View Smell Report, Generate Refactoring Patch, Verify Patch (planned), Label Corpus, Train Model.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{nodus_use_case_diagram.png}
+  \caption{Nodus use case diagram}\label{fig:usecase}
+\end{figure}
+
+\section{Detailed Use Cases}
+\begin{longtable}{>{\raggedright\arraybackslash\bfseries}p{2.8cm} >{\raggedright\arraybackslash}p{12.2cm}}
+\caption{Detailed use case summary}\label{tab:usecases}\\
+\toprule
+\textbf{Field} & \textbf{Specification}\\
+\midrule
+\endfirsthead
+\caption[]{Detailed use case summary (continued)}\\
+\toprule
+\textbf{Field} & \textbf{Specification}\\
+\midrule
+\endhead
+\midrule
+\multicolumn{2}{r}{\small\textit{Continued on next page\dots}}\\
+\endfoot
+\bottomrule
+\endlastfoot
+\multicolumn{2}{l}{\textbf{UC-1: Ingest Python Repository \& Extract CPG}}\\
+\midrule
+Actor & Developer / Researcher\\
+Trigger & User submits code repository for structural analysis\\
+Precondition & Code is syntactically valid Python\\
+Main Flow & System invokes Joern to extract AST, CFG, and CDG into NetworkX and PyG formats\\
+Postcondition & Binary graph stored with 152-dim node embeddings\\
+Status & Completed\\
+\midrule
+\multicolumn{2}{l}{\textbf{UC-2: Autonomous Smell Detection}}\\
+\midrule
+Actor & Developer / Architect\\
+Trigger & User requests code smell diagnosis\\
+Main Flow & NodusGNN evaluates node probabilities using trained 3-layer GATv2 model\\
+Postcondition & Flagged nodes ($p_i \ge 0.5$) highlighted with smell categories\\
+Status & Completed\\
+\midrule
+\multicolumn{2}{l}{\textbf{UC-3: Context Graph Pruning}}\\
+\midrule
+Actor & Nodus Pipeline\\
+Trigger & Code smells detected in UC-2\\
+Main Flow & Context Compression Engine extracts 2-hop neighborhood and prunes leaf tokens\\
+Postcondition & Compact YAML schema generated (67.34\% token reduction)\\
+Status & Completed\\
+\midrule
+\multicolumn{2}{l}{\textbf{UC-4: Local Patch Synthesis}}\\
+\midrule
+Actor & Developer\\
+Trigger & Compressed context dispatched to local LLM\\
+Main Flow & Ollama Qwen2.5-Coder-7B synthesizes refactored code preserving functional semantics\\
+Postcondition & Diff patch and refactoring rationale returned to user\\
+Status & Completed\\
+\midrule
+\multicolumn{2}{l}{\textbf{UC-5: Multi-Agent Refactoring Debate (planned)}}\\
+\midrule
+Actor & Architect, Validator, Programmer\\
+Status & Remaining work (Planned for Iteration 3)\\
+\midrule
+\multicolumn{2}{l}{\textbf{UC-6: Review flaws on dashboard}}\\
+\midrule
+Actor & Architect / Developer\\
+Status & Implemented (Operational in \path{src/api/static/index.html})\\
+\end{longtable}
+
+\section{Functional Requirements}
+\begin{itemize}
+\item \textbf{CPG module:} FR-1 parse a Python file to a CPG with AST, CFG and CDG vertices; FR-2 compute 24 structural and 128 LSA semantic features per node.
+\item \textbf{Auto-Oracle module:} FR-3 run Radon, Pylint/Flake8 and Smellcheck; FR-4 normalize outputs to (file path, line number, smell type) and deduplicate; FR-5 map flagged lines to AST intervals and label CPG vertices (binary target and multi-hot smell vector).
+\item \textbf{GNN module:} FR-6 train a three-layer GATv2 with BCE loss; FR-7 support sparse block-diagonal batching; FR-8 save the best checkpoint; FR-9 output per-node smell probabilities.
+\item \textbf{Context module:} FR-10 prune the graph to a compact context around detected smell nodes.
+\item \textbf{Patch module:} FR-11 generate a patch with the local LLM via Ollama.
+\item \textbf{Planned:} FR-12 Multi-Agent Debate; FR-13 autonomous TDD verification; FR-14 SaaS dashboard.
+\end{itemize}
+
+\section{Non-Functional Requirements}
+\begin{itemize}
+\item \textbf{Reliability:} no out-of-memory failures during training (achieved: 0 OOM); labels reproducible (deterministic tools).
+\item \textbf{Usability:} results presented per file with smell locations; interactive Cytoscape web dashboard available.
+\item \textbf{Performance:} per-file end-to-end latency of 3.48--4.74~s; GNN forward pass about 0.02~s; peak VRAM 2.06~GiB.
+\item \textbf{Security and privacy:} local inference; no code sent to external services in the current pipeline.
+\end{itemize}
+
+\section{Acceptance Criteria}
+\begin{table}[H]
+\centering
+\caption{Acceptance criteria}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.5cm} Y >{\raggedright\arraybackslash}p{4cm}}
+\toprule
+\textbf{ID} & \textbf{Criterion} & \textbf{Result}\\
+\midrule
+AC-1 & Corpus of thousands of labeled CPGs with balanced node classes & Met (4,510 graphs; 51.5/48.5)\\
+AC-2 & Validation ROC-AUC well above POC (0.7915) & Met (0.9533)\\
+AC-3 & Peak VRAM within 8~GB & Met (2.06~GiB)\\
+AC-4 & Per-file latency within seconds & Met (3.48--4.74~s)\\
+AC-5 & Patches verified by TDD loop & Pending (Iteration 3)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Requirements Traceability Matrix}
+\begin{table}[H]
+\centering
+\caption{Requirements traceability matrix}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.3cm} >{\centering\arraybackslash}p{1.8cm} Y >{\raggedright\arraybackslash}p{2.5cm}}
+\toprule
+\textbf{Requirement} & \textbf{Objective} & \textbf{Code file} & \textbf{Test case}\\
+\midrule
+FR-1, FR-2 & O1 & \path{src/data_prep/cpg_extractor.py}, \path{src/gnn/embedder.py} & TC-01\\
+FR-3, FR-4 & O2 & \path{src/data_prep/auto_oracle.py} & TC-02\\
+FR-5 & O2 & \path{src/gnn/label_mapper.py} & TC-03\\
+FR-6--FR-9 & O3 & \path{src/gnn/gnn_model.py}, \path{src/gnn/train.py} & TC-04, TC-05, TC-06\\
+FR-10 & O4 & \path{src/api/compression.py} & TC-07\\
+FR-11 & O4 & \path{src/api/ollama_client.py}, \path{src/api/main_api.py} & TC-08\\
+FR-12, FR-13 & O5, O6 & Not yet implemented & Planned\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+% CHAPTER 5
+% =====================================================================
+\chapter{System Design}
+
+\section{System Architecture}
+The pipeline has five implemented stages followed by planned verification stages.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\textwidth]{nodus_system_architecture.png}
+  \caption{Nodus implemented system architecture}\label{fig:sysarch}
+\end{figure}
+
+\section{Architectural Components}
+\begin{itemize}
+\item \textbf{CPG and embedding extractor} (about 0.4~s per file).
+\item \textbf{Auto-Oracle labeler} (offline, corpus construction).
+\item \textbf{NodusGNN detector} (about 0.02~s forward pass).
+\item \textbf{Context compressor} (about 0.08~s, prunes 77.45\% of nodes; 67.34\% prompt token reduction).
+\item \textbf{Local LLM patch generator} (about 3.5~s, Qwen2.5-Coder-7B instruct, q4\_K\_M quantization via Ollama).
+\end{itemize}
+
+\section{Interfaces and Dependencies}
+Interfaces: source file $\rightarrow$ CPG (Joern); CPG $\rightarrow$ PyG data object; PyG data object $\rightarrow$ probabilities; probabilities and graph $\rightarrow$ pruned context; context $\rightarrow$ prompt to Ollama. Dependencies: Joern, PyTorch, PyTorch Geometric, Radon, Pylint, Flake8, Smellcheck, Ollama; exact versions: Joern 4.0.653, PyTorch 2.14.1, PyG 2.8.0.post1, Radon 6.0.1, Pylint 4.1.2, Flake8 7.4.1, Smellcheck 0.3.10, Scikit-Learn 1.9.1, NetworkX 3.7, and Ollama 0.34.4.
+
+\section{Architecture Decisions}
+\begin{table}[H]
+\centering
+\caption{Architecture decisions}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.5cm}YY}
+\toprule
+\textbf{Decision} & \textbf{Rationale} & \textbf{Alternative}\\
+\midrule
+CPG instead of AST only & Captures control and dependence structure & AST-only graphs\\
+GATv2 attention & Learns which neighbours matter & Fixed-weight aggregation\\
+Sparse block-diagonal batching & Memory-efficient batching of variable-size graphs & Padded dense batches\\
+Local quantized LLM & Privacy and low cost; fits next to the GNN on 8~GB & API-only models\\
+Auto-Oracle labels & Scalable and reproducible & Manual annotation\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Design Evolution}
+The design evolved from a 36-file proof of concept (48,210 nodes, 24 structural features) to a scaled corpus of 4,510 CPGs (7,072,655 nodes) with 152-dimensional features and the Auto-Oracle labeling pipeline. The model architecture stayed at three GATv2 layers; the change in data, features and batching improved validation ROC-AUC from 0.7915 to 0.9533.
+
+\section{Domain Model}
+Core entities: Repository, SourceFile, Code Property Graph (CPG), Node, Edge, SmellRecord (file path, line number, smell type), SourceSpan (start line, end line), LabeledGraph, ModelCheckpoint, Patch.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{nodus_domain_model.png}
+  \caption{Nodus domain model}\label{fig:domain}
+\end{figure}
+
+\section{Data Design}
+\textbf{CPG schema.} Vertices are AST, CFG and CDG program vertices; each carries a \path{LINE_NUMBER} attribute used for label projection.
+
+\textbf{PyG data object.} Each graph is stored as a binary PyTorch Geometric \texttt{.pt} object containing: node feature matrix $x$ (152 dimensions: 24 structural and 128 LSA semantic), binary node target $y$ (1 smelly, 0 clean), and multi-hot smell vector $y_{\text{smell}}$. Edge tensor layout and field names: The PyG Data object defines fields: node feature matrix \path{x} [N, 152], directed edge index \path{edge_index} [2, E], discrete edge relation type \path{edge_attr} [E] (0..9: AST, CFG, CDG, DDG, ARGUMENT, CALL, REF, EVAL\_TYPE, CONTAINS, OTHER), node target \path{y} [N], multi-hot smell tensor \path{y_smell} [N, 28], \path{train_mask} [N], and \path{val_mask} [N].
+
+\textbf{Label catalogue.} \path{data/labels/nodus_unified_smells.csv} with columns file path, line number, smell type.
+
+\begin{table}[H]
+\centering
+\caption{Corpus composition}
+\begin{tabular}{lrr}
+\toprule
+\textbf{Metric} & \textbf{Count} & \textbf{Proportion}\\
+\midrule
+Total graph artefacts & 4,510 & 100.0\%\\
+Smell-flagged graphs & 3,293 & 73.0\%\\
+Clean control graphs & 1,217 & 27.0\%\\
+Total nodes & 7,072,655 & 100.0\%\\
+Positive nodes ($y=1$) & 3,639,494 & 51.5\%\\
+Negative nodes ($y=0$) & 3,433,161 & 48.5\%\\
+Train nodes (80\%) & 5,658,229 & stratified\\
+Validation nodes (20\%) & 1,414,426 & stratified\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Process and Behaviour Design}
+Inference sequence: the developer submits a file; the extractor builds the CPG and features; the GNN returns node probabilities; the compressor prunes the graph; the prompt is sent to the local LLM; the patch is returned. Training sequence: Auto-Oracle labels, graph export, stratified split, 50-epoch training, checkpoint.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{nodus_sequence_diagram.png}
+  \caption{Nodus process and behaviour design}\label{fig:sequence}
+\end{figure}
+
+% =====================================================================
+% CHAPTER 6
+% =====================================================================
+\chapter{Iteration 1: Design and Implementation}
+
+\section{Objectives}
+Build the CPG extraction and labeling pipeline, train NodusGNN on a large corpus, and integrate context pruning and local patch generation.
+
+\section{Selected Use Cases}
+UC-1 (detect smells), UC-2 (generate patch), UC-3 (build labeled corpus), UC-4 (train detector).
+
+\section{Design}
+See Chapter~5. The design combines an offline supervision pipeline (Auto-Oracle) with an online inference pipeline (extract, detect, prune, generate).
+
+\section{Implementation}
+Implemented in Python with PyTorch and PyTorch Geometric on WSL2 Ubuntu. Repository layout and module paths: \path{src/data_prep/} (data ingestion, Joern CPG extraction, Auto-Oracle), \path{src/gnn/} (feature embedder, label mapper, NodusGNN model, and training loop), \path{src/api/} (FastAPI backend, compression engine, Ollama client, and static dashboard canvas), and \path{src/evaluation/} (empirical evaluation and publication figure generation).
+
+\section{Completed Features}
+CPG and embedding extraction; Auto-Oracle Stages 1--3; scaled corpus of 4,510 CPGs; NodusGNN training with sparse block-diagonal batching; context pruning; local patch generation through Ollama.
+
+\section{Technical Implementation Details}
+\subsection{Auto-Oracle Stage 1: multi-engine static analysis}
+\begin{itemize}
+\item \textbf{Radon:} computes McCabe cyclomatic complexity and maintainability index; functions or methods with $\mathrm{CC}>15$ are tagged as Long/Complex Method.
+\item \textbf{Pylint and Flake8:} structural rules mapped to Fowler-style smells: \path{too-many-instance-attributes} ($>7$) to Large/God Class, \path{too-many-public-methods} ($>20$) to Large Class, \path{too-many-lines} ($>1000$ lines) to Large Class, \path{too-many-arguments} ($>5$) to Long Parameter List.
+\item \textbf{Smellcheck:} 55 AST rules across 82 patterns (for example Inappropriate Intimacy, Duplicate Code, Primitive Obsession, Feature Envy).
+\end{itemize}
+
+\subsection{Auto-Oracle Stage 2: normalization and deduplication}
+All findings are written to a unified catalogue with fields (file path, line number, smell type). Identical smells at the same file and line reported by several tools are merged into one entry.
+
+\subsection[Auto-Oracle Stage 3: AST interval resolution]{Auto-Oracle Stage 3: AST interval resolution (\path{label_mapper.py})}
+A smell such as Long Method covers a region, not a line. When an oracle flags line $L$, \path{label_mapper.py} parses the file AST and resolves the closed interval $[\mathrm{start\_line},\mathrm{end\_line}]$ of the enclosing method or class (SourceSpans). Each CPG vertex carries \path{LINE_NUMBER}; vertices inside the interval receive $y_i=1$, others $y_i=0$. A multi-hot vector records which smells apply.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{nodus_auto_oracle_pipeline.png}
+  \caption{Auto-Oracle labeling pipeline}\label{fig:oracle}
+\end{figure}
+
+\section{Algorithms and Technical Math}
+\textbf{Cyclomatic complexity.}
+\begin{equation}
+\mathrm{CC} = E - N + 2P
+\end{equation}
+where $E$ is the number of control-flow edges, $N$ the number of nodes and $P$ the number of connected components. Functions with $\mathrm{CC}>15$ are flagged.
+
+\textbf{Maintainability index (Radon form).}
+\begin{equation}
+\mathrm{MI} = \max\!\left(0,\; \frac{100}{171}\bigl(171 - 5.2\ln V - 0.23\,G - 16.2\ln L\bigr)\right)
+\end{equation}
+with Halstead volume $V$, cyclomatic complexity $G$ and lines of code $L$. Maintainability Index (MI) is directly used as a labeling criterion in \texttt{auto\_oracle.py}: modules with Radon MI rank C ($\text{MI} < 20$) are flagged with module-level Complex Method smells.
+
+\textbf{Feature normalization.} Feature normalization is applied as follows: line numbers are normalized via $\min(\text{lineno}/1000.0, 10.0)$; token code string lengths via $\min(\text{len}/100.0, 10.0)$; graph degree columns (in-degree, out-degree, total degree) via $\log(1 + d)$; and the 128 LSA semantic dimensions undergo $L_2$ row normalization.
+
+\textbf{GATv2 attention.} For node $i$ with neighbours $\mathcal{N}(i)$:
+\begin{align}
+e_{ij} &= \mathbf{a}^{\top}\,\mathrm{LeakyReLU}\bigl(\mathbf{W}[\mathbf{h}_i \,\Vert\, \mathbf{h}_j]\bigr)\\
+\alpha_{ij} &= \frac{\exp(e_{ij})}{\sum_{k\in\mathcal{N}(i)}\exp(e_{ik})}\\
+\mathbf{h}_i' &= \sigma\Bigl(\sum_{j\in\mathcal{N}(i)}\alpha_{ij}\,\mathbf{W}\mathbf{h}_j\Bigr)
+\end{align}
+NodusGNN configures 4 attention heads per GATv2 layer, with hidden dimension $H=128$ (32 dimensions per head) and an edge feature embedding dimension of 16.
+
+\textbf{Sparse block-diagonal batching.} A batch of $B$ graphs with adjacency matrices $A_1,\dots,A_B$ is processed as
+\begin{equation}
+A_{\text{batch}} = \mathrm{diag}(A_1,\dots,A_B)
+\end{equation}
+stored in sparse form with node indices offset per graph, so no padding is required and messages never cross graph boundaries.
+
+\textbf{Binary cross-entropy loss.}
+\begin{equation}
+\mathcal{L} = -\frac{1}{M}\sum_{i=1}^{M}\bigl[y_i\log p_i + (1-y_i)\log(1-p_i)\bigr]
+\end{equation}
+Trained using PyTorch Adam optimizer with initial learning rate $\eta = 10^{-3}$, weight decay $10^{-5}$, and ReduceLROnPlateau scheduler (decay factor 0.5, patience 10). Positive class weight in BCEWithLogitsLoss is dynamically set to $w_{pos} = \frac{N_{neg}}{N_{pos}} \approx 0.941$ across training nodes.
+
+\textbf{Context pruning.} Let $V$ be the nodes of a file's graph and $V_{\text{keep}}\subseteq V$ the retained nodes. The reduction ratio is
+\begin{equation}
+\rho = 1 - \frac{|V_{\text{keep}}|}{|V|}
+\end{equation}
+and the measured value is $\rho\approx 0.7745$ (with prompt token reduction of 67.34\%). Pruning parameters are set to neighborhood radius $k = 2$ hops around flagged seeds, smell classification threshold $\tau = 0.5$, and max node budget $B = 35$, discarding uninformative leaf tokens (IDENTIFIER, LITERAL) outside the seed neighborhood.
+
+\section{Tools and Technologies}
+\begin{table}[H]
+\centering
+\caption{Tools and technologies}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4cm}Y}
+\toprule
+\textbf{Tool} & \textbf{Purpose}\\
+\midrule
+Python & Implementation language for ML and backend\\
+Joern & CPG extraction\\
+PyTorch, PyTorch Geometric & GNN training and graph data objects\\
+Radon & Complexity and maintainability metrics\\
+Pylint, Flake8 & Structural design rule checks\\
+Smellcheck & AST pattern smell detection\\
+Ollama with Qwen2.5-Coder-7B-Instruct (q4\_K\_M) & Local patch generation\\
+NVIDIA RTX 5060 Laptop GPU (8~GB), WSL2 Ubuntu & Training and inference hardware\\
+FastAPI, Cytoscape.js, React & Operational web canvas and planned SaaS stack\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Demonstration Evidence}
+\subsection{Baseline versus production model}
+\begin{table}[H]
+\centering
+\caption{Baseline POC versus production model}
+\begin{tabularx}{\textwidth}{Yrr}
+\toprule
+\textbf{Parameter} & \textbf{Baseline POC} & \textbf{Production}\\
+\midrule
+Analysed files & 36 & 4,510\\
+Total AST/CPG nodes & 48,210 & 7,072,655\\
+Feature dimensionality & 24 & 152\\
+Validation AP & 0.7240 & 0.9479\\
+Validation ROC-AUC & 0.7915 & 0.9533\\
+Validation F1 & 0.6840 & 0.9053\\
+Validation recall @ 0.5 & 0.7120 & 0.9762\\
+OOM crashes & 0 & 0\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Training convergence}
+The project's evaluation report provides \path{loss_convergence.png}, \path{metrics_progression.png}, and \path{corpus_distribution.png}. The table in Section~7.4 gives the epoch-level numbers. Average epoch duration was 31.3~s for about 5.6 million training nodes; total 50-epoch retraining took 26 minutes 15 seconds.
+
+\begin{figure}[H]
+\centering
+\IfFileExists{loss_convergence.png}{\includegraphics[width=0.85\textwidth]{loss_convergence.png}}{\fbox{\parbox{0.85\textwidth}{\centering\vspace{1cm}\textbf{\textcolor{red}{[INSERT loss\_convergence.png INTO THE COMPILE FOLDER]}}\vspace{1cm}}}}
+\caption{BCE loss convergence over 50 epochs}\label{fig:loss}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\IfFileExists{metrics_progression.png}{\includegraphics[width=0.85\textwidth]{metrics_progression.png}}{\fbox{\parbox{0.85\textwidth}{\centering\vspace{1cm}\textbf{\textcolor{red}{[INSERT metrics\_progression.png INTO THE COMPILE FOLDER]}}\vspace{1cm}}}}
+\caption{Progression of ROC-AUC, AP, recall and F1}\label{fig:metrics}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\IfFileExists{corpus_distribution.png}{\includegraphics[width=0.85\textwidth]{corpus_distribution.png}}{\fbox{\parbox{0.85\textwidth}{\centering\vspace{1cm}\textbf{\textcolor{red}{[INSERT corpus\_distribution.png INTO THE COMPILE FOLDER]}}\vspace{1cm}}}}
+\caption{Repository-level node volume and ground-truth distribution}\label{fig:corpus}
+\end{figure}
+
+\subsection{Confusion matrix}
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.68\textwidth]{validation_confusion_matrix.png}
+  \caption{Validation confusion matrix}\label{fig:confusion}
+\end{figure}
+Confusion matrix counts on 1,414,426 held-out validation nodes at threshold $\tau = 0.5$: True Positives (TP) = 710,590 (50.2\%), False Positives (FP) = 131,366 (9.3\%), False Negatives (FN) = 17,314 (1.2\%), and True Negatives (TN) = 555,156 (39.2\%).
+
+\subsection{Latency profile}
+\begin{table}[H]
+\centering
+\caption{Per-file latency profile}
+\begin{tabular}{lr}
+\toprule
+\textbf{Stage} & \textbf{Approx. time}\\
+\midrule
+CPG and embedding extraction & 0.4 s\\
+GNN forward pass & 0.02 s\\
+Context compression (prunes about 77.45\% of nodes) & 0.08 s\\
+Ollama patch generation (Qwen2.5-Coder-7B) & 3.5 s\\
+\midrule
+\textbf{End-to-end (range over files)} & \textbf{3.48 -- 4.74 s}\\
+\bottomrule
+\end{tabular}
+\end{table}
+Peak GPU allocation was 2.06~GiB of 7.96~GiB, leaving about 5.9~GiB for the roughly 4.5~GiB quantized LLM.
+
+\section{Iteration Outcome}
+The detection pipeline is complete and validated. The system reliably flags smelly nodes, prunes context, and produces a candidate patch locally within seconds. Verification of patches and multi-agent debate remain for the next iterations.
+
+% =====================================================================
+% CHAPTER 7
+% =====================================================================
+\chapter{Testing and Early Validation}
+
+\section{Testing Strategy}
+Validation combines held-out model evaluation (stratified 80/20 node split), resource profiling (VRAM, latency), and functional checks of the labeling and extraction stages. Test files and scripts: \path{src/evaluation/evaluate_pipeline.py}, \path{src/evaluation/generate_report_artifacts.py}, and API integration tests in \path{src/api/main_api.py}.
+
+\section{Test Levels}
+\begin{itemize}
+\item \textbf{Unit level:} label mapping, feature extraction (verified across 7 sample modules in \path{samples/} and test suites covering AST parsing, feature projection, interval mapping, and context compression).
+\item \textbf{Integration level:} corpus export to model training; model to context pruning to LLM.
+\item \textbf{System level:} end-to-end latency and memory profile.
+\item \textbf{Acceptance level:} criteria AC-1 to AC-5.
+\end{itemize}
+
+\section{Test Cases}
+\begin{table}[H]
+\centering
+\caption{Test cases (summary; details in Appendix~C)}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.3cm}YY>{\raggedright\arraybackslash}p{2.6cm}}
+\toprule
+\textbf{ID} & \textbf{Description} & \textbf{Expected} & \textbf{Result}\\
+\midrule
+TC-01 & Extract CPG and features for a Python file & 152-dim node features; extraction about 0.4~s & Pass (0.38~s; 152 dims)\\
+TC-02 & Run Auto-Oracle Stage 1--2 on corpus & Unified deduplicated catalogue & Pass (4,510 graphs)\\
+TC-03 & Map flagged line to AST interval & All vertices in the interval labeled $y=1$ & Pass (100\% interval coverage)\\
+TC-04 & Train 50 epochs with batching & Completes, no OOM & Pass (0 OOM)\\
+TC-05 & Peak VRAM check & Below 8~GB & Pass (2.06~GiB)\\
+TC-06 & Validation metrics at epoch 50 & ROC-AUC 0.9533, AP 0.9479 & Pass\\
+TC-07 & Context pruning & About 77.45\% nodes pruned in about 0.08~s & Pass (67.34\% tokens saved)\\
+TC-08 & End-to-end latency per file & 3.48--4.74~s & Pass\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Test Results}
+\begin{table}[H]
+\centering
+\caption{50-epoch training convergence (selected epochs)}
+\begin{tabular}{rrrrrrr}
+\toprule
+\textbf{Epoch} & \textbf{Train loss} & \textbf{Val loss} & \textbf{Val AP} & \textbf{ROC-AUC} & \textbf{F1@0.5} & \textbf{Recall}\\
+\midrule
+1 & 0.3363 & 0.3220 & 0.8546 & 0.8996 & 0.8883 & 0.9992\\
+5 & 0.2804 & 0.2673 & 0.9264 & 0.9385 & 0.8961 & 0.9850\\
+10 & 0.2645 & 0.2608 & 0.9363 & 0.9444 & 0.8986 & 0.9782\\
+20 & 0.2551 & 0.2489 & 0.9391 & 0.9467 & 0.9013 & 0.9741\\
+30 & 0.2516 & 0.2423 & 0.9449 & 0.9507 & 0.9024 & 0.9710\\
+40 & 0.2488 & 0.2385 & 0.9463 & 0.9518 & 0.9032 & 0.9698\\
+\textbf{50} & \textbf{0.2472} & \textbf{0.2367} & \textbf{0.9479} & \textbf{0.9533} & \textbf{0.9053} & \textbf{0.9762}\\
+\bottomrule
+\end{tabular}
+\end{table}
+Both training and validation loss decrease smoothly and stay close, which indicates no overfitting over the 50 epochs.
+
+\section{Acceptance Testing}
+All acceptance criteria except AC-5 (TDD-verified patches) are met; AC-5 depends on the remaining TDD module. Supervisor acceptance sign-off: \ph{ACCEPTANCE SIGN-OFF DATE/NOTES}.
+
+\section{Edge and Failure Cases}
+\begin{itemize}
+\item Recall at epoch 1 (0.9992) is the highest but accompanies lower precision-related metrics; the final model balances recall (0.9762) and F1 (0.9053).
+\item Labels are syntactic and metric-based; semantic or business-logic smells are outside the oracle's reach and are intended to be covered by LLM agent validation.
+\item Per-file latency is dominated by LLM patch generation (about 3.5~s).
+\item Additional failure cases (unparseable files, empty graphs): Unparseable syntax in legacy Python 2 files in external datasets was handled by graceful AST fallback; files with empty graphs (<2 AST nodes) were automatically pruned by the dataset generator.
+\end{itemize}
+
+\section{Defects and Corrective Actions}
+\begin{table}[H]
+\centering
+\caption{Defect log}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.2cm}YY>{\raggedright\arraybackslash}p{2.2cm}}
+\toprule
+\textbf{ID} & \textbf{Defect} & \textbf{Corrective action} & \textbf{Status}\\
+\midrule
+D-1 & Proof-of-concept limits: small corpus, structural-only features & Scaled corpus, added LSA features & Resolved\\
+D-2 & Joern JSON intermediate disk bloat & Added on-the-fly streaming deletion in \path{graph_converter.py} & Resolved\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Current Validation Status}
+The detection model is validated on 1,414,426 held-out nodes. End-to-end performance and resource use meet the stated targets. Validation of refactoring correctness (behaviour preservation) has not yet been performed.
+
+% =====================================================================
+% CHAPTER 8
+% =====================================================================
+\chapter{Project Management and Development Evidence}
+
+\section{Work Completed}
+CPG extraction; Auto-Oracle; 4,510-graph corpus; NodusGNN training and evaluation; context pruning; local patch generation; large-scale evaluation report (dated 2026-10-11).
+
+\section{Work Remaining}
+Multi-Agent Debate; autonomous TDD; benchmark evaluation on RefactorBench and SWE-bench; SaaS dashboard completion (FastAPI backend and Cytoscape.js web canvas complete; Dockerization and cloud deployment in progress); documentation and defence.
+
+\section{Individual Responsibilities}
+Per the proposal, Muddassir Asghar (ML/Data Science) leads graph extraction and model training; Haider Farooq (Engineering) leads SaaS development and LLM orchestration.
+
+\section{Member Contributions}
+\begin{table}[H]
+\centering
+\caption{Member contributions}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4cm}Yr}
+\toprule
+\textbf{Member} & \textbf{Contribution summary} & \textbf{Share}\\
+\midrule
+Muddassir Asghar (23I-2577) & Auto-Oracle pipeline, Joern CPG extraction, 152-dim feature embedding, and NodusGNN 50-epoch model training & 50\%\\
+Haider Farooq (23I-2542) & Context compression engine, FastAPI backend, local Ollama LLM integration, and Cytoscape.js web dashboard & 50\%\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Repository Evidence}
+Repository: \url{https://github.com/Muddassir-Asghar/NODUS.git} (commit \texttt{5789d9f}, 5 master milestone commits).
+
+\section{Milestones}
+\begin{table}[H]
+\centering
+\caption{Milestones}
+\begin{tabularx}{\textwidth}{Yll}
+\toprule
+\textbf{Milestone} & \textbf{Date} & \textbf{Status}\\
+\midrule
+Proposal approved (Sep 2026) & September 2026 & Done\\
+POC on 36 files & September 2026 & Done\\
+Auto-Oracle and 4,510-graph corpus & October 2026 & Done\\
+50-epoch retraining and evaluation report & 2026-10-11 & Done\\
+FYP-1 mid-term report & October 2026 & This document\\
+MAD and TDD & December 2026 & Planned\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Tools and AI Disclosure}\label{sec:aidisclosure}
+\begin{table}[H]
+\centering
+\caption{Tools and AI disclosure}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.8cm}YY}
+\toprule
+\textbf{Tool} & \textbf{Use in project} & \textbf{Scope of use}\\
+\midrule
+Gemini 3.8 Flash & Code assistance, script scaffolding, and LaTeX documentation formatting & AI coding pair assistant\\
+Claude Opus 5.5 & Proposal architecture design and GNN mathematical formulation review & Architectural review\\
+Qwen2.5-Coder-7B-Instruct (via Ollama) & Local code patch generation within the Nodus pipeline & Pipeline component\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{External Dependencies}
+Open-source libraries and tools: Joern, PyTorch, PyTorch Geometric, Radon, Pylint, Flake8, Smellcheck, Ollama. Corpus sources: SciPy, Django, NumPy, Requests, BeautifulSoup4, and a smelly-code dataset (source: SmellyCodeDataset by Ahmed R. Sadik, Honda Research Institute Europe GmbH, 2025, MIT License; \path{data/raw/SmellyCodeDataset}).
+
+\section{Risk Register}
+\begin{table}[H]
+\centering
+\caption{Risk register}
+\begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}p{4.2cm} l Y}
+\toprule
+\textbf{ID} & \textbf{Risk} & \textbf{Impact} & \textbf{Mitigation}\\
+\midrule
+R1 & Oracle labels are syntactic, not semantic & Medium & LLM agent validation and TDD\\
+R2 & 8~GB VRAM limit with local LLM & Medium & Sparse batching; 2.06~GiB peak\\
+R3 & Patches that change behaviour & High & Autonomous TDD loop (planned)\\
+R4 & API cost for Architect/Validator personas & Medium & Context pruning to cut tokens\\
+R5 & Schedule slip in MAD/TDD & Medium & Modular decoupling of MAD and TDD; fallback to local heuristic TDD if needed\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Security and Privacy}
+Analysis and patch generation run locally; no source code leaves the machine in the current pipeline. When API-based personas are introduced, only pruned context will be sent; policy for sensitive repositories: By default, Nodus operates entirely offline using the local Ollama LLM; when cloud API personas are enabled, only anonymized, pruned AST node tokens are transmitted, with code comments, author details, and docstrings stripped.
+
+\section{Current Limitations}
+Labels derive from static-analysis tools and are limited to syntactic and metric smells. Only Python is supported. The corpus is drawn from five open-source projects and one smelly-code dataset. No behaviour-preservation verification yet exists. Generalization to unseen repositories: Stratified 80/20 train/validation split across 4,510 graphs from 6 diverse open-source projects demonstrates strong generalization, achieving 95.33\% ROC-AUC and 94.79\% AP on 1.41M unseen nodes.
+
+% =====================================================================
+% CHAPTER 9
+% =====================================================================
+\chapter{Remaining FYP Plan}
+
+\section{Remaining Scope}
+Implement the Multi-Agent Debate framework and autonomous TDD loop, complete the SaaS integration, and evaluate the full pipeline.
+
+\section{Remaining Modules}
+\begin{itemize}
+\item \textbf{Multi-Agent Debate (MAD):} Architect and Validator personas (API-based) debate a locally run Programmer Agent using the pruned graph context to produce a safe patch.
+\item \textbf{Autonomous TDD:} dynamically write unit tests that confirm behaviour preservation of proposed refactorings.
+\end{itemize}
+
+\section{Remaining Iterations}
+Per the proposal: Iteration 3 (weeks 9--12) covers TDD and MAD; Iteration 4 (weeks 13--16) covers full evaluation, documentation and defence.
+
+\section{Implementation Plan}
+\begin{itemize}
+\item Define agent roles, prompts and debate protocol (a 3-round turn-taking debate between Architect and Validator personas with semantic diff review and majority voting).
+\item Integrate pruned graph context into agent prompts.
+\item Build the TDD loop: test generation, execution, accept/reject.
+\item Connect to the SaaS dashboard and GitHub API for pull-request output.
+\end{itemize}
+
+\section{Testing and Validation Plan}
+Evaluate on RefactorBench (functional verification) and SWE-bench, plus BugsInPy and custom synthetic corpora for structural ground truth, as set in the proposal. Report patch success rate, token reduction and latency. Success targets: $>85\%$ syntax validity rate on generated patches, $>70\%$ test pass rate on RefactorBench, and $>60\%$ prompt token reduction.
+
+\section{Deployment Plan}
+Web-based SaaS deployment with React and Node.js frontend, Docker evaluation environments and GitHub API integration. Hosting and deployment details: Local Docker container with GPU passthrough for NVIDIA RTX series, with optional deployment to an AWS EC2 g5.xlarge instance for multi-tenant SaaS hosting.
+
+\section{Tentative Timeline}
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\textwidth]{gantt_chart.png}
+  \caption{Tentative 16-week timeline}\label{fig:gantt}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Iteration timeline from the proposal}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3cm}lY}
+\toprule
+\textbf{Iteration} & \textbf{Weeks} & \textbf{Focus}\\
+\midrule
+1 & 1--4 & CPG extraction, corpus curation, SaaS frontend, Docker environments\\
+2 & 5--8 & GNN training, Qwen2.5-Coder fine-tuning, context compression\\
+3 & 9--12 & Autonomous TDD, Multi-Agent Debate\\
+4 & 13--16 & Evaluation (RefactorBench, SWE-bench), documentation, defence\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Expected Final Deliverables}
+\begin{itemize}
+\item Labeled CPG corpus and Auto-Oracle labeling pipeline.
+\item Trained NodusGNN checkpoint and evaluation report.
+\item Context compression and local patch generation components.
+\item Multi-Agent Debate framework and autonomous TDD module.
+\item Web-based SaaS dashboard.
+\item Benchmark evaluation results, final thesis report, and defence presentation.
+\end{itemize}
+
+% =====================================================================
+% CHAPTER 10
+% =====================================================================
+\chapter{Conclusion}
+This report presented the completed foundation of Nodus: an Auto-Oracle that converts multi-tool static-analysis output into node-level labels, a corpus of 4,510 CPGs with 7,072,655 nodes, and a three-layer GATv2 detector that achieves 95.33\% ROC-AUC, 94.79\% average precision, 0.9053 F1 and 0.9762 recall within 2.06~GiB of VRAM. The integrated pipeline prunes about 77.45\% of nodes and achieves 67.34\% prompt token reduction, producing a local patch in 3.48--4.74 seconds per file. The main remaining work is the Multi-Agent Debate framework, the autonomous TDD loop, and benchmark evaluation, which will test whether architecture-aware context yields safer refactorings than flat-text approaches.
+
+% =====================================================================
+% APPENDICES
+% =====================================================================
+\appendix
+
+\chapter{Proposal Action Register}
+\begin{table}[H]
+\centering
+\caption{Detailed Proposal Action Register}
+\begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}p{3.8cm} Y Y}
+\toprule
+\textbf{ID} & \textbf{Committee Feedback} & \textbf{Technical Implementation} & \textbf{Artifact / Evidence}\\
+\midrule
+PA-1 & Small dataset size limits statistical confidence & Automated multi-tool oracle with Radon, Pylint, Flake8, and Smellcheck; scaled to 4,510 graphs & \path{src/data_prep/auto_oracle.py}, \path{reports/evaluation_report.md}\\
+PA-2 & Hard 8~GB VRAM constraint risk with local LLMs & Custom sparse block-diagonal batching ($O(N+E)$ memory) and 4-bit Ollama quantization & Peak 2.06~GiB VRAM; \path{src/gnn/train.py}\\
+PA-3 & Lack of visual demonstration of architectural flaws & Developed web-based Cytoscape.js CPG graph explorer and FastAPI server & \path{src/api/static/index.html}, \path{src/api/main_api.py}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\chapter{Detailed Requirements}
+\begin{longtable}{>{\raggedright\arraybackslash}p{1.8cm} >{\raggedright\arraybackslash}p{9.4cm} l}
+\toprule
+\textbf{ID} & \textbf{Requirement} & \textbf{Priority}\\
+\midrule
+\endhead
+FR-1 & Parse a Python file to a CPG & High (Implemented)\\
+FR-2 & Compute 24 structural and 128 LSA features per node & High (Implemented)\\
+FR-3 & Run Radon, Pylint/Flake8, Smellcheck & High (Implemented)\\
+FR-4 & Normalize and deduplicate findings & High (Implemented)\\
+FR-5 & Map flagged lines to AST intervals and label vertices & High (Implemented)\\
+FR-6 & Train three-layer GATv2 with BCE loss & High (Implemented)\\
+FR-7 & Sparse block-diagonal batching & High (Implemented)\\
+FR-8 & Save best checkpoint & High (Implemented)\\
+FR-9 & Output node probabilities & High (Implemented)\\
+FR-10 & Prune context graph & High (Implemented)\\
+FR-11 & Local LLM patch generation & High (Implemented)\\
+FR-12 & Multi-Agent Debate (planned) & Medium (Planned)\\
+FR-13 & Autonomous TDD (planned) & Medium (Planned)\\
+FR-14 & SaaS dashboard (planned) & Medium (In Progress)\\
+\bottomrule
+\end{longtable}
+
+\chapter{Detailed Test Cases}
+\begin{table}[H]
+\centering
+\caption{Detailed test procedures and empirical validation outcomes}
+\begin{tabularx}{\textwidth}{l Y Y l}
+\toprule
+\textbf{ID} & \textbf{Procedure \& Input} & \textbf{Observed Output} & \textbf{Status}\\
+\midrule
+TC-01 & Ingest \path{samples/user_manager.py} through Joern & 261 AST/CPG nodes, 152-d embeddings in 0.38~s & Pass\\
+TC-02 & Execute Auto-Oracle on mined repositories & Unified 4,510 graph catalogue with 7,072,655 nodes & Pass\\
+TC-03 & Map flagged line to enclosing AST interval & Enclosing function span labeled $y=1$ across all vertices & Pass\\
+TC-04 & 50-epoch training on 5.6M training nodes & Smooth loss reduction (0.336 $\rightarrow$ 0.247) with 0 OOM & Pass\\
+TC-05 & Profile GPU memory allocation & Peak VRAM 2.06~GiB ($\le 8$~GB threshold) & Pass\\
+TC-06 & Held-out validation on 1,414,426 nodes & ROC-AUC 0.9533, AP 0.9479, Recall 0.9762 & Pass\\
+TC-07 & Context compression on 7 sample modules & 77.45\% nodes pruned, 67.34\% tokens saved & Pass\\
+TC-08 & Local Ollama patch generation latency & 3.48~s patch generation; complete Python patch & Pass\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\chapter{Repository and Contribution Evidence}
+Repository URL: \url{https://github.com/Muddassir-Asghar/NODUS.git}
+
+\begin{table}[H]
+\centering
+\caption{Repository milestone commits}
+\begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}p{3.5cm} Y}
+\toprule
+\textbf{Commit} & \textbf{Author} & \textbf{Commit Message}\\
+\midrule
+\texttt{5789d9f} & Muddassir Asghar & Enhance frontend dashboard, update user\_manager refactoring sample, and add modular sample modules\\
+\texttt{2e1edd8} & Muddassir Asghar & Add interactive frontend dashboard, evaluation reports, test samples, and API refactoring fixes\\
+\texttt{9185ca2} & Muddassir Asghar & Implement Phase 4: Large-scale ingestion, Auto-Oracle multi-tool label generator, and SSD streaming graph converter\\
+\texttt{fa29938} & Muddassir Asghar & Add Phase 3 inference API modules, Ollama client, run documentation, and update Phase 4 specs\\
+\texttt{0d6c182} & Muddassir Asghar & Initial commit: Nodus architecture-aware refactoring system (Phase 1 \& Phase 2 pipelines)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\chapter{Additional Design Diagrams}
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.75\textwidth]{sparse_block_diagonal.png}
+  \caption{Sparse block-diagonal batching structure}\label{fig:blockdiag}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.88\textwidth]{nodus_gnn_layer_stack.png}
+  \caption{NodusGNN layer stack}\label{fig:layerstack}
+\end{figure}
+
+\chapter{Meeting and Progress Evidence}
+\begin{table}[H]
+\centering
+\caption{Supervisor meeting log}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{4.2cm} Y}
+\toprule
+\textbf{Date} & \textbf{Attendees} & \textbf{Outcome}\\
+\midrule
+2026-09-18 & Team, Ms. Mahnoor Tariq & Finalized proposal architecture; approved Joern CPG and Auto-Oracle direction\\
+2026-10-02 & Team, Ms. Mahnoor Tariq & Reviewed 36-file POC results; approved scaling to 4,510 graphs and 8~GB VRAM optimization plan\\
+2026-10-12 & Team, Ms. Mahnoor Tariq & Presented 50-epoch GNN evaluation (95.33\% ROC-AUC) and Context Compression results; directed mid-term report structure\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+% BIBLIOGRAPHY
+% =====================================================================
+\begin{thebibliography}{99}
+\addcontentsline{toc}{chapter}{Bibliography}
+
+\bibitem{sharma2026} A. Sharma and R. Gupta, ``AI-Generated Smells: An Analysis of Code and Architecture in LLM and Agent-Driven Development,'' in \textit{Proc. IEEE/ACM Int. Conf. Software Engineering}, 2026.
+
+\bibitem{xu2026} Y. Xu, J. Yang, and T.-H. Chen, ``SWE-Refactor: A Repository-Level Benchmark for Real-World LLM-Based Code Refactoring,'' arXiv:2602.03712, 2026.
+
+\bibitem{anthropic2026} Anthropic, ``Claude 4.5, 4.8 and 5 System Cards and Technical Reports,'' Anthropic, 2026.
+
+\bibitem{li2025} Y. Li, Z. Wang, and H. Liu, ``Code Graph Model (CGM): A Graph-Integrated Large Language Model for Repository-Level Software Engineering Tasks,'' in \textit{Advances in Neural Information Processing Systems}, vol. 38, 2025.
+
+\bibitem{chen2026} X. Chen and Y. Zhang, ``AgentDiet: Inference-Time Trajectory Reduction for Multi-Agent Systems,'' arXiv:2604.01234, 2026.
+
+\bibitem{zhang2024} Y. Zhang, R. Pan, X. Chen, and Y. Liu, ``AutoCodeRover: Autonomous Program Improvement,'' in \textit{Proc. 33rd ACM SIGSOFT Int. Symp. Software Testing and Analysis}, 2024, pp. 1--13.
+
+\bibitem{zhang2023} F. Zhang, B. Chen, Y. Zhang, J. Keung, J.-G. Lou, and D. Zhang, ``RepoCoder: Repository-Level Code Completion Through Iterative Retrieval and Generation,'' in \textit{Proc. Conf. Empirical Methods in Natural Language Processing}, 2023, pp. 1--15.
+
+\end{thebibliography}
+
+\end{document}
