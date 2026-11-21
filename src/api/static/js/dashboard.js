@@ -560,13 +560,424 @@ let activeRefactoredSmellIds = new Set();
 let currentEditorMode = "original"; // "original" | "refactored"
 
 // ============================================================================
-// 2. DOM Initialization
+// 2. View Management & Landing Ingestion Logic
+// ============================================================================
+
+function showLandingView() {
+  const landing = document.getElementById("landing-page");
+  const studio = document.getElementById("studio-layout");
+  const btnHeader = document.getElementById("btn-header-new-upload");
+  if (landing) landing.style.display = "block";
+  if (studio) studio.style.display = "none";
+  if (btnHeader) btnHeader.style.display = "none";
+}
+
+function showStudioView() {
+  const landing = document.getElementById("landing-page");
+  const studio = document.getElementById("studio-layout");
+  const btnHeader = document.getElementById("btn-header-new-upload");
+  if (landing) landing.style.display = "none";
+  if (studio) studio.style.display = "grid";
+  if (btnHeader) btnHeader.style.display = "inline-flex";
+
+  setTimeout(() => {
+    if (cy) {
+      cy.resize();
+      cy.fit(undefined, 35);
+    }
+  }, 120);
+}
+
+function initLandingPage() {
+  // 1. Tab toggling
+  const tabPaste = document.getElementById("tab-paste-code");
+  const tabUpload = document.getElementById("tab-upload-file");
+  const panePaste = document.getElementById("pane-paste-code");
+  const paneUpload = document.getElementById("pane-upload-file");
+
+  if (tabPaste && tabUpload) {
+    tabPaste.addEventListener("click", () => {
+      tabPaste.classList.add("active");
+      tabUpload.classList.remove("active");
+      if (panePaste) panePaste.style.display = "block";
+      if (paneUpload) paneUpload.style.display = "none";
+    });
+
+    tabUpload.addEventListener("click", () => {
+      tabUpload.classList.add("active");
+      tabPaste.classList.remove("active");
+      if (paneUpload) paneUpload.style.display = "block";
+      if (panePaste) panePaste.style.display = "none";
+    });
+  }
+
+  // 2. Sample Snippets
+  const btnSampleGod = document.getElementById("btn-sample-god-class");
+  const btnSampleParam = document.getElementById("btn-sample-long-param");
+  const btnSampleEnvy = document.getElementById("btn-sample-feature-envy");
+  const btnClear = document.getElementById("btn-clear-code");
+  const codeTextarea = document.getElementById("landing-code-textarea");
+  const filenameInput = document.getElementById("landing-filename-input");
+
+  if (btnSampleGod) {
+    btnSampleGod.addEventListener("click", () => {
+      if (codeTextarea) codeTextarea.value = PRESETS["main-demo"] ? PRESETS["main-demo"].code : "";
+      if (filenameInput) filenameInput.value = "user_manager.py";
+      showToast("Sample Loaded", "Loaded God Class benchmark (user_manager.py)", "info");
+    });
+  }
+
+  if (btnSampleParam) {
+    btnSampleParam.addEventListener("click", () => {
+      if (codeTextarea) codeTextarea.value = PRESETS["payment-gateway"] ? PRESETS["payment-gateway"].code : "";
+      if (filenameInput) filenameInput.value = "payment_gateway.py";
+      showToast("Sample Loaded", "Loaded Long Parameter List benchmark (payment_gateway.py)", "info");
+    });
+  }
+
+  if (btnSampleEnvy) {
+    btnSampleEnvy.addEventListener("click", () => {
+      if (codeTextarea) codeTextarea.value = PRESETS["order-service"] ? PRESETS["order-service"].code : "";
+      if (filenameInput) filenameInput.value = "order_service.py";
+      showToast("Sample Loaded", "Loaded Feature Envy benchmark (order_service.py)", "info");
+    });
+  }
+
+  if (btnClear) {
+    btnClear.addEventListener("click", () => {
+      if (codeTextarea) codeTextarea.value = "";
+      if (filenameInput) filenameInput.value = "main.py";
+      removeSelectedFile();
+    });
+  }
+
+  // 3. File Upload & Drag-and-Drop
+  const fileInput = document.getElementById("landing-file-input");
+  const dropzone = document.getElementById("landing-dropzone");
+  const btnBrowse = document.getElementById("btn-browse-file");
+  const btnRemoveFile = document.getElementById("btn-remove-uploaded-file");
+
+  if (btnBrowse && fileInput) {
+    btnBrowse.addEventListener("click", (e) => {
+      e.stopPropagation();
+      fileInput.click();
+    });
+  }
+
+  if (fileInput) {
+    fileInput.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (file) handleUploadedFile(file);
+    });
+  }
+
+  if (dropzone) {
+    dropzone.addEventListener("click", () => {
+      if (fileInput) fileInput.click();
+    });
+
+    ["dragenter", "dragover"].forEach(evtName => {
+      dropzone.addEventListener(evtName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzone.classList.add("dragover");
+      });
+    });
+
+    ["dragleave", "drop"].forEach(evtName => {
+      dropzone.addEventListener(evtName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzone.classList.remove("dragover");
+      });
+    });
+
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropzone.classList.remove("dragover");
+      const dt = e.dataTransfer;
+      if (dt && dt.files && dt.files[0]) {
+        handleUploadedFile(dt.files[0]);
+      }
+    });
+  }
+
+  if (btnRemoveFile) {
+    btnRemoveFile.addEventListener("click", (e) => {
+      e.stopPropagation();
+      removeSelectedFile();
+    });
+  }
+
+  // 4. Launch Analysis Button
+  const btnLaunch = document.getElementById("btn-launch-analysis");
+  if (btnLaunch) {
+    btnLaunch.addEventListener("click", async () => {
+      const code = (codeTextarea ? codeTextarea.value : "").trim();
+      const filename = (filenameInput ? filenameInput.value : "").trim() || "main.py";
+
+      if (!code) {
+        showToast("Code Required", "Please paste Python code or upload a .py file before running analysis.", "error");
+        return;
+      }
+
+      btnLaunch.disabled = true;
+      const origHtml = btnLaunch.innerHTML;
+      btnLaunch.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Extracting CPG & Detecting Flaws...`;
+
+      try {
+        await analyzeCustomSourceCode(code, filename);
+      } finally {
+        btnLaunch.disabled = false;
+        btnLaunch.innerHTML = origHtml;
+      }
+    });
+  }
+
+  // 5. Benchmark cards on landing page
+  document.querySelectorAll(".landing-benchmarks .benchmark-card").forEach(card => {
+    card.addEventListener("click", () => {
+      const presetKey = card.dataset.preset;
+      if (presetKey && PRESETS[presetKey]) {
+        showStudioView();
+        loadPreset(presetKey);
+      }
+    });
+  });
+
+  // 6. Header return button to landing view
+  const btnHeaderUpload = document.getElementById("btn-header-new-upload");
+  if (btnHeaderUpload) {
+    btnHeaderUpload.addEventListener("click", () => {
+      showLandingView();
+    });
+  }
+
+  const btnSwitchRepo = document.getElementById("btn-switch-repo");
+  if (btnSwitchRepo) {
+    btnSwitchRepo.addEventListener("click", () => {
+      showLandingView();
+    });
+  }
+}
+
+function handleUploadedFile(file) {
+  if (!file) return;
+
+  const previewBox = document.getElementById("dropzone-file-preview");
+  const contentBox = document.getElementById("dropzone-content");
+  const previewName = document.getElementById("preview-filename");
+  const previewSize = document.getElementById("preview-filesize");
+  const filenameInput = document.getElementById("landing-filename-input");
+  const codeTextarea = document.getElementById("landing-code-textarea");
+
+  const sizeKb = (file.size / 1024).toFixed(1);
+  if (previewName) previewName.innerText = file.name;
+  if (previewSize) previewSize.innerText = `${sizeKb} KB`;
+  if (filenameInput) filenameInput.value = file.name;
+
+  if (previewBox) previewBox.style.display = "block";
+  if (contentBox) contentBox.style.display = "none";
+
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const text = e.target.result;
+    if (codeTextarea) codeTextarea.value = text;
+    showToast("File Loaded", `Ready to analyze ${file.name} (${sizeKb} KB)`, "success");
+  };
+  reader.onerror = () => {
+    showToast("Read Error", "Failed to read the selected file.", "error");
+  };
+  reader.readAsText(file);
+}
+
+function removeSelectedFile() {
+  const fileInput = document.getElementById("landing-file-input");
+  const previewBox = document.getElementById("dropzone-file-preview");
+  const contentBox = document.getElementById("dropzone-content");
+  const codeTextarea = document.getElementById("landing-code-textarea");
+  const filenameInput = document.getElementById("landing-filename-input");
+
+  if (fileInput) fileInput.value = "";
+  if (previewBox) previewBox.style.display = "none";
+  if (contentBox) contentBox.style.display = "block";
+  if (codeTextarea) codeTextarea.value = "";
+  if (filenameInput) filenameInput.value = "main.py";
+}
+
+async function analyzeCustomSourceCode(code, filename) {
+  if (!code || !code.trim()) {
+    showToast("Input Required", "Please paste Python source code or select a .py file to analyze.", "error");
+    return;
+  }
+
+  const cleanName = filename || "custom_snippet.py";
+
+  // Switch UI view to studio
+  showStudioView();
+
+  // Update labels
+  document.getElementById("current-repo-label").innerText = "user_workspace";
+  document.getElementById("current-file-label").innerText = cleanName;
+
+  // Set editor code
+  const editor = document.getElementById("source-code-editor");
+  if (editor) editor.value = code;
+
+  // Clear previous smells & refactored states
+  activeRefactoredSmellIds.clear();
+  setEditorMode("original");
+
+  // Show loading indicator on graph and smells panel
+  const smellContainer = document.getElementById("smell-cards-container");
+  if (smellContainer) {
+    smellContainer.innerHTML = `
+      <div style="padding: 30px; text-align: center; color: var(--text-muted);">
+        <i class="fa-solid fa-spinner fa-spin fa-2x text-orange" style="margin-bottom: 12px;"></i>
+        <h4 style="color: var(--text-main); margin-bottom: 4px;">Analyzing CPG with Nodus GNN...</h4>
+        <p style="font-size: 12px;">Extracting AST/CFG & calculating architectural smell probabilities...</p>
+      </div>
+    `;
+  }
+
+  showToast("Analysis Initiated", `Parsing Code Property Graph for ${cleanName}...`, "info");
+
+  try {
+    const res = await fetch("/analyze-and-refactor", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        file_name: cleanName,
+        source_code: code,
+        invoke_llm: false,
+        k_hop: 2,
+        format: "yaml"
+      })
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Server returned HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+
+    // 1. Ingest Nodes and Edges into Cytoscape
+    let gNodes = [];
+    if (data.compressed_graph_nodes && data.compressed_graph_nodes.length > 0) {
+      gNodes = data.compressed_graph_nodes.map(n => ({
+        id: `node-${n.id}`,
+        type: n.type || "AST_NODE",
+        line: n.line || 1,
+        title: `${n.type || 'Node'}: ${n.name || n.id}`,
+        code: n.code || "--",
+        is_smelly: n.is_flagged_smell || false,
+        smell_prob: n.is_flagged_smell ? 0.92 : 0.05
+      }));
+    } else {
+      gNodes = [
+        { id: "node-root", type: "MODULE", line: 1, title: `Module: ${cleanName}`, code: code.split("\n")[0] || "# module", is_smelly: false }
+      ];
+    }
+
+    let gEdges = [];
+    if (data.compressed_graph_edges && data.compressed_graph_edges.length > 0) {
+      gEdges = data.compressed_graph_edges.map(e => ({
+        source: `node-${e.source}`,
+        target: `node-${e.target}`,
+        label: e.relation || "AST"
+      }));
+    }
+
+    renderGraphElements(gNodes, gEdges);
+
+    // 2. Ingest Smells into UI
+    const detectedSmells = [];
+    const flaggedNodes = data.flagged_smelly_nodes || [];
+
+    if (flaggedNodes.length > 0) {
+      const godClassNodes = flaggedNodes.filter(n => n.label === "TYPE_DECL" || n.smell_probability >= 0.90);
+      const methodNodes = flaggedNodes.filter(n => n.label === "METHOD" || (n.smell_probability >= 0.80 && n.label !== "TYPE_DECL"));
+      const otherNodes = flaggedNodes.filter(n => !godClassNodes.includes(n) && !methodNodes.includes(n));
+
+      if (godClassNodes.length > 0) {
+        detectedSmells.push({
+          id: "smell-god-class",
+          title: "God Class / High Coupling",
+          severity: "Critical",
+          description: `Disproportionately large structural component with excessive coupling (${godClassNodes.length} critical anchors). Violates Single Responsibility Principle.`,
+          nodes: godClassNodes.map(n => `node-${n.node_id}`),
+          affectedLines: godClassNodes.map(n => n.line),
+          rationale: "Decompose into dedicated cohesive SRP classes with separated persistence and communication boundaries."
+        });
+      }
+
+      if (methodNodes.length > 0) {
+        detectedSmells.push({
+          id: "smell-long-method",
+          title: "Complex Method / High Cyclomatic Complexity",
+          severity: "High",
+          description: `Methods exceed cyclomatic complexity and structural branching threshold. Impairs testability and error isolation.`,
+          nodes: methodNodes.map(n => `node-${n.node_id}`),
+          affectedLines: methodNodes.map(n => n.line),
+          rationale: "Extract sub-methods, flatten nesting with guard clauses, and introduce typed configuration objects."
+        });
+      }
+
+      if (otherNodes.length > 0 && detectedSmells.length < 3) {
+        detectedSmells.push({
+          id: "smell-structural-flaw",
+          title: "Structural Dependency Flaws",
+          severity: "Medium",
+          description: `${otherNodes.length} secondary structural components flagged with anomalous fan-in/fan-out patterns.`,
+          nodes: otherNodes.slice(0, 6).map(n => `node-${n.node_id}`),
+          affectedLines: otherNodes.slice(0, 6).map(n => n.line),
+          rationale: "Refactor control flow and decouple shared mutable references."
+        });
+      }
+    }
+
+    // Save custom preset dynamically into PRESETS so refactoring & reverting works seamlessly
+    PRESETS["custom-upload"] = {
+      file: cleanName,
+      repo: "user_workspace",
+      code: code,
+      refactoredCode: null,
+      nodes: gNodes,
+      edges: gEdges,
+      smells: detectedSmells
+    };
+    currentPresetKey = "custom-upload";
+
+    // 3. Render Smells List
+    renderSmellCards(detectedSmells);
+    updateSmellHeaderCount();
+
+    // 4. Update YAML Context
+    document.getElementById("yaml-code-output").innerText = data.compressed_graph_context || "# Context compressed.";
+
+    showToast(
+      "CPG Extraction Complete",
+      `Constructed CPG with ${data.total_nodes} nodes and identified ${detectedSmells.length} smell cluster(s) in ${data.execution_time_seconds}s.`,
+      "success"
+    );
+
+  } catch (err) {
+    console.error("Failed to analyze code:", err);
+    showToast("Analysis Error", `Could not analyze code: ${err.message}`, "error");
+  }
+}
+
+// ============================================================================
+// 3. DOM Initialization
 // ============================================================================
 
 document.addEventListener("DOMContentLoaded", () => {
   initCytoscape();
+  initLandingPage();
   initEventListeners();
-  loadPreset("main-demo");
+  showLandingView();
 });
 
 // ============================================================================
@@ -754,6 +1165,7 @@ function loadPreset(presetKey) {
   const preset = PRESETS[presetKey];
   if (!preset) return;
 
+  showStudioView();
   currentPresetKey = presetKey;
   // Reset refactored state: smells start UNFIXED
   activeRefactoredSmellIds.clear();
@@ -907,7 +1319,9 @@ function renderGraphElements(nodes, edges) {
   });
 
   // Add Edges
+  const validNodeIds = new Set(nodes.map(n => n.id));
   edges.forEach((e, idx) => {
+    if (!validNodeIds.has(e.source) || !validNodeIds.has(e.target)) return;
     // If connected nodes are refactored, edge becomes clean
     let edgeType = e.type || "CFG";
     let edgeLabel = e.label || "";
@@ -1079,30 +1493,124 @@ async function executeRefactorSmell(smellId) {
   const smell = (preset.smells || []).find(s => s.id === smellId);
   if (!smell) return;
 
-  // 1. Mark smell as active resolved
-  activeRefactoredSmellIds.add(smellId);
+  // 1. Visual state: set the button to real-time loading
+  const cardEl = document.querySelector(`.smell-card[data-smell-id="${smellId}"]`);
+  let autoRefactorBtn = null;
+  let originalBtnHtml = "";
+  if (cardEl) {
+    autoRefactorBtn = cardEl.querySelector(".btn-auto-refactor");
+    if (autoRefactorBtn) {
+      originalBtnHtml = autoRefactorBtn.innerHTML;
+      autoRefactorBtn.disabled = true;
+      autoRefactorBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Coder Agent Running...`;
+      autoRefactorBtn.style.opacity = "0.85";
+      autoRefactorBtn.style.pointerEvents = "none";
+    }
+  }
 
-  // 2. Re-render Graph: affected nodes transform from RED to GREEN
-  renderGraphElements(preset.nodes || [], preset.edges || []);
+  // Also handle modal refactor button if open
+  const modalApplyBtn = document.getElementById("btn-apply-modal-refactor");
+  let modalOriginalHtml = "";
+  if (modalApplyBtn && !modalApplyBtn.disabled) {
+    modalOriginalHtml = modalApplyBtn.innerHTML;
+    modalApplyBtn.disabled = true;
+    modalApplyBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Synthesizing Patch...`;
+  }
 
-  // 3. Re-render Smells List: card transforms to Refactored
-  renderSmellCards(preset.smells || []);
-  updateSmellHeaderCount();
-
-  // 4. Update Tree Smell Badge
-  updateTreeBadge();
-
-  // 5. Switch Editor to Refactored Clean Code
-  setEditorMode("refactored");
-
-  // 6. Implements the changes DIRECTLY in the respective file on disk
-  await applyRefactoringToFile(
-    preset.file,
-    preset.refactoredCode || document.getElementById("source-code-editor").value
+  showToast(
+    "Coder Agent Initiated",
+    `Synthesizing real-time architectural refactoring with local Qwen-2.5-Coder for ${smell.title}...`,
+    "info"
   );
 
-  // 7. Focus & Pulse Refactored Nodes
-  focusNodes(smell.nodes);
+  const currentCode = document.getElementById("source-code-editor").value || preset.code;
+  const currentFile = preset.file || document.getElementById("current-file-label").innerText;
+  const compressedYaml = document.getElementById("yaml-code-output").innerText || "";
+
+  try {
+    const res = await fetch("/refactor-smell", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_code: currentCode,
+        file_path: currentFile,
+        smell_id: smell.id,
+        smell_title: smell.title,
+        smell_description: smell.description,
+        affected_nodes: smell.nodes,
+        compressed_graph_context: compressedYaml,
+        apply_to_file: true,
+        backup: true
+      })
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || `Server returned HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    const cleanRefactoredCode = data.refactored_code || data.refactored_patch;
+
+    // Cache the real-time generated code on the smell and preset
+    smell.patch = data.refactored_patch || cleanRefactoredCode;
+    smell.rationale = data.architectural_explanation || "Refactored implementation generated in real time by Qwen-2.5-Coder.";
+    preset.refactoredCode = cleanRefactoredCode;
+
+    // 2. Mark smell as active resolved
+    activeRefactoredSmellIds.add(smellId);
+
+    // 3. Re-render Graph: affected nodes transform from RED to GREEN
+    renderGraphElements(preset.nodes || [], preset.edges || []);
+
+    // 4. Re-render Smells List: card transforms to Refactored
+    renderSmellCards(preset.smells || []);
+    updateSmellHeaderCount();
+    updateTreeBadge();
+
+    // 5. Switch Editor to Refactored Clean Code
+    setEditorMode("refactored");
+
+    // 6. Focus & Pulse Refactored Nodes
+    focusNodes(smell.nodes);
+
+    // 7. Update modal contents if modal is open
+    const modal = document.getElementById("modal-refactor");
+    if (modal && modal.style.display !== "none") {
+      document.getElementById("modal-code-patch").innerText = smell.patch;
+      document.getElementById("modal-explanation-content").innerText = smell.rationale;
+      if (data.llm_metrics && data.llm_metrics.duration_seconds) {
+        document.getElementById("modal-llm-time").innerHTML = `<i class="fa-solid fa-stopwatch"></i> Generated in ${data.llm_metrics.duration_seconds.toFixed(2)}s`;
+      }
+    }
+
+    showToast(
+      "Real-Time Refactoring Complete",
+      `Coder Agent generated refactored code in ${data.execution_time_seconds}s and updated ${data.target_written_path || currentFile}`,
+      "success"
+    );
+
+  } catch (err) {
+    console.error("Real-time refactoring error:", err);
+    showToast(
+      "Refactoring Error",
+      `Coder Agent: ${err.message}`,
+      "error"
+    );
+
+    // Reset button on error
+    if (autoRefactorBtn) {
+      autoRefactorBtn.disabled = false;
+      autoRefactorBtn.innerHTML = originalBtnHtml;
+      autoRefactorBtn.style.opacity = "";
+      autoRefactorBtn.style.pointerEvents = "";
+    }
+  } finally {
+    if (modalApplyBtn) {
+      modalApplyBtn.disabled = false;
+      modalApplyBtn.innerHTML = modalOriginalHtml || `<i class="fa-solid fa-floppy-disk"></i> Apply Directly to File`;
+    }
+  }
 }
 
 async function revertRefactorSmell(smellId) {
@@ -1215,21 +1723,27 @@ function openRefactorModal(smellId) {
   if (!smell) return;
 
   currentModalSmellId = smell.id;
+  const isResolved = activeRefactoredSmellIds.has(smell.id);
 
   document.getElementById("modal-target-smell-title").innerText = smell.title;
   document.getElementById("modal-target-nodes").innerText = `Nodes: ${(smell.nodes || []).join(", ")}`;
-  document.getElementById("modal-code-patch").innerText = smell.patch || preset.refactoredCode || "# Patch generating...";
-  document.getElementById("modal-explanation-content").innerText = smell.rationale || "Refactored implementation.";
+  document.getElementById("modal-code-patch").innerText = smell.patch || "# Refactoring patch will be synthesized live by local Qwen-2.5-Coder when you click 'Auto-Refactor Now (AI)'.";
+  document.getElementById("modal-explanation-content").innerText = smell.rationale || "Real-time AI refactoring synthesizes Single Responsibility Principle decomposition and structural smell elimination.";
 
   document.getElementById("modal-stat-orig").innerText = preset.nodes.length || "180";
   document.getElementById("modal-stat-retained").innerText = Math.round(preset.nodes.length * 0.35) || "35";
   document.getElementById("modal-stat-ratio").innerText = "65.0%";
-  document.getElementById("modal-stat-smells").innerText = "0 remaining";
+  document.getElementById("modal-stat-smells").innerText = isResolved ? "Resolved" : "Active Flaw";
 
   const applyBtn = document.getElementById("btn-apply-modal-refactor");
   if (applyBtn) {
-    applyBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Apply Directly to File`;
-    applyBtn.disabled = false;
+    if (isResolved) {
+      applyBtn.innerHTML = `<i class="fa-solid fa-check"></i> Already Implemented in File`;
+      applyBtn.disabled = true;
+    } else {
+      applyBtn.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles"></i> Auto-Refactor Now (AI)`;
+      applyBtn.disabled = false;
+    }
   }
 
   document.getElementById("modal-refactor").style.display = "flex";
@@ -1243,7 +1757,7 @@ async function runLivePipeline() {
   const btn = document.getElementById("btn-run-pipeline");
   const origText = btn.innerHTML;
   btn.disabled = true;
-  btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Processing GNN & Swarm...`;
+  btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Analyzing CPG & Flaws...`;
 
   const code = document.getElementById("source-code-editor").value;
   const filename = document.getElementById("current-file-label").innerText || "snippet.py";
@@ -1286,12 +1800,18 @@ async function runLivePipeline() {
     // Update YAML output
     document.getElementById("yaml-code-output").innerText = data.compressed_graph_context || "# Context compressed.";
 
-    // If LLM returned a patch
-    if (data.refactored_code_patch) {
+    // Only open modal if user explicitly checked invokeLlm checkbox
+    if (invokeLlm && data.refactored_code_patch) {
       openRefactorModal(null);
-      document.getElementById("modal-target-smell-title").innerText = "Autonomous Swarm Refactoring";
+      document.getElementById("modal-target-smell-title").innerText = "Pre-Generated Refactoring Patch";
       document.getElementById("modal-code-patch").innerText = data.refactored_code_patch;
       document.getElementById("modal-explanation-content").innerText = "Refactored implementation generated by Qwen-2.5-Coder:7B with Graph Constraints.";
+    } else {
+      showToast(
+        "Flaw Detection Complete",
+        `CPG extracted and flaws detected in ${data.execution_time_seconds}s. Click 'Auto-Refactor (AI)' on any smell to refactor in real-time.`,
+        "success"
+      );
     }
 
   } catch (err) {
@@ -1423,23 +1943,26 @@ function initEventListeners() {
       const preset = PRESETS[currentPresetKey];
       if (!preset) return;
 
-      btnApplyModal.disabled = true;
-      btnApplyModal.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Implementing in file...`;
-
-      const codeToApply = document.getElementById("modal-code-patch").innerText;
-      const ok = await applyRefactoringToFile(preset.file, codeToApply);
-
-      if (ok) {
-        if (currentModalSmellId) {
-          executeRefactorSmell(currentModalSmellId);
-        }
-        btnApplyModal.innerHTML = `<i class="fa-solid fa-check"></i> Implemented in ${preset.file}`;
+      if (currentModalSmellId && !activeRefactoredSmellIds.has(currentModalSmellId)) {
+        await executeRefactorSmell(currentModalSmellId);
+        btnApplyModal.innerHTML = `<i class="fa-solid fa-check"></i> Refactored in ${preset.file}`;
         setTimeout(() => {
           document.getElementById("modal-refactor").style.display = "none";
-        }, 900);
+        }, 1200);
       } else {
-        btnApplyModal.disabled = false;
-        btnApplyModal.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Apply Directly to File`;
+        btnApplyModal.disabled = true;
+        btnApplyModal.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Writing to disk...`;
+        const codeToApply = document.getElementById("modal-code-patch").innerText;
+        const ok = await applyRefactoringToFile(preset.file, codeToApply);
+        if (ok) {
+          btnApplyModal.innerHTML = `<i class="fa-solid fa-check"></i> Implemented in ${preset.file}`;
+          setTimeout(() => {
+            document.getElementById("modal-refactor").style.display = "none";
+          }, 900);
+        } else {
+          btnApplyModal.disabled = false;
+          btnApplyModal.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Apply Directly to File`;
+        }
       }
     });
   }

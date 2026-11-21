@@ -18,6 +18,25 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+import json as _json  # noqa: E402
+
+from src.common.cpg_schema import NUM_NODE_TYPES, NUM_NUMERIC_FEATURES, STRUCT_DIM  # noqa: E402
+from src.common.smells import NUM_DESIGN_SMELLS  # noqa: E402
+
+_SEM_DIM = 128
+_meta_path = PROJECT_ROOT / "data" / "embedded" / "embedding_meta.json"
+if _meta_path.exists():
+    _SEM_DIM = int(_json.loads(_meta_path.read_text()).get("semantic_dim", 128))
+FEAT_DIM = STRUCT_DIM + _SEM_DIM
+_lab = PROJECT_ROOT / "data" / "labeled" / "manifest.json"
+_CORPUS = "labelled corpus"
+if _lab.exists():
+    _m = _json.loads(_lab.read_text())
+    _g = _m.get("graphs", []) if isinstance(_m, dict) else _m
+    _CORPUS = f"{len(_g):,} graphs ({sum(x.get('num_nodes', 0) for x in _g):,} nodes)"
+EDGE_TXT = "AST + CFG + CDG + REACHING_DEF\n+ CALL / ARGUMENT / REF"
 REPORTS_DIR = PROJECT_ROOT / "reports"
 FIGURES_DIR = REPORTS_DIR / "figures"
 MID_EVAL_DIR = REPORTS_DIR / "mid_eval1"
@@ -40,7 +59,7 @@ def generate_proposal_architecture():
 
     stages = [
         ("Data Ingestion\n& Mining", "Django, SciPy, NumPy\nRaw .py sources", 0.5, "#e0f2fe", "#0284c7"),
-        ("CPG Extraction\n(Joern)", "AST + CFG + CDG\nMulti-edge graphs", 2.1, "#f0fdf4", "#16a34a"),
+        ("CPG Extraction\n(Python CPG / Joern)", EDGE_TXT, 2.1, "#f0fdf4", "#16a34a"),
         ("GNN Smell\nDetector", "NodusGNN (GATv2)\nNode-level probabilities", 3.7, "#fef3c7", "#d97706"),
         ("Context Graph\nCompression", "k-hop neighborhood\n& structural anchors", 5.3, "#ede9fe", "#7c3aed"),
         ("Multi-Agent\nDebate (MAD)", "Architect vs Validator\nPrompt debate loop", 6.9, "#fee2e2", "#dc2626"),
@@ -126,14 +145,14 @@ def generate_system_architecture():
     # Pipeline blocks
     blocks = [
         (0.4, 3.0, 1.6, 1.5, "Input Source\nCode (.py)", "Raw repositories\n(Django, SciPy...)", "#f1f5f9", "#475569"),
-        (2.4, 3.0, 1.8, 1.5, "Joern CPG\nExtractor", "AST + CFG + CDG\nGraph generation", "#e0f2fe", "#0284c7"),
-        (4.6, 3.0, 1.8, 1.5, "Feature Embedding\nEngine", "19 node types + 5 num\n+ 128 LSA = 152 dims", "#f0fdf4", "#16a34a"),
+        (2.4, 3.0, 1.8, 1.5, "CPG Builder\n(Python / Joern)", EDGE_TXT, "#e0f2fe", "#0284c7"),
+        (4.6, 3.0, 1.8, 1.5, "Feature Embedding\nEngine", f"{NUM_NODE_TYPES} node types + {NUM_NUMERIC_FEATURES} num\n+ {_SEM_DIM} LSA = {FEAT_DIM} dims", "#f0fdf4", "#16a34a"),
         (6.8, 3.0, 1.8, 1.5, "NodusGNN\n(3x GATv2)", "Hidden: 128, Heads: 4\nEdge Emb (dim=16)", "#fef3c7", "#d97706"),
         (9.0, 3.0, 1.6, 1.5, "Context Pruning\nEngine", "k=2 hop radius\n~68% token reduction", "#ede9fe", "#7c3aed"),
         (9.0, 0.6, 1.6, 1.5, "Ollama LLM\nSynthesis", "Qwen2.5-Coder-7B\n(4-bit quantized)", "#fee2e2", "#dc2626"),
         (6.8, 0.6, 1.8, 1.5, "Multi-Agent Debate\n& TDD (Planned)", "Architect vs Validator\nTest execution loop", "#f8fafc", "#94a3b8"),
         (4.6, 0.6, 1.8, 1.5, "Verified Pull\nRequest", "Validated syntactic &\nsemantic patch", "#dcfce7", "#15803d"),
-        (0.4, 0.6, 3.8, 1.5, "Auto-Oracle Training Branch", "Radon (CC>15, MI<20) + Pylint + Flake8 + Smellcheck\nConsolidated 4,510 graphs (7,072,655 nodes)", "#fffbeb", "#f59e0b")
+        (0.4, 0.6, 3.8, 1.5, "Auto-Oracle Training Branch", f"Radon + Pylint + Flake8 (C901) + Smellcheck -> design-smell taxonomy\n{_CORPUS}", "#fffbeb", "#f59e0b")
     ]
 
     for x, y, w, h, title, desc, fc, ec in blocks:
@@ -168,7 +187,7 @@ def generate_domain_model():
         (3.5, 3.2, 2.2, 1.8, "SourceFile", ["- file_path: Path", "- code: str", "- lines: int", "- cpg: CPG"]),
         (6.5, 3.2, 2.8, 1.8, "CodePropertyGraph", ["- nodes: Dict[str, Node]", "- edges: List[Edge]", "- graph_id: str"]),
         (0.5, 0.6, 2.2, 1.9, "SmellRecord", ["- smell_type: str", "- line_number: int", "- oracle: str", "- severity: str"]),
-        (3.5, 0.6, 2.2, 1.9, "Node", ["- node_id: str", "- type: str", "- feature_x: Tensor[152]", "- y_target: int"]),
+        (3.5, 0.6, 2.2, 1.9, "Node", ["- node_id: str", "- type: str", f"- feature_x: Tensor[{FEAT_DIM}]", "- y: int, y_smell[K]"]),
         (6.5, 0.6, 2.8, 1.9, "RefactoringPatch", ["- source_file: str", "- diff: str", "- compressed_context: str", "- tdd_status: bool"]),
     ]
 
@@ -210,7 +229,7 @@ def generate_sequence_diagram():
     lifelines = [
         (1.2, "Client / Web UI"),
         (3.2, "FastAPI Router"),
-        (5.2, "Joern / CPG Engine"),
+        (5.2, "CPG Engine (Python / Joern)"),
         (7.2, "NodusGNN Detector"),
         (9.0, "Context Compressor / Ollama")
     ]
@@ -252,10 +271,10 @@ def generate_auto_oracle_pipeline():
 
     stages = [
         (0.5, 3.2, 2.5, 1.6, "1. Target Repositories", "Django, NumPy, SciPy,\nRequests, BeautifulSoup4,\nSmellyCodeDataset", "#f8fafc", "#475569"),
-        (3.8, 3.2, 2.8, 1.6, "2. Multi-Tool Analysis", "• Radon: CC > 15 & MI < 20\n• Pylint & Flake8: Large Class\n• Smellcheck: 55 AST rules", "#fef3c7", "#d97706"),
+        (3.8, 3.2, 2.8, 1.6, "2. Multi-Tool Analysis", "• Radon / Flake8: CC > 15\n• Pylint: size & design checks\n• Smellcheck: rule-code table", "#fef3c7", "#d97706"),
         (7.2, 3.2, 2.3, 1.6, "3. Unified Catalog", "data/labels/\nnodus_unified_smells.csv\n(deduplicated CSV)", "#ede9fe", "#7c3aed"),
         (3.8, 0.6, 2.8, 1.7, "4. AST Interval Resolver", "label_mapper.py:\nMaps lines -> AST intervals\nVectorized difference arrays", "#e0f2fe", "#0284c7"),
-        (7.2, 0.6, 2.3, 1.7, "5. Binary PyG Tensors", "data/labeled/*.pt\n4,510 graphs, 7M nodes\nx[152], y[N], y_smell[28]", "#dcfce7", "#15803d"),
+        (7.2, 0.6, 2.3, 1.7, "5. Binary PyG Tensors", f"data/labeled/*.pt\n{_CORPUS}\nx[{FEAT_DIM}], y[N], y_smell[{NUM_DESIGN_SMELLS}]", "#dcfce7", "#15803d"),
     ]
 
     for x, y, w, h, title, desc, fc, ec in stages:

@@ -7,11 +7,20 @@ Clones industry-standard open-source Python repositories (django, numpy, scipy,
 requests, BeautifulSoup4) into data/raw/ using shallow clones (--depth 1) to conserve
 SSD storage and network bandwidth on resource-constrained hardware (e.g. RTX 5060 laptops).
 Includes fallback to streaming ZIP extraction and resilient error handling.
+
+Reproducibility
+  * After fetching, the exact commit of every git checkout is written to
+    data/raw/repos.lock.json; ``--from-lock`` re-creates exactly that corpus later.
+  * ``--pysmell-subjects`` checks out the projects analysed by PySmell at the *exact*
+    releases PySmell used (django 1.8.2, numpy 1.9.2, ...) into data/raw/pysmell@<subject>/
+    so its line-level labels can be applied (label_mapper.py --use-pysmell).
 """
 
 import argparse
 import io
+import json
 import logging
+import subprocess
 import os
 import shutil
 import sys
@@ -102,6 +111,66 @@ LEGACY_REPOSITORIES = {
         "description": "Metric-based Python code smell benchmark",
     },
 }
+
+
+# Subjects of the PySmell study at the releases their CSVs were computed on.
+PYSMELL_SUBJECTS = {
+    "django": ("https://github.com/django/django.git", "1.8.2"),
+    "numpy": ("https://github.com/numpy/numpy.git", "v1.9.2"),
+    "scipy": ("https://github.com/scipy/scipy.git", "v0.16.0b2"),
+    "matplotlib": ("https://github.com/matplotlib/matplotlib.git", "v1.4.3"),
+    "tornado": ("https://github.com/tornadoweb/tornado.git", "v4.2.0"),
+    "ipython": ("https://github.com/ipython/ipython.git", "rel-3.1.0"),
+    "nltk": ("https://github.com/nltk/nltk.git", "3.0.2"),
+    "boto": ("https://github.com/boto/boto.git", "2.38.0"),
+    "ansible": ("https://github.com/ansible/ansible.git", "v1.9.2-0.1.rc1"),
+}
+LOCK_FILE = "repos.lock.json"
+
+
+def _git(args: List[str], cwd: Optional[Path] = None) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True).stdout.strip()
+
+
+def clone_at_ref(url: str, ref: str, dest: Path) -> bool:
+    """Shallow clone of one tag / branch / commit into ``dest`` (skipped if already present)."""
+    if dest.exists() and any(dest.rglob("*.py")):
+        logger.info(f"{dest.name} already present - skipping.")
+        return True
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        _git(["init", "-q"], dest)
+        _git(["remote", "add", "origin", url], dest)
+        _git(["fetch", "-q", "--depth", "1", "origin", ref], dest)
+        _git(["checkout", "-q", "FETCH_HEAD"], dest)
+        logger.info(f"Checked out {url}@{ref} into {dest}")
+        return True
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        logger.error(f"Could not fetch {url}@{ref}: {getattr(e, 'stderr', e)}")
+        shutil.rmtree(dest, ignore_errors=True)     # never leave a half-initialised checkout behind
+        return False
+
+
+def write_lock(raw_dir: Path) -> Path:
+    """Records url + exact commit of every git checkout under data/raw."""
+    lock = {}
+    for d in sorted(p for p in raw_dir.iterdir() if p.is_dir()):
+        if not (d / ".git").exists():
+            lock[d.name] = {"url": None, "commit": None, "note": "not a git checkout (ZIP or manual)"}
+            continue
+        try:
+            url = _git(["remote", "get-url", "origin"], d)
+        except subprocess.CalledProcessError:
+            url = None
+        try:
+            lock[d.name] = {"url": url, "commit": _git(["rev-parse", "HEAD"], d)}
+        except subprocess.CalledProcessError:
+            lock[d.name] = {"url": url, "commit": None}
+    path = raw_dir / LOCK_FILE
+    path.write_text(json.dumps(lock, indent=2), encoding="utf-8")
+    logger.info(f"Wrote corpus lock file {path}")
+    return path
 
 
 def download_file_stream(url: str, dest_path: Path, timeout: int = 60) -> bool:
@@ -199,6 +268,7 @@ def clone_repository(
         resp = requests.get(zip_url, stream=True, timeout=120)
         resp.raise_for_status()
 
+        dest_root = dest_path.resolve()
         with zipfile.ZipFile(io.BytesIO(resp.content)) as z:
             root_prefix = z.namelist()[0]
             for member in z.namelist():
@@ -207,7 +277,10 @@ def clone_repository(
                 rel_name = member[len(root_prefix):]
                 if not rel_name:
                     continue
-                target_file = dest_path / rel_name
+                target_file = (dest_path / rel_name).resolve()
+                if dest_root not in target_file.parents and target_file != dest_root:
+                    logger.warning(f"Skipping unsafe archive member {member!r} (path traversal)")
+                    continue
                 if member.endswith("/"):
                     target_file.mkdir(parents=True, exist_ok=True)
                 else:
@@ -254,6 +327,17 @@ def main():
         action="store_true",
         help="Also ensure legacy benchmark datasets (PySmell, SmellyCodeDataset) are acquired.",
     )
+    parser.add_argument(
+        "--pysmell-subjects",
+        nargs="*",
+        default=None,
+        help="Check out PySmell subjects at their PySmell release tags (names, or 'all').",
+    )
+    parser.add_argument(
+        "--from-lock",
+        action="store_true",
+        help="Re-create the corpus at the exact commits recorded in data/raw/repos.lock.json.",
+    )
     args = parser.parse_args()
 
     base_data = Path(args.data_dir).resolve()
@@ -283,6 +367,23 @@ def main():
             if r_name not in active_repos:
                 active_repos[r_name] = r_cfg
 
+    if args.from_lock:
+        lock = json.loads((raw_dir / LOCK_FILE).read_text(encoding="utf-8"))
+        for name, entry in lock.items():
+            if entry.get("url") and entry.get("commit"):
+                clone_at_ref(entry["url"], entry["commit"], raw_dir / name)
+        args.skip_clone = True
+
+    if args.pysmell_subjects is not None:
+        names = list(PYSMELL_SUBJECTS) if not args.pysmell_subjects or "all" in args.pysmell_subjects \
+            else args.pysmell_subjects
+        for subj in names:
+            if subj not in PYSMELL_SUBJECTS:
+                logger.warning(f"Unknown PySmell subject '{subj}'")
+                continue
+            url, tag = PYSMELL_SUBJECTS[subj]
+            clone_at_ref(url, tag, raw_dir / f"pysmell@{subj}")
+
     if not args.skip_clone:
         for name, cfg in active_repos.items():
             clone_repository(
@@ -299,6 +400,7 @@ def main():
     for repo_dir in sorted([d for d in raw_dir.iterdir() if d.is_dir()]):
         count = len(list(repo_dir.rglob("*.py")))
         logger.info(f"  - {repo_dir.name:<25}: {count} Python files")
+    write_lock(raw_dir)
     logger.info("Repo fetch stage completed successfully.")
 
 

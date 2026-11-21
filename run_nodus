@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# NODUS - Architecture-Aware Multi-Agent System for Repository-Level Refactoring
+# One-Click Quick Launch Script (run_nodus)
+#
+# Usage:
+#   ./run_nodus
+# ==============================================================================
+
+set -e
+
+# ANSI Color Codes
+CYAN="\033[0;36m"
+GREEN="\033[0;32m"
+YELLOW="\033[1;33m"
+BLUE="\033[0;34m"
+MAGENTA="\033[0;35m"
+BOLD="\033[1m"
+NC="\033[0m"
+
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${PROJECT_ROOT}"
+
+echo -e "${CYAN}${BOLD}"
+echo "================================================================================"
+echo "    ███╗   ██╗ ██████╗ ██████╗ ██╗   ██╗███████╗                                "
+echo "    ████╗  ██║██╔═══██╗██╔══██╗██║   ██║██╔════╝                                "
+echo "    ██╔██╗ ██║██║   ██║██║  ██║██║   ██║███████╗                                "
+echo "    ██║╚██╗██║██║   ██║██║  ██║██║   ██║╚════██║                                "
+echo "    ██║ ╚████║╚██████╔╝██████╔╝╚██████╔╝███████║                                "
+echo "    ╚═╝  ╚═══╝ ╚═════╝ ╚═════╝  ╚═════╝ ╚══════╝                                "
+echo "   Architecture-Aware Multi-Agent System for Repository-Level Refactoring       "
+echo "================================================================================"
+echo -e "${NC}"
+
+# 1. Virtual Environment Activation
+echo -e "${BLUE}[1/4] Activating Python Virtual Environment...${NC}"
+if [ -f "${PROJECT_ROOT}/venv/bin/activate" ]; then
+    # shellcheck disable=SC1091
+    source "${PROJECT_ROOT}/venv/bin/activate"
+    echo -e "      ${GREEN}✓${NC} Activated virtual environment: ${PROJECT_ROOT}/venv"
+elif [ -f "${PROJECT_ROOT}/.venv/bin/activate" ]; then
+    # shellcheck disable=SC1091
+    source "${PROJECT_ROOT}/.venv/bin/activate"
+    echo -e "      ${GREEN}✓${NC} Activated virtual environment: ${PROJECT_ROOT}/.venv"
+else
+    echo -e "      ${YELLOW}! Warning:${NC} Virtual environment not found at 'venv' or '.venv'."
+    echo -e "      Falling back to system Python."
+fi
+
+PYTHON_EXEC="$(command -v python3 || command -v python)"
+echo -e "      Using Python: ${PYTHON_EXEC} ($(${PYTHON_EXEC} --version 2>&1))"
+
+# Joern Environment
+if [ -d "${HOME}/bin/joern" ]; then
+    export PATH="${HOME}/bin/joern:${HOME}/bin/joern/bin:${PATH}"
+fi
+
+# 2. Ollama Daemon Check
+echo -e "\n${BLUE}[2/4] Verifying Ollama Local LLM Service...${NC}"
+if curl -s --max-time 1.5 http://127.0.0.1:11434/api/tags > /dev/null 2>&1; then
+    echo -e "      ${GREEN}✓${NC} Ollama daemon is online (http://127.0.0.1:11434)"
+else
+    echo -e "      ${YELLOW}→${NC} Ollama daemon is offline. Attempting to start in background..."
+    if command -v ollama > /dev/null 2>&1; then
+        ollama serve > /dev/null 2>&1 &
+        sleep 2
+        if curl -s --max-time 2 http://127.0.0.1:11434/api/tags > /dev/null 2>&1; then
+            echo -e "      ${GREEN}✓${NC} Ollama daemon started successfully!"
+        else
+            echo -e "      ${YELLOW}!${NC} Ollama process spawned in background (binding socket)..."
+        fi
+    else
+        echo -e "      ${YELLOW}!${NC} 'ollama' command not found in PATH. Skipping auto-start."
+    fi
+fi
+
+# 3. Port 8000 Cleanup
+echo -e "\n${BLUE}[3/4] Checking Port 8000 Availability...${NC}"
+PORT_OCCUPIER=$(lsof -ti :8000 2>/dev/null || true)
+if [ -n "${PORT_OCCUPIER}" ]; then
+    echo -e "      ${YELLOW}! Port 8000 is occupied by PID(s): ${PORT_OCCUPIER}${NC}"
+    echo -e "      Releasing port 8000 to launch fresh server..."
+    kill ${PORT_OCCUPIER} 2>/dev/null || true
+    sleep 1
+    kill -9 ${PORT_OCCUPIER} 2>/dev/null || true
+    sleep 1
+    echo -e "      ${GREEN}✓${NC} Port 8000 cleared."
+else
+    echo -e "      ${GREEN}✓${NC} Port 8000 is available."
+fi
+
+# 4. Launch FastAPI + Uvicorn
+echo -e "\n${BLUE}[4/4] Launching NODUS Refactoring Dashboard & API...${NC}"
+echo -e "      ${MAGENTA}Web Dashboard:${NC}    ${BOLD}http://localhost:8000/${NC}"
+echo -e "      ${MAGENTA}Swagger API Docs:${NC} ${BOLD}http://localhost:8000/docs${NC}"
+echo -e "      ${MAGENTA}API Health:${NC}       ${BOLD}http://localhost:8000/health${NC}"
+echo -e "      Press ${BOLD}Ctrl+C${NC} anytime to stop the server.\n"
+
+# Bind to loopback only: the API can write files in the workspace sandbox, so it must not be
+# reachable from the network. Set NODUS_HOST=0.0.0.0 explicitly if you really need LAN access.
+NODUS_HOST="${NODUS_HOST:-127.0.0.1}"
+exec uvicorn src.api.main_api:app --host "${NODUS_HOST}" --port 8000 --reload --reload-dir src

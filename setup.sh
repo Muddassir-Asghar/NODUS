@@ -5,7 +5,7 @@
 #
 # Tasks:
 #   1. Validates system dependencies (Python 3, Java JDK 17+, Git, Curl).
-#   2. Initializes and configures the Python virtual environment (.venv).
+#   2. Initializes and configures the Python virtual environment (venv/).
 #   3. Installs requirements with CUDA / CPU PyTorch Geometric support.
 #   4. Autonomously downloads, installs, and configures the Joern CLI.
 #   5. Configures memory limits suitable for RTX 5060 laptop (8GB VRAM limit).
@@ -124,15 +124,16 @@ if [ "$JOERN_FOUND" = false ]; then
     log_info "Joern not found. Initiating autonomous download and install..."
     INSTALLER_SCRIPT="/tmp/joern-install.sh"
     
-    log_info "Downloading latest joern-install.sh from GitHub..."
-    curl -fsSL "https://github.com/joernio/joern/releases/latest/download/joern-install.sh" -o "${INSTALLER_SCRIPT}"
+    JOERN_VERSION="${JOERN_VERSION:-v4.0.653}"   # version the project was verified with
+    log_info "Downloading joern-install.sh (${JOERN_VERSION}) from GitHub..."
+    curl -fsSL "https://github.com/joernio/joern/releases/download/${JOERN_VERSION}/joern-install.sh" -o "${INSTALLER_SCRIPT}"
     chmod +x "${INSTALLER_SCRIPT}"
 
     mkdir -p "${JOERN_DIR}"
     log_info "Executing Joern installer into ${JOERN_DIR}..."
     
     # Run the installer pointing to JOERN_DIR
-    if "${INSTALLER_SCRIPT}" --install-dir="${JOERN_DIR}" --interactive=false 2>&1; then
+    if "${INSTALLER_SCRIPT}" --install-dir="${JOERN_DIR}" --version="${JOERN_VERSION}" --interactive=false 2>&1; then
         log_success "Joern installed successfully into ${JOERN_DIR}."
     elif "${INSTALLER_SCRIPT}" --install-dir="${JOERN_DIR}" 2>&1; then
         log_success "Joern installed successfully."

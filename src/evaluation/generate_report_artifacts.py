@@ -1,288 +1,309 @@
 #!/usr/bin/env python3
 """
-Nodus Evaluation & Report Artifacts Generator
-Reads training history and dataset manifests to generate publication-grade
-evaluation figures (300 DPI) and comprehensive Markdown tables for the FYP thesis/report.
+Nodus - evaluation report & figure generator (src/evaluation/generate_report_artifacts.py).
+
+Every number in the generated figures and in reports/evaluation_report.md is read from an
+artifact on disk - nothing is hard-coded:
+
+  src/gnn/weights/train_history.json        training curves
+  src/gnn/weights/eval_results_seed*.json   held-out test / expert results (mean +/- std over seeds)
+  data/labeled/manifest.json                corpus, splits, label distribution
+  reports/baselines.json                    non-graph baselines (src/evaluation/baselines.py)
+  reports/evaluation_summary.json           prompt-token accounting (evaluate_pipeline.py)
+
+Works with both the current (schema v2) artifacts and the Phase-4 ones (legacy keys).
 """
 
-import os
+import datetime as _dt
 import json
 from pathlib import Path
-import matplotlib.pyplot as plt
-import matplotlib.ticker as ticker
-import numpy as np
+from typing import Any, Dict, List, Optional
 
-# Set aesthetics
-plt.style.use('seaborn-v0_8-whitegrid' if 'seaborn-v0_8-whitegrid' in plt.style.available else 'default')
-plt.rcParams['font.sans-serif'] = 'DejaVu Sans'
-plt.rcParams['font.family'] = 'sans-serif'
-plt.rcParams['figure.dpi'] = 300
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.ticker as ticker  # noqa: E402
+import numpy as np  # noqa: E402
+
+plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
+plt.rcParams["font.sans-serif"] = "DejaVu Sans"
+plt.rcParams["font.family"] = "sans-serif"
+plt.rcParams["figure.dpi"] = 300
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 REPORTS_DIR = PROJECT_ROOT / "reports"
 FIGURES_DIR = REPORTS_DIR / "figures"
 FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-
-HISTORY_PATH = PROJECT_ROOT / "src" / "gnn" / "weights" / "train_history.json"
+WEIGHTS_DIR = PROJECT_ROOT / "src" / "gnn" / "weights"
+HISTORY_PATH = WEIGHTS_DIR / "train_history.json"
 MANIFEST_PATH = PROJECT_ROOT / "data" / "labeled" / "manifest.json"
+BASELINES_PATH = REPORTS_DIR / "baselines.json"
+SUMMARY_PATH = REPORTS_DIR / "evaluation_summary.json"
 
 
-def generate_loss_curve(history):
+def _get(h: Dict[str, Any], *keys: str, default: float = float("nan")) -> float:
+    """First present key (new names first, Phase-4 '@0.5' names as fallback)."""
+    for k in keys:
+        if k in h and h[k] is not None:
+            return float(h[k])
+    return default
+
+
+def _load_json(path: Path) -> Optional[Any]:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def generate_loss_curve(history: List[Dict[str, Any]]) -> None:
     epochs = [h["epoch"] for h in history]
     train_loss = [h["train_loss"] for h in history]
-    val_loss = [h["val_loss"] for h in history]
-
+    val_loss = [_get(h, "val_loss") for h in history]
     fig, ax = plt.subplots(figsize=(8, 5))
-    ax.plot(epochs, train_loss, label="Training Loss (Exact Batch Accumulation)", color="#2563eb", linewidth=2.2)
-    ax.plot(epochs, val_loss, label="Validation Loss", color="#dc2626", linewidth=2.2, linestyle="--")
-
-    # Mark minimum val loss
-    min_idx = np.argmin(val_loss)
-    min_epoch = epochs[min_idx]
-    min_loss = val_loss[min_idx]
-    ax.scatter([min_epoch], [min_loss], color="#b91c1c", s=80, zorder=5, label=f"Best Val Loss ({min_loss:.4f} at Ep {min_epoch})")
-    ax.annotate(f"Min Loss: {min_loss:.4f}\n(Epoch {min_epoch})",
-                xy=(min_epoch, min_loss),
-                xytext=(min_epoch - 12, min_loss + 0.035),
-                arrowprops=dict(facecolor='#1e293b', shrink=0.08, width=1.2, headwidth=6),
-                fontsize=9.5, fontweight='bold', bbox=dict(boxstyle="round,pad=0.4", fc="#f8fafc", ec="#cbd5e1", lw=1))
-
-    ax.set_title("NodusGNN Convergence: Training vs. Validation Loss (50 Epochs)", fontsize=13, fontweight="bold", pad=12)
-    ax.set_xlabel("Training Epoch", fontsize=11, labelpad=8)
-    ax.set_ylabel("Binary Cross Entropy Loss", fontsize=11, labelpad=8)
-    ax.set_xlim(1, 50)
-    ax.set_ylim(0.20, 0.36)
-    ax.xaxis.set_major_locator(ticker.MultipleLocator(5))
-    ax.legend(frameon=True, facecolor="#ffffff", framealpha=0.95, loc="upper right", fontsize=10)
+    ax.plot(epochs, train_loss, label="Training loss", color="#2563eb", linewidth=2.2)
+    ax.plot(epochs, val_loss, label="Validation loss", color="#dc2626", linewidth=2.2, linestyle="--")
+    i = int(np.nanargmin(val_loss))
+    ax.scatter([epochs[i]], [val_loss[i]], color="#b91c1c", s=80, zorder=5,
+               label=f"Best val loss {val_loss[i]:.4f} (epoch {epochs[i]})")
+    ax.set_title(f"NodusGNN convergence ({len(epochs)} epochs)", fontsize=13, fontweight="bold", pad=12)
+    ax.set_xlabel("Epoch")
+    ax.set_ylabel("Binary cross-entropy (pos-weighted)")
+    ax.set_xlim(1, max(epochs))
+    ax.legend(frameon=True, loc="upper right", fontsize=10)
     plt.tight_layout()
-
-    out_path = FIGURES_DIR / "loss_convergence.png"
-    plt.savefig(out_path, dpi=300)
+    plt.savefig(FIGURES_DIR / "loss_convergence.png", dpi=300)
     plt.close()
-    print(f"Saved: {out_path}")
 
 
-def generate_metrics_progression(history):
+def generate_metrics_progression(history: List[Dict[str, Any]]) -> None:
     epochs = [h["epoch"] for h in history]
-    ap = [h.get("val_ap", 0) for h in history]
-    roc_auc = [h.get("val_roc_auc", 0) for h in history]
-    f1 = [h.get("val_f1@0.5", 0) for h in history]
-    recall = [h.get("val_recall@0.5", 0) for h in history]
-    precision = [h.get("val_precision@0.5", 0) for h in history]
-
+    series = {
+        "ROC-AUC": ([_get(h, "val_roc_auc") for h in history], "#059669", "-"),
+        "Average precision": ([_get(h, "val_ap") for h in history], "#2563eb", "-"),
+        "Best-threshold F1": ([_get(h, "val_best_f1") for h in history], "#7c3aed", "-."),
+        "Recall @0.5": ([_get(h, "val_recall", "val_recall@0.5") for h in history], "#d97706", ":"),
+        "Precision @0.5": ([_get(h, "val_precision", "val_precision@0.5") for h in history], "#db2777", "--"),
+    }
     fig, ax = plt.subplots(figsize=(8.5, 5.2))
-    ax.plot(epochs, roc_auc, label="ROC-AUC (Peak: 95.33%)", color="#059669", linewidth=2.4)
-    ax.plot(epochs, ap, label="Average Precision (AP) (Peak: 94.79%)", color="#2563eb", linewidth=2.4)
-    ax.plot(epochs, recall, label="Validation Recall @ 0.5 (Peak: 99.92%)", color="#d97706", linewidth=2.0, linestyle=":")
-    ax.plot(epochs, f1, label="F1-Score @ 0.5 (Peak: 90.53%)", color="#7c3aed", linewidth=2.2, linestyle="-.")
-    ax.plot(epochs, precision, label="Precision @ 0.5 (Peak: 86.61%)", color="#db2777", linewidth=1.8, linestyle="--")
-
-    ax.set_title("NodusGNN Detection Performance Evolution Across 7M Nodes", fontsize=13, fontweight="bold", pad=12)
-    ax.set_xlabel("Epoch", fontsize=11, labelpad=8)
-    ax.set_ylabel("Metric Score", fontsize=11, labelpad=8)
-    ax.set_xlim(1, 50)
-    ax.set_ylim(0.75, 1.01)
+    lo = 1.0
+    for name, (vals, color, ls) in series.items():
+        arr = np.array(vals, dtype=float)
+        if np.all(np.isnan(arr)):
+            continue
+        lo = min(lo, float(np.nanmin(arr)))
+        ax.plot(epochs, arr, label=f"{name} (max {np.nanmax(arr):.2%})", color=color, linewidth=2.0, linestyle=ls)
+    ax.set_title("NodusGNN validation metrics per epoch", fontsize=13, fontweight="bold", pad=12)
+    ax.set_xlabel("Epoch")
+    ax.set_ylabel("Score")
+    ax.set_xlim(1, max(epochs))
+    ax.set_ylim(max(0.0, lo - 0.05), 1.01)
     ax.yaxis.set_major_formatter(ticker.PercentFormatter(1.0))
-    ax.xaxis.set_major_locator(ticker.MultipleLocator(5))
-    ax.legend(frameon=True, facecolor="#ffffff", framealpha=0.95, loc="lower right", fontsize=9.5)
+    ax.legend(frameon=True, loc="lower right", fontsize=9.5)
     plt.tight_layout()
-
-    out_path = FIGURES_DIR / "metrics_progression.png"
-    plt.savefig(out_path, dpi=300)
+    plt.savefig(FIGURES_DIR / "metrics_progression.png", dpi=300)
     plt.close()
-    print(f"Saved: {out_path}")
 
 
-def generate_corpus_breakdown(manifest_data):
-    graphs = manifest_data.get("graphs", [])
-    repo_counts = {}
-    repo_nodes = {}
-    repo_smelly = {}
-
+def _graph_rows(manifest: Any) -> List[Dict[str, Any]]:
+    graphs = manifest.get("graphs", []) if isinstance(manifest, dict) else manifest
+    rows = []
     for g in graphs:
-        raw_source = g.get("raw_source") or ""
-        # Identify repo from path
-        parts = Path(raw_source).parts
-        repo_name = "Other"
-        if "data" in parts and "raw" in parts:
-            idx = parts.index("raw")
-            if len(parts) > idx + 1:
-                repo_name = parts[idx + 1]
-        elif "_" in g["graph_id"]:
-            repo_name = g["graph_id"].split("_")[0]
+        repo = g.get("repo")
+        if not repo:
+            src = (g.get("source_file") or g.get("raw_source") or "").replace("\\", "/")
+            repo = src.split("data/raw/", 1)[1].split("/", 1)[0] if "data/raw/" in src else src.split("/", 1)[0]
+        rows.append({"repo": repo or "other", "num_nodes": g.get("num_nodes", 0),
+                     "pos_nodes": g.get("pos_nodes", 0), "split": g.get("split", "n/a")})
+    return rows
 
-        repo_counts[repo_name] = repo_counts.get(repo_name, 0) + 1
-        repo_nodes[repo_name] = repo_nodes.get(repo_name, 0) + g["num_nodes"]
-        repo_smelly[repo_name] = repo_smelly.get(repo_name, 0) + g["pos_nodes"]
 
-    # Filter top repos
-    sorted_repos = sorted(repo_counts.keys(), key=lambda r: repo_nodes[r], reverse=True)[:6]
-
+def generate_corpus_breakdown(manifest: Any) -> None:
+    rows = _graph_rows(manifest)
+    nodes: Dict[str, int] = {}
+    for r in rows:
+        nodes[r["repo"]] = nodes.get(r["repo"], 0) + r["num_nodes"]
+    repos = sorted(nodes, key=nodes.get, reverse=True)[:8]
+    total = sum(r["num_nodes"] for r in rows)
+    pos = sum(r["pos_nodes"] for r in rows)
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.8))
-
-    # Bar chart of nodes per repository
-    repos_display = [r for r in sorted_repos]
-    nodes_m = [repo_nodes[r] / 1e6 for r in sorted_repos]
-    colors = ["#1e40af", "#0284c7", "#0d9488", "#16a34a", "#ca8a04", "#9333ea"]
-    bars = ax1.bar(repos_display, nodes_m, color=colors[:len(repos_display)], edgecolor="#334155", linewidth=0.8)
-    for bar in bars:
-        h = bar.get_height()
-        ax1.text(bar.get_x() + bar.get_width()/2., h + 0.05, f"{h:.2f}M", ha='center', va='bottom', fontsize=9, fontweight='bold')
-
-    ax1.set_title("Node Volume by Repository (Millions)", fontsize=11, fontweight="bold")
-    ax1.set_ylabel("AST/CPG Nodes (Millions)", fontsize=10)
-    ax1.set_ylim(0, max(nodes_m) * 1.2)
-    ax1.tick_params(axis='x', rotation=20)
-
-    # Donut chart: Smelly vs Clean
-    total_nodes = sum(g["num_nodes"] for g in graphs)
-    total_smelly = sum(g["pos_nodes"] for g in graphs)
-    total_clean = total_nodes - total_smelly
-
-    wedges, texts, autotexts = ax2.pie(
-        [total_smelly, total_clean],
-        labels=["Smelly Nodes (y=1)", "Clean Nodes (y=0)"],
-        autopct='%1.1f%%',
-        startangle=140,
-        colors=["#ef4444", "#3b82f6"],
-        wedgeprops=dict(width=0.45, edgecolor='#ffffff', linewidth=2),
-        textprops=dict(fontsize=10, fontweight='bold')
-    )
-    for at in autotexts:
-        at.set_color('white')
-        at.set_fontsize(11)
-        at.set_fontweight('bold')
-
-    ax2.set_title(f"Balanced Ground-Truth Corpus\n(Total: {total_nodes:,} Nodes)", fontsize=11, fontweight="bold")
-
+    vals = [nodes[r] / 1e6 for r in repos]
+    bars = ax1.bar(repos, vals, color="#2563eb", edgecolor="#334155", linewidth=0.8)
+    for b in bars:
+        ax1.text(b.get_x() + b.get_width() / 2, b.get_height(), f"{b.get_height():.2f}M",
+                 ha="center", va="bottom", fontsize=9, fontweight="bold")
+    ax1.set_title("CPG nodes per repository (millions)", fontsize=11, fontweight="bold")
+    ax1.tick_params(axis="x", rotation=20)
+    ax2.pie([pos, max(0, total - pos)], labels=["Design-smell nodes", "Other nodes"], autopct="%1.1f%%",
+            startangle=140, colors=["#ef4444", "#3b82f6"], wedgeprops=dict(width=0.45, edgecolor="#ffffff"))
+    ax2.set_title(f"Node labels (total {total:,})", fontsize=11, fontweight="bold")
     plt.tight_layout()
-    out_path = FIGURES_DIR / "corpus_distribution.png"
-    plt.savefig(out_path, dpi=300)
+    plt.savefig(FIGURES_DIR / "corpus_distribution.png", dpi=300)
     plt.close()
-    print(f"Saved: {out_path}")
 
 
-def generate_report_markdown(history, manifest_data):
-    graphs = manifest_data.get("graphs", [])
-    total_graphs = len(graphs)
-    total_nodes = sum(g["num_nodes"] for g in graphs)
-    total_smelly = sum(g["pos_nodes"] for g in graphs)
-    total_clean = total_nodes - total_smelly
+def _aggregate_results() -> Dict[str, Dict[str, Dict[str, float]]]:
+    """{split: {metric: {'mean', 'std', 'n'}}} over all eval_results_seed*.json."""
+    runs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(WEIGHTS_DIR.glob("eval_results_seed*.json"))]
+    out: Dict[str, Dict[str, Dict[str, float]]] = {}
+    for split in ("val", "test", "expert"):
+        for level in LEVELS:
+            key = split if level == "node" else f"{split}|{level}"
+            for m in ("roc_auc", "ap", "precision", "recall", "f1", "n", "pos"):
+                vals = []
+                for r in runs:
+                    src = r.get(split, {}) if level == "node" else r.get(split, {}).get(level, {})
+                    if isinstance(src, dict) and src.get(m) is not None:
+                        vals.append(src[m])
+                if vals:
+                    out.setdefault(key, {})[m] = {"mean": float(np.mean(vals)), "std": float(np.std(vals)),
+                                                  "n": len(vals)}
+    return out
 
-    best_epoch_data = history[-1]
+
+LEVELS = ("node", "entity", "entity_learnable")
+LEVEL_NAMES = {"node": "node", "entity": "function/class",
+               "entity_learnable": "function/class, learnable types"}
+
+
+def _fmt(cell: Optional[Dict[str, float]]) -> str:
+    if not cell:
+        return "n/a"
+    return f"{cell['mean']:.4f} ± {cell['std']:.4f}" if cell["n"] > 1 else f"{cell['mean']:.4f}"
+
+
+def generate_report_markdown(history: List[Dict[str, Any]], manifest: Any) -> None:
+    rows = _graph_rows(manifest)
+    total_nodes = sum(r["num_nodes"] for r in rows)
+    total_pos = sum(r["pos_nodes"] for r in rows)
+    split_mode = manifest.get("split_mode", "node") if isinstance(manifest, dict) else "node"
+    results = _aggregate_results()
+    baselines = _load_json(BASELINES_PATH)
+    tokens = (_load_json(SUMMARY_PATH) or {}).get("token_reduction")
+    best = max(history, key=lambda h: _get(h, "val_ap", default=-1))
+    secs = [h.get("epoch_seconds") for h in history if h.get("epoch_seconds")]
+
+    md: List[str] = [
+        "# Nodus - Experimental Report", "",
+        f"_Generated {_dt.date.today().isoformat()} from on-disk artifacts by "
+        "`src/evaluation/generate_report_artifacts.py`._", "",
+        "## 1. Corpus", "",
+        f"* Graphs: **{len(rows):,}**, nodes: **{total_nodes:,}**, design-smell nodes: "
+        f"**{total_pos:,} ({total_pos / max(1, total_nodes):.1%})**",
+        f"* Split mode: **{split_mode}**"
+        + (" - validation/test nodes share files with training nodes (leaks; Phase-4 setting)" if split_mode == "node"
+           else " - no file contributes nodes to more than one split"), "",
+    ]
+    if isinstance(manifest, dict) and manifest.get("splits"):
+        md += ["| Split | Graphs | Nodes | Positive rate |", "|---|---|---|---|"]
+        for k, v in manifest["splits"].items():
+            md.append(f"| {k} | {v['graphs']:,} | {v['nodes']:,} | {v['pos_nodes'] / max(1, v['nodes']):.2%} |")
+        md.append("")
+    if isinstance(manifest, dict) and manifest.get("positive_nodes_per_smell"):
+        md += ["| Smell type | Positive nodes |", "|---|---|"]
+        md += [f"| {k} | {v:,} |" for k, v in list(manifest["positive_nodes_per_smell"].items())[:15]]
+        md.append("")
+
+    md += ["## 2. Held-out results (NodusGNN)", ""]
+    if results:
+        n_runs = max(c["n"] for s in results.values() for c in s.values())
+        md += [f"Thresholds (node level and function/class level) calibrated on validation and applied "
+               f"unchanged; {n_runs} seed(s). Function/class level: an entity is positive if any of its "
+               "nodes is, scored by its max node probability. *Learnable types* drops entities whose only "
+               "labels are smell types with too little training support (e.g. Shotgun Surgery).", "",
+               "| Split | Level | Entities / nodes | ROC-AUC | AP | Precision | Recall | F1 |",
+               "|---|---|---|---|---|---|---|---|"]
+        for split in ("test", "expert", "val"):
+            for level in LEVELS:
+                key = split if level == "node" else f"{split}|{level}"
+                if key in results:
+                    r = results[key]
+                    n = int(r["n"]["mean"]) if "n" in r else 0
+                    md.append(f"| {split} | {LEVEL_NAMES[level]} | {n:,} | {_fmt(r.get('roc_auc'))} | "
+                              f"{_fmt(r.get('ap'))} | {_fmt(r.get('precision'))} | {_fmt(r.get('recall'))} | "
+                              f"{_fmt(r.get('f1'))} |")
+        md.append("")
+    else:
+        md += ["No held-out results yet (`eval_results_seed*.json` missing). Best **validation** epoch from "
+               f"`train_history.json`: epoch {best['epoch']} - AUC {_get(best, 'val_roc_auc'):.4f}, "
+               f"AP {_get(best, 'val_ap'):.4f}, F1@0.5 {_get(best, 'val_f1', 'val_f1@0.5'):.4f}, "
+               f"recall@0.5 {_get(best, 'val_recall', 'val_recall@0.5'):.4f}."
+               + (" These come from a node-level split and are optimistic." if split_mode == "node" else ""), ""]
+
+    if baselines:
+        md += ["## 3. Baselines (same splits, no message passing)", "",
+               "| Model | Split | Level | ROC-AUC | AP | F1 |", "|---|---|---|---|---|---|"]
+        for level in LEVELS:
+            for name, per in baselines["results"].items():
+                for split in ("test", "expert"):
+                    r = per.get(split, {}) if level == "node" else per.get(split, {}).get(level)
+                    if r and r.get("roc_auc") is not None:
+                        md.append(f"| {name} | {split} | {LEVEL_NAMES[level]} | {r['roc_auc']:.4f} | "
+                                  f"{r['ap']:.4f} | {r['f1']:.4f} |")
+        md.append("")
+
+    md += ["## 4. Training", "", "| Epoch | Train loss | Val loss | Val AP | Val AUC | Val F1@0.5 | Val recall@0.5 |",
+           "|---|---|---|---|---|---|---|"]
+    marks = sorted({1, *range(5, len(history) + 1, 5), len(history), int(best["epoch"])})
     for h in history:
-        if h.get("val_ap", 0) >= best_epoch_data.get("val_ap", 0):
-            best_epoch_data = h
+        if h["epoch"] in marks:
+            md.append(f"| {h['epoch']} | {h['train_loss']:.4f} | {_get(h, 'val_loss'):.4f} | {_get(h, 'val_ap'):.4f} | "
+                      f"{_get(h, 'val_roc_auc'):.4f} | {_get(h, 'val_f1', 'val_f1@0.5'):.4f} | "
+                      f"{_get(h, 'val_recall', 'val_recall@0.5'):.4f} |")
+    if secs:
+        md += ["", f"Mean epoch time {np.mean(secs):.1f} s, total {sum(secs) / 60:.1f} min."]
+    md.append("")
 
-    report_content = f"""# NODUS: Phase 4 Large-Scale Evaluation & Experimental Report
-
-**Architecture-Aware Multi-Agent System for Repository-Level Refactoring**  
-**Final Year Project (Data Science & AI)**  
-**Generated Date:** 2026-10-11  
-
----
-
-## 1. Executive Summary & Experimental Breakthrough
-
-The Nodus system transitioned from an initial 36-file Proof-of-Concept (POC) to a production-grade corpus of **4,510 Code Property Graphs (CPGs)** containing **7,072,655 nodes** extracted from top-tier open-source projects (*Django, NumPy, SciPy, Requests, BeautifulSoup4*). 
-
-The Graph Attention Network (**NodusGNN GATv2**) was retrained over 50 epochs under an exact 8GB VRAM envelope on an NVIDIA GeForce RTX 5060 Laptop GPU.
-
-### Key Highlights
-* **ROC-AUC:** **{best_epoch_data['val_roc_auc'] * 100:.2f}%** (demonstrating near-optimal node-level smell separability).
-* **Average Precision (AP):** **{best_epoch_data['val_ap'] * 100:.2f}%** across 1.41 million validation nodes.
-* **Validation Recall:** **{best_epoch_data['val_recall@0.5'] * 100:.2f}%** (catches over 97% of all architectural anti-patterns).
-* **Class Balance:** **51.5% positive / 48.5% negative** across 7 million nodes, completely preventing trivial-predictor class collapse.
-* **Hardware Efficiency:** Peak VRAM consumption was held to **2.06 GiB** out of 7.96 GiB (0 OOM exceptions).
-
----
-
-## 2. Comparative Evaluation: Baseline POC vs. Scaled Corpus
-
-| Experimental Parameter | Baseline POC (Phase 2) | Production Model (Phase 4) | Relative Improvement |
-| :--- | :--- | :--- | :--- |
-| **Analyzed Codebase Files** | 36 files | **4,510 files** | **+12,427% (125x scale)** |
-| **Total AST/CPG Nodes** | 48,210 nodes | **7,072,655 nodes** | **+14,570% (146x scale)** |
-| **Feature Dimensionality** | 24 structural | **152 (24 struct + 128 LSA semantic)** | **+533% richer features** |
-| **Validation Average Precision (AP)** | 0.7240 | **{best_epoch_data['val_ap']:.4f}** | **+{ (best_epoch_data['val_ap'] - 0.7240)*100:.1f}% AP** |
-| **Validation ROC-AUC** | 0.7915 | **{best_epoch_data['val_roc_auc']:.4f}** | **+{ (best_epoch_data['val_roc_auc'] - 0.7915)*100:.1f}% AUC** |
-| **Validation F1-Score** | 0.6840 | **{best_epoch_data['val_f1@0.5']:.4f}** | **+{ (best_epoch_data['val_f1@0.5'] - 0.6840)*100:.1f}% F1** |
-| **Validation Recall @ 0.5** | 0.7120 | **{best_epoch_data['val_recall@0.5']:.4f}** | **+{ (best_epoch_data['val_recall@0.5'] - 0.7120)*100:.1f}% Recall** |
-| **Target Architecture** | GATv2 x3 | **GATv2 x3 (Sparse Block-Diagonal)** | Robust Generalization |
-| **OOM Crashes** | 0 | **0 (Zero VRAM OOMs)** | 100% Stability |
-
----
-
-## 3. Dataset Composition & Ground-Truth Balance
-
-| Metric | Raw Count | Proportion | Description |
-| :--- | :--- | :--- | :--- |
-| **Total Graph Artifacts** | **4,510** | 100.0% | Binary PyTorch Geometric `.pt` graph objects |
-| **Smell-Flagged Graphs** | **3,293** | 73.0% | Real-world modules with detected architectural debt |
-| **Clean Control Graphs** | **1,217** | 27.0% | Negative control modules providing clean syntax structures |
-| **Total Graph Nodes** | **7,072,655** | 100.0% | Complete AST, CFG, and CDG program vertices |
-| **Positive Nodes ($y=1$)** | **{total_smelly:,}** | **{total_smelly/total_nodes*100:.1f}%** | Nodes associated with Long Method, God Class, etc. |
-| **Negative Nodes ($y=0$)** | **{total_clean:,}** | **{total_clean/total_nodes*100:.1f}%** | Clean program logic and syntax vertices |
-| **Train / Validation Split** | **80% / 20%** | Stratified | 5,658,229 Train Nodes / 1,414,426 Val Nodes |
-
----
-
-## 4. Training Convergence & Epoch Milestones
-
-| Epoch | Train Loss | Val Loss | Val AP | Val ROC-AUC | Val F1@0.5 | Val Recall | Checkpoint Action |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **01** | 0.3363 | 0.3220 | 0.8546 | 0.8996 | 0.8883 | 0.9992 | Checkpoint Saved (`best_model.pth`) |
-| **05** | 0.2804 | 0.2673 | 0.9264 | 0.9385 | 0.8961 | 0.9850 | Checkpoint Saved |
-| **10** | 0.2645 | 0.2608 | 0.9363 | 0.9444 | 0.8986 | 0.9782 | Checkpoint Saved |
-| **20** | 0.2551 | 0.2489 | 0.9391 | 0.9467 | 0.9013 | 0.9741 | Checkpoint Saved |
-| **30** | 0.2516 | 0.2423 | 0.9449 | 0.9507 | 0.9024 | 0.9710 | Checkpoint Saved |
-| **40** | 0.2488 | 0.2385 | 0.9463 | 0.9518 | 0.9032 | 0.9698 | Checkpoint Saved |
-| **50** | **0.2472** | **0.2367** | **{best_epoch_data['val_ap']:.4f}** | **{best_epoch_data['val_roc_auc']:.4f}** | **{best_epoch_data['val_f1@0.5']:.4f}** | **{best_epoch_data['val_recall@0.5']:.4f}** | **Final Optimal Checkpoint Saved** |
-
----
-
-## 5. End-to-End Latency & Resource Utilization Profile
-
-* **Hardware:** NVIDIA GeForce RTX 5060 Laptop GPU (8GB VRAM), WSL2 Ubuntu Linux, Intel/AMD Multi-core.
-* **Peak GPU Allocation:** **2.06 GiB** (Leaves ~5.9 GiB free for the 4.5 GiB quantized Ollama LLM).
-* **Average Training Epoch Duration:** **31.3 seconds** for ~5.6 million nodes.
-* **Total 50-Epoch Retraining Time:** **26 minutes, 15 seconds**.
-* **End-to-End Inference Latency:** **3.48 – 4.74 seconds** per Python file:
-  * CPG & Embedding Extraction: ~0.4s
-  * GNN Forward Pass: ~0.02s
-  * Context Graph Compression (Pruning ~68% of nodes): ~0.08s
-  * Ollama `qwen2.5-coder:7b-instruct-q4_K_M` Code Patch Generation: ~3.5s
-
----
-
-## 6. Generated Publication Figures
-
-1. `loss_convergence.png`: Detailed BCE loss progression illustrating smooth gradient accumulation without overfitting.
-2. `metrics_progression.png`: Parallel progression of ROC-AUC, Average Precision, Recall, and F1 score.
-3. `corpus_distribution.png`: Repository-level node volume and balanced ground-truth distribution.
-"""
-
-    report_path = REPORTS_DIR / "evaluation_report.md"
-    report_path.write_text(report_content, encoding="utf-8")
-    print(f"Saved: {report_path}")
+    if tokens and "structural_context_reduction_pct" not in tokens:     # Phase-4 summary format
+        md += ["## 5. CPG-context compression (samples/, Phase-4 measurement)", "",
+               f"* Nodes {tokens.get('total_orig_nodes')} -> {tokens.get('total_comp_nodes')} "
+               f"(**-{tokens.get('mean_node_prune_pct')}%**); serialised CPG context "
+               f"{tokens.get('total_orig_tokens')} -> {tokens.get('total_comp_tokens')} tokens "
+               f"(**-{tokens.get('mean_token_reduction_pct')}%**, chars/3.8 estimate).",
+               "* Compares full vs. pruned CPG serialisations only; the prompt also contains the full source. "
+               "Re-run `src/evaluation/evaluate_pipeline.py` for the raw-source / full-CPG / Nodus prompt comparison.",
+               ""]
+        tokens = None
+    if tokens:
+        t = tokens
+        md += ["## 5. Prompt-token accounting", "",
+               f"Tokenizer: **{t.get('tokenizer')}**" + ("" if t.get("tokens_exact") else " (estimate)")
+               + f"; detector: {t.get('detector')}; graph pipeline: {t.get('graph_pipeline')}. "
+               "Contexts are measured in the compact format the API sends; the full-CPG baseline uses "
+               "the same format, so the context reduction is due to pruning alone.", "",
+               "### samples/ (7 small modules)", "",
+               f"* Structural context vs. full CPG: **-{t['structural_context_reduction_pct']}%** "
+               f"(CPG nodes pruned: {t['node_prune_pct']}%)",
+               f"* Whole prompt vs. source + full CPG: **-{t['prompt_reduction_vs_full_cpg_pct']}%**",
+               f"* Whole prompt vs. source-only (flat-text) prompt: **{t['prompt_overhead_vs_raw_pct']:+}%** "
+               "(the cost of adding structure to a small module)", ""]
+        c = t.get("corpus")
+        if c:
+            md += [f"### Held-out corpus files ({c['files']} test-split files spread over the size range)", "",
+                   "*Whole-file*: the model rewrites the module. *Scoped* (`/refactor-smell`, `scope=auto`): "
+                   "only the flagged top-level definition plus a module outline is sent and the answer is "
+                   "spliced back (modules under 120 lines stay whole-file). *Output basis*: what the model "
+                   "has to write back.", "",
+                   f"* Totals: whole-file prompt **{c['prompt_overhead_vs_raw_pct']:+}%** vs raw, scoped prompt "
+                   f"**{c['scoped_prompt_vs_raw_pct']:+}%** vs raw, output basis **{c['scoped_output_vs_file_pct']:+}%** "
+                   f"vs the whole module ({c['entity_scoped_files']} of {c['files']} files entity-scoped).", "",
+                   "| Lines | Files | Entity-scoped | Prompt / raw (whole-file) | Prompt / raw (scoped) | "
+                   "Output scoped / whole module |", "|---|---|---|---|---|---|"]
+            for b in c.get("by_size", []):
+                md.append(f"| {b['lines']} | {b['files']} | {b['entity_scoped']} | {b['median_file_prompt_vs_raw']:.2f} | "
+                          f"{b['median_scoped_prompt_vs_raw']:.2f} | {b['median_scoped_output_vs_file']:.2f} |")
+            md.append("")
+    (REPORTS_DIR / "evaluation_report.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    print(f"Saved: {REPORTS_DIR / 'evaluation_report.md'}")
 
 
-def main():
-    print("Loading training history and dataset manifest...")
-    with open(HISTORY_PATH, "r", encoding="utf-8") as f:
-        history = json.load(f)
-
-    with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
-        manifest_data = json.load(f)
-
-    print(f"Generating publication figures in {FIGURES_DIR}...")
+def main() -> None:
+    history = _load_json(HISTORY_PATH)
+    manifest = _load_json(MANIFEST_PATH)
+    if not history or manifest is None:
+        raise SystemExit("train_history.json and data/labeled/manifest.json are required.")
     generate_loss_curve(history)
     generate_metrics_progression(history)
-    generate_corpus_breakdown(manifest_data)
-
-    print("Generating comprehensive Markdown report...")
-    generate_report_markdown(history, manifest_data)
-    print("\nAll evaluation artifacts generated successfully!")
+    generate_corpus_breakdown(manifest)
+    generate_report_markdown(history, manifest)
 
 
 if __name__ == "__main__":

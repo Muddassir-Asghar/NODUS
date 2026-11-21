@@ -1,0 +1,11 @@
+-r requirements.txt
+
+# test suite (tests/, CPU only)
+pytest==9.2.0
+httpx==0.28.1
+
+# exact Qwen2.5 token counts in src/evaluation/evaluate_pipeline.py; the tokenizer file is
+#   curl -L -o src/api/assets/qwen2.5-coder-tokenizer.json \
+#     https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/resolve/main/tokenizer.json
+# (or set NODUS_TOKENIZER to another path)
+tokenizers==0.23.3

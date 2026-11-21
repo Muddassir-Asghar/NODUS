@@ -1,128 +1,164 @@
 #!/usr/bin/env python3
 """
-Nodus - Architecture-Aware Multi-Agent System for Repository-Level Refactoring
-Phase 3: Production FastAPI Backend (src/api/main_api.py)
+Nodus - FastAPI backend (src/api/main_api.py).
 
-Exposes the /analyze-and-refactor endpoint to:
-1. Accept raw Python source code strings.
-2. Generate the Code Property Graph (CPG) via Joern parsing (with native AST fallback).
-3. Execute Phase 2 GNN inference (NodusGNN GATv2) to identify code smells.
-4. Compress and prune the CPG context using the Context Compression Engine.
-5. Query local Qwen-2.5-Coder via Ollama to produce architectural refactoring patches.
+Pipeline per request
+  1. Parse source into a CPG with the *same* graph pipeline the loaded checkpoint was
+     trained on (schema v2 Python-native / Joern backend, or the frozen Phase-4 v1
+     featurizer for old checkpoints) - recorded in the checkpoint, never guessed.
+  2. Score every node with NodusGNN (P(smelly) + smell-type head when trained with one).
+     Without a usable checkpoint, an explicit size-rule heuristic is used and every
+     response says so (``detector: "heuristic"``) - no invented probabilities.
+  3. Compress the CPG around the flagged nodes (src/api/compression.py).
+  4. Optionally ask the local Qwen2.5-Coder (Ollama) for a refactoring; the result is
+     only accepted if it is complete (not truncated) and syntactically valid Python.
+  5. Optionally write it to disk - only inside the workspace sandbox, atomically, after
+     backing up the original.
 
-Strictly adheres to an 8GB VRAM envelope (RTX 5060 Laptop): CPU offload for Joern
-and graph converter, eval-mode GNN on GPU or CPU, and 4-bit Ollama quantization.
+Security model (local developer tool)
+  * Binds to 127.0.0.1 by default (run_nodus); CORS limited to the dashboard origins and
+    state-changing requests from foreign Origins are rejected (CSRF).
+  * File writes are confined to NODUS_WORKSPACE_ROOTS (default: samples/), no absolute
+    paths, no '..', '.py' only. Backups live in '<root> - Copy/'.
+
+CPU/GPU work runs in a thread pool so one request never blocks the event loop; GNN
+inference is serialised with a lock.
 """
+
+from __future__ import annotations
 
 import ast
 import gc
 import logging
 import os
+import re
 import sys
 import tempfile
+import threading
 import time
 from contextlib import asynccontextmanager
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import networkx as nx
+import numpy as np
 import torch
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-# Ensure project root is available in module path
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.api.compression import compress_cpg
-from src.api.ollama_client import OllamaClient
-from src.data_prep.cpg_extractor import JoernExtractor
-from src.data_prep.graph_converter import CPGGraphConverter
-from src.gnn.embedder import CodeEmbedder, scale_structural
-from src.gnn.gnn_model import NodusGNN
+from src.api.compression import compress_cpg, render_prompt_context  # noqa: E402
+from src.api.ollama_client import OllamaClient  # noqa: E402
+from src.api.scoping import RefactorScope, choose_scope, splice  # noqa: E402
+from src.common.cpg_schema import NODE_TYPE_TO_IDX, edge_relations, node_text  # noqa: E402
+from src.data_prep.graph_converter import CPGGraphConverter, load_joern_target  # noqa: E402
+from src.data_prep.legacy_v1 import build_legacy_graph, legacy_tensors  # noqa: E402
+from src.data_prep.python_cpg import build_python_cpg  # noqa: E402
+from src.gnn.embedder import CodeEmbedder  # noqa: E402
+from src.gnn.gnn_model import NodusGNN  # noqa: E402
+from src.common.io_utils import file_sha256  # noqa: E402
 
-# Logging configuration
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)]
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+                    handlers=[logging.StreamHandler(sys.stdout)])
 logger = logging.getLogger("nodus.api")
 
-# Device selection: GNN inference can run on CPU or CUDA.
-# Running GNN inference on CPU leaves 100% of the 8GB VRAM for Ollama (4.5GB)
-DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+DEVICE = torch.device("cuda" if torch.cuda.is_available() and os.environ.get("NODUS_DEVICE", "") != "cpu"
+                      else "cpu")
+WEIGHTS_PATH = Path(os.environ.get("NODUS_WEIGHTS", PROJECT_ROOT / "src" / "gnn" / "weights" / "best_model.pth"))
+EMBEDDER_PATH = Path(os.environ.get("NODUS_EMBEDDER", PROJECT_ROOT / "src" / "gnn" / "weights" / "embedder.joblib"))
+STATIC_DIR = PROJECT_ROOT / "src" / "api" / "static"
 
-# Paths to trained model artifacts
-WEIGHTS_PATH = PROJECT_ROOT / "src" / "gnn" / "weights" / "best_model.pth"
-EMBEDDER_PATH = PROJECT_ROOT / "src" / "gnn" / "weights" / "embedder.joblib"
+WORKSPACE_ROOTS: List[str] = [r.strip().strip("/") for r in
+                              os.environ.get("NODUS_WORKSPACE_ROOTS", "samples").split(",") if r.strip()]
+DEFAULT_ROOT = WORKSPACE_ROOTS[0]
+ALLOWED_ORIGINS: List[str] = [o.strip() for o in os.environ.get(
+    "NODUS_CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(",") if o.strip()]
+MAX_SOURCE_CHARS = 400_000
+MIN_TYPE_SUPPORT = 20      # min. positive training nodes before a smell type may be reported
 
 
+# ============================================================================
+# Model state
+# ============================================================================
 class PipelineState:
-    """Singleton holding loaded models and parsers to avoid redundant initialization."""
-    def __init__(self):
+    def __init__(self) -> None:
         self.model: Optional[NodusGNN] = None
         self.embedder: Optional[CodeEmbedder] = None
         self.threshold: float = 0.5
-        self.feature_dim: int = 152
-        self.joern_extractor: Optional[JoernExtractor] = None
-        self.graph_converter: Optional[CPGGraphConverter] = None
+        self.feature_dim: int = 0
+        self.pipeline: str = "python"          # python | joern | legacy_v1
+        self.smell_types: List[str] = []
+        self.type_mask: Optional[np.ndarray] = None
+        self.checkpoint_info: Dict[str, Any] = {}
         self.ollama_client: Optional[OllamaClient] = None
-        self.is_loaded: bool = False
+        self.joern_extractor = None
+        self.lock = threading.Lock()
+        self.warnings: List[str] = []
+        self.is_loaded = False
 
-    def load_resources(self):
+    def load_resources(self) -> None:
         if self.is_loaded:
             return
-        logger.info(f"Initializing Nodus Pipeline Services (Target Device: {DEVICE})...")
-        self.joern_extractor = JoernExtractor(timeout=120)
-        self.graph_converter = CPGGraphConverter()
         self.ollama_client = OllamaClient()
-
-        # Load Embedder
-        if EMBEDDER_PATH.exists():
-            logger.info(f"Loading TF-IDF/SVD Embedder from {EMBEDDER_PATH}...")
-            self.embedder = CodeEmbedder.load(EMBEDDER_PATH)
-        else:
-            logger.warning(f"Embedder file {EMBEDDER_PATH} not found. Runtime text fallback will be used.")
-
-        # Load GNN Checkpoint
-        if WEIGHTS_PATH.exists():
-            logger.info(f"Loading NodusGNN weights from {WEIGHTS_PATH}...")
-            checkpoint = torch.load(WEIGHTS_PATH, map_location=DEVICE, weights_only=False)
-            cfg = checkpoint.get("model_config", {})
-            self.threshold = float(checkpoint.get("threshold", 0.5))
-            self.feature_dim = checkpoint.get("feature_dim", 152)
-
-            in_dim = cfg.get("in_dim", self.feature_dim)
-            hidden_dim = cfg.get("hidden_dim", 128)
-            num_layers = cfg.get("num_layers", 3)
-            arch = cfg.get("arch", "gatv2")
-            heads = cfg.get("heads", 4)
-            dropout = cfg.get("dropout", 0.3)
-            edge_emb_dim = cfg.get("edge_emb_dim", 16)
-            num_edge_types = cfg.get("num_edge_types", 10)
-            bidirectional = cfg.get("bidirectional", True)
-
-            self.model = NodusGNN(
-                in_dim=in_dim,
-                hidden_dim=hidden_dim,
-                num_layers=num_layers,
-                arch=arch,
-                heads=heads,
-                dropout=dropout,
-                edge_emb_dim=edge_emb_dim,
-                num_edge_types=num_edge_types,
-                bidirectional=bidirectional
-            ).to(DEVICE)
-            self.model.load_state_dict(checkpoint["model_state"])
+        ckpt = torch.load(WEIGHTS_PATH, map_location=DEVICE, weights_only=False) if WEIGHTS_PATH.exists() else None
+        emb_path = EMBEDDER_PATH
+        if ckpt is not None:
+            legacy_emb = WEIGHTS_PATH.parent / "phase4_legacy" / "embedder.joblib"
+            expected = ckpt.get("embedder_sha256")
+            if int(ckpt.get("feature_schema", 1)) < 2 and legacy_emb.exists():
+                emb_path = legacy_emb              # the Phase-4 checkpoint's own embedder
+            elif expected and EMBEDDER_PATH.exists() and file_sha256(EMBEDDER_PATH) != expected:
+                self.warnings.append("embedder.joblib does not match the checkpoint it is served with "
+                                     "(re-fitted after training?) - GNN disabled until retrained.")
+                emb_path = None
+        if emb_path is not None and Path(emb_path).exists():
+            self.embedder = CodeEmbedder.load(Path(emb_path))
+        elif emb_path is not None:
+            self.warnings.append(f"Embedder not found at {emb_path}")
+        if ckpt is not None:
+            cfg = dict(ckpt.get("model_config", {}))
+            self.threshold = float(ckpt.get("threshold", 0.5))
+            self.feature_dim = int(ckpt.get("feature_dim", cfg.get("in_dim", 152)))
+            schema = int(ckpt.get("feature_schema", 1))
+            backend = str(ckpt.get("graph_backend", "legacy"))
+            self.pipeline = "legacy_v1" if schema < 2 else ("joern" if backend == "joern" else "python")
+            self.smell_types = list(ckpt.get("smell_types", []))
+            support = list(ckpt.get("smell_type_support", [])) or [MIN_TYPE_SUPPORT] * len(self.smell_types)
+            # types the head never saw enough positives for are never reported
+            self.type_mask = np.array([s >= MIN_TYPE_SUPPORT for s in support], dtype=bool)
+            cfg.setdefault("num_smell_types", 0)
+            self.model = NodusGNN(**{k: cfg[k] for k in ("in_dim", "hidden_dim", "num_layers", "arch", "heads",
+                                                         "dropout", "edge_emb_dim", "num_edge_types",
+                                                         "bidirectional", "num_smell_types") if k in cfg}).to(DEVICE)
+            self.model.load_state_dict(ckpt["model_state"])
             self.model.eval()
-            logger.info(f"NodusGNN successfully loaded (Decision threshold: {self.threshold:.4f}).")
+            held = ckpt.get("heldout_results", {})
+            self.checkpoint_info = {
+                "epoch": ckpt.get("epoch"), "feature_schema": schema, "graph_backend": backend,
+                "threshold": self.threshold, "smell_types": len(self.smell_types),
+                "test_metrics": {k: held.get("test", {}).get(k) for k in ("roc_auc", "ap", "f1")} if held else None,
+                "split_mode": (ckpt.get("split_info") or {}).get("split_mode"),
+            }
+            if schema < 2:
+                self.warnings.append("Serving a Phase-4 (feature schema v1) checkpoint trained with a node-level "
+                                     "split; retrain on schema-v2 graphs for held-out-validated scores.")
+            if self.pipeline == "joern":
+                from src.data_prep.cpg_extractor import JoernExtractor
+                self.joern_extractor = JoernExtractor(timeout=120)
+            logger.info(f"NodusGNN loaded ({self.pipeline} pipeline, threshold {self.threshold:.4f}, "
+                        f"{len(self.smell_types)} smell types) on {DEVICE}")
         else:
-            logger.warning(f"GNN weights not found at {WEIGHTS_PATH}. Will flag heuristics fallback.")
+            self.warnings.append(f"No GNN checkpoint at {WEIGHTS_PATH}: heuristic detector in use.")
+        for w in self.warnings:
+            logger.warning(w)
         self.is_loaded = True
 
 
@@ -131,76 +167,113 @@ state = PipelineState()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Load ML models and parsers
-    logger.info("FastAPI server starting up...")
-    state.load_resources()
-    logger.info("Nodus Pipeline Services ready for inference.")
+    await run_in_threadpool(state.load_resources)
     yield
-    # Shutdown: Free resources
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
     gc.collect()
 
 
-app = FastAPI(
-    title="Nodus Architecture-Aware Refactoring API",
-    version="1.0.0",
-    description="Context Compression Engine and Multi-Agent Code Smells Refactoring Backend",
-    lifespan=lifespan
-)
+app = FastAPI(title="Nodus Architecture-Aware Refactoring API", version="2.0.0",
+              description="CPG + GNN smell localisation, context compression and local LLM refactoring",
+              lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_credentials=False,
+                   allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
-# Enable CORS for frontend/client interactions
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
-# Mount Static Dashboard Assets
-STATIC_DIR = PROJECT_ROOT / "src" / "api" / "static"
+@app.middleware("http")
+async def reject_foreign_origins(request: Request, call_next):
+    """CSRF guard: browsers attach Origin to cross-site POSTs; only the dashboard may mutate state."""
+    origin = request.headers.get("origin")
+    if request.method == "POST" and origin and origin not in ALLOWED_ORIGINS:
+        return JSONResponse(status_code=403, content={"detail": f"Origin {origin} not allowed"})
+    return await call_next(request)
+
+
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
 async def serve_dashboard():
-    """Serves the interactive NODUS refactoring dashboard."""
     index_file = STATIC_DIR / "index.html"
     if index_file.exists():
         return FileResponse(index_file)
     return {"message": "Nodus API is online. Visit /docs for Swagger UI."}
 
 
-# Request and Response Schemas
+# ============================================================================
+# Schemas
+# ============================================================================
 class AnalyzeRequest(BaseModel):
-    source_code: str = Field(..., description="Raw Python code to parse and refactor.")
-    file_name: Optional[str] = Field("snippet.py", description="Optional filename identifier.")
-    k_hop: Optional[int] = Field(2, ge=1, le=4, description="Radius for neighborhood graph retention.")
-    format: Optional[str] = Field("yaml", description="Format for graph compression: 'yaml' or 'json'.")
-    invoke_llm: Optional[bool] = Field(True, description="Whether to query Ollama for an automated patch.")
-    custom_threshold: Optional[float] = Field(None, ge=0.0, le=1.0, description="Override GNN classification threshold.")
+    source_code: str = Field(..., max_length=MAX_SOURCE_CHARS, description="Python source to analyse.")
+    file_name: Optional[str] = Field("snippet.py", max_length=255)
+    k_hop: int = Field(2, ge=1, le=4)
+    format: str = Field("yaml", pattern="^(yaml|json)$")
+    invoke_llm: bool = Field(False, description="Also ask the local LLM for a refactoring patch.")
+    custom_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
 
 
 class AnalyzeResponse(BaseModel):
     success: bool
     file_name: str
     total_nodes: int
+    detector: str
+    graph_pipeline: str
+    threshold: float
     flagged_smelly_nodes: List[Dict[str, Any]]
+    findings: List[Dict[str, Any]] = []
     compression_summary: Dict[str, Any]
     compressed_graph_context: str
     compressed_graph_nodes: Optional[List[Dict[str, Any]]] = None
+    compressed_graph_edges: Optional[List[Dict[str, Any]]] = None
     refactored_code_patch: Optional[str] = None
     llm_metrics: Optional[Dict[str, Any]] = None
+    warnings: List[str] = []
+    execution_time_seconds: float
+    error_message: Optional[str] = None
+
+
+class RefactorSmellRequest(BaseModel):
+    source_code: str = Field(..., max_length=MAX_SOURCE_CHARS)
+    file_path: Optional[str] = Field("snippet.py", max_length=512)
+    smell_id: Optional[str] = None
+    smell_title: Optional[str] = Field(None, max_length=200)
+    smell_description: Optional[str] = Field(None, max_length=2000)
+    affected_nodes: Optional[List[Union[int, str]]] = None
+    compressed_graph_context: Optional[str] = Field(
+        None, max_length=200_000,
+        description="Accepted for compatibility and ignored: the server rebuilds the (scoped, compact) "
+                    "context from the same source.")
+    k_hop: int = Field(2, ge=1, le=4)
+    custom_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
+    scope: str = Field("auto", pattern="^(auto|entity|file)$",
+                       description="entity: rewrite only the flagged top-level function/class and splice it "
+                                   "back; file: rewrite the whole module; auto: entity unless the module is small")
+    apply_to_file: bool = True
+    backup: bool = True
+
+
+class RefactorSmellResponse(BaseModel):
+    success: bool
+    smell_id: Optional[str] = None
+    refactored_code: str
+    refactored_patch: str
+    architectural_explanation: Optional[str] = None
+    file_path: Optional[str] = None
+    target_written_path: Optional[str] = None
+    bytes_written: Optional[int] = None
+    applied_to_disk: bool = False
+    llm_metrics: Optional[Dict[str, Any]] = None
+    warnings: List[str] = []
     execution_time_seconds: float
     error_message: Optional[str] = None
 
 
 class ApplyRefactorRequest(BaseModel):
-    file_path: str = Field(..., description="Target file path (e.g. 'samples/user_manager.py' or 'src/user_manager.py').")
-    source_code: str = Field(..., description="Refactored source code to write directly to disk.")
-    backup: Optional[bool] = Field(True, description="Whether to ensure an original backup is preserved.")
+    file_path: str = Field(..., max_length=512)
+    source_code: str = Field(..., max_length=MAX_SOURCE_CHARS)
+    backup: bool = True
 
 
 class ApplyRefactorResponse(BaseModel):
@@ -212,8 +285,8 @@ class ApplyRefactorResponse(BaseModel):
 
 
 class RevertFileRequest(BaseModel):
-    file_path: str = Field(..., description="Target file path to revert to original code.")
-    original_code: Optional[str] = Field(None, description="Optional original code to restore if available.")
+    file_path: str = Field(..., max_length=512)
+    original_code: Optional[str] = Field(None, max_length=MAX_SOURCE_CHARS)
 
 
 class RevertFileResponse(BaseModel):
@@ -223,116 +296,369 @@ class RevertFileResponse(BaseModel):
     message: str
 
 
-@app.post("/apply-refactor", response_model=ApplyRefactorResponse)
-async def apply_refactor(req: ApplyRefactorRequest):
+# ============================================================================
+# Workspace sandbox + file IO
+# ============================================================================
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def resolve_workspace_path(file_path: str) -> Tuple[Path, str, str]:
     """
-    Implements refactored code changes directly into the respective file on disk.
-    Avoids requiring the user to download patches and manually apply them.
+    Maps a client-supplied path onto the workspace sandbox.
+    Returns (absolute target, project-relative path, workspace root). Raises HTTP 400.
+
+    'samples/x.py' (any configured root) is used as is; any other relative path - e.g. the
+    dashboard's display paths like 'src/main.py' - is mapped to '<default root>/<basename>'.
     """
-    clean_path = req.file_path.strip().replace("\\", "/")
-    filename = Path(clean_path).name
+    raw = (file_path or "").strip().replace("\\", "/")
+    if not raw or "\x00" in raw or raw.startswith("/") or _DRIVE_RE.match(raw):
+        raise HTTPException(400, "file_path must be a relative path inside the workspace")
+    parts = PurePosixPath(raw).parts
+    if any(p in ("..", "") for p in parts) or not raw.endswith(".py"):
+        raise HTTPException(400, "file_path must be a relative '.py' path without '..'")
+    root = parts[0] if parts[0] in WORKSPACE_ROOTS and len(parts) > 1 else DEFAULT_ROOT
+    rel = raw if parts[0] == root and len(parts) > 1 else f"{DEFAULT_ROOT}/{parts[-1]}"
+    root_abs = (PROJECT_ROOT / root).resolve()
+    target = (PROJECT_ROOT / rel).resolve()
+    if target != root_abs and root_abs not in target.parents:
+        raise HTTPException(400, "file_path escapes the workspace sandbox")
+    return target, rel, root
 
-    targets_to_write: List[Path] = []
-    sample_file = PROJECT_ROOT / "samples" / filename
-    exact_file = PROJECT_ROOT / clean_path
 
-    if sample_file.exists():
-        targets_to_write.append(sample_file)
-    if exact_file.exists() and exact_file != sample_file:
-        targets_to_write.append(exact_file)
+def backup_path_for(rel: str, root: str) -> Path:
+    inner = PurePosixPath(rel).relative_to(root)
+    return PROJECT_ROOT / f"{root} - Copy" / inner
 
-    if not targets_to_write:
-        targets_to_write.append(sample_file)
 
+def validate_python(code: str) -> Optional[str]:
+    """Returns None if ``code`` is a syntactically valid module, else an error message."""
     try:
-        # Preserve original backup in samples - Copy if not already existing
-        if req.backup and sample_file.exists():
-            backup_dir = PROJECT_ROOT / "samples - Copy"
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            backup_file = backup_dir / filename
-            if not backup_file.exists():
-                backup_file.write_text(sample_file.read_text(encoding="utf-8"), encoding="utf-8")
-
-        for target in targets_to_write:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(req.source_code, encoding="utf-8")
-            logger.info(f"Refactored code implemented directly in file: {target}")
-
-        primary_target = targets_to_write[0]
-        rel_path = str(primary_target.relative_to(PROJECT_ROOT))
-
-        return ApplyRefactorResponse(
-            success=True,
-            file_path=req.file_path,
-            target_written_path=rel_path,
-            bytes_written=len(req.source_code.encode("utf-8")),
-            message=f"Changes successfully implemented in {rel_path}"
-        )
-    except Exception as e:
-        logger.error(f"Error implementing refactoring in file: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to implement changes in file: {str(e)}"
-        )
+        compile(code, "<refactored>", "exec", dont_inherit=True)
+        return None
+    except SyntaxError as e:
+        return f"SyntaxError at line {e.lineno}: {e.msg}"
+    except (ValueError, RecursionError) as e:
+        return f"{type(e).__name__}: {e}"
 
 
-@app.post("/revert-file", response_model=RevertFileResponse)
-async def revert_file(req: RevertFileRequest):
-    """
-    Reverts a file on disk back to its original smelly implementation.
-    """
-    clean_path = req.file_path.strip().replace("\\", "/")
-    filename = Path(clean_path).name
-
-    sample_file = PROJECT_ROOT / "samples" / filename
-    exact_file = PROJECT_ROOT / clean_path
-    backup_file = PROJECT_ROOT / "samples - Copy" / filename
-
-    targets_to_revert: List[Path] = []
-    if sample_file.exists():
-        targets_to_revert.append(sample_file)
-    if exact_file.exists() and exact_file != sample_file:
-        targets_to_revert.append(exact_file)
-    if not targets_to_revert:
-        targets_to_revert.append(sample_file)
-
-    content_to_restore = None
-    if req.original_code and req.original_code.strip():
-        content_to_restore = req.original_code
-    elif backup_file.exists():
-        content_to_restore = backup_file.read_text(encoding="utf-8")
-
-    if content_to_restore is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No backup or original code available to revert {filename}"
-        )
-
+def _atomic_write(target: Path, text: str) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".nodus_", suffix=".tmp", dir=str(target.parent))
     try:
-        for target in targets_to_revert:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content_to_restore, encoding="utf-8")
-            logger.info(f"Reverted file to original state: {target}")
-
-        primary_target = targets_to_revert[0]
-        rel_path = str(primary_target.relative_to(PROJECT_ROOT))
-        return RevertFileResponse(
-            success=True,
-            file_path=req.file_path,
-            target_written_path=rel_path,
-            message=f"Reverted {rel_path} back to original implementation."
-        )
-    except Exception as e:
-        logger.error(f"Error reverting file: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to revert file: {str(e)}"
-        )
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        os.replace(tmp, target)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
-@app.get("/health", status_code=status.HTTP_200_OK)
+def execute_file_write(target_path_str: str, source_code: str, create_backup: bool = True) -> Dict[str, Any]:
+    """Validates, backs up (once, the pristine original) and atomically writes one sandboxed file."""
+    err = validate_python(source_code)
+    if err:
+        raise HTTPException(422, f"Refusing to write invalid Python: {err}")
+    target, rel, root = resolve_workspace_path(target_path_str)
+    if create_backup and target.exists():
+        bak = backup_path_for(rel, root)
+        if not bak.exists():
+            bak.parent.mkdir(parents=True, exist_ok=True)
+            bak.write_bytes(target.read_bytes())
+    _atomic_write(target, source_code)
+    logger.info(f"Wrote refactored code to {rel}")
+    return {"target_written_path": rel, "bytes_written": len(source_code.encode("utf-8")),
+            "message": f"Changes successfully implemented in {rel}"}
+
+
+# ============================================================================
+# Graph construction + scoring
+# ============================================================================
+@dataclass
+class GraphBundle:
+    G: nx.DiGraph
+    node_ids: List[str]
+    x_struct: torch.Tensor
+    edge_index: torch.Tensor
+    edge_attr: torch.Tensor
+    node_types: List[str]
+    node_codes: List[str]
+
+
+def _safe_name(file_name: Optional[str]) -> str:
+    name = PurePosixPath((file_name or "snippet.py").replace("\\", "/")).name
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", name) or "snippet.py"
+
+
+def build_graph(code: str, file_name: str) -> GraphBundle:
+    """CPG for ``code`` with the checkpoint's own graph pipeline. Raises HTTP 422 on invalid Python."""
+    name = _safe_name(file_name)
+    try:
+        ast.parse(code, filename=name)
+    except SyntaxError as e:
+        raise HTTPException(422, f"Source is not valid Python (line {e.lineno}: {e.msg}); "
+                                 "fix the syntax error before analysis.")
+    if state.pipeline == "legacy_v1":
+        G = build_legacy_graph(code, name)
+        ids, x, ei, ea, types, codes = legacy_tensors(G)
+        return GraphBundle(G, ids, x, ei, ea, types, codes)
+
+    if state.pipeline == "joern":
+        ex = state.joern_extractor
+        if ex is None or not ex.available:
+            raise HTTPException(503, "The loaded checkpoint was trained on Joern graphs but Joern is not available.")
+        with tempfile.TemporaryDirectory(prefix="nodus_api_") as tmp:
+            src = Path(tmp) / name
+            src.write_text(code, encoding="utf-8")
+            if not ex.parse_and_export(src, Path(tmp) / "cpg", name):
+                raise HTTPException(500, "Joern failed to build a CPG for this file (see cpg_extraction_errors.log).")
+            G, _ = load_joern_target(Path(tmp) / "cpg")
+    else:
+        G = build_python_cpg(code, name)
+    data = CPGGraphConverter.convert_to_pyg_data(G, "snippet", name, state.pipeline)
+    if data is None:
+        raise HTTPException(422, "Empty program graph.")
+    return GraphBundle(G, data.node_ids, data.x, data.edge_index, data.edge_attr, data.node_types, data.node_codes)
+
+
+def _ast_parents(G: nx.DiGraph) -> Dict[str, str]:
+    par: Dict[str, str] = {}
+    for u, v, d in G.edges(data=True):
+        if "AST" in edge_relations(d):
+            par.setdefault(v, u)
+    return par
+
+
+def _enclosing(G: nx.DiGraph, n: str, par: Dict[str, str]) -> Optional[str]:
+    cur, guard = n, 0
+    while cur is not None and guard < 512:
+        a = G.nodes[cur]
+        if a.get("label") in ("METHOD", "TYPE_DECL") and a.get("name") not in ("<module>", "<lambda>"):
+            return cur
+        cur, guard = par.get(cur), guard + 1
+    return None
+
+
+def heuristic_scores(G: nx.DiGraph, node_ids: List[str]) -> np.ndarray:
+    """Transparent fallback with the training label semantics (anchor mode): a function scores
+    its own lines / 60, a class its own lines / 300 (clipped to 1), all other nodes 0. The
+    compressor expands each flagged definition to its scope."""
+    out = np.zeros(len(node_ids))
+    for i, n in enumerate(node_ids):
+        a = G.nodes[n]
+        span = float(int(a.get("end_line") or a.get("line_number") or 1) - int(a.get("line_number") or 1) + 1)
+        if a.get("label") == "METHOD" and a.get("name") != "<module>":
+            out[i] = min(1.0, span / 60.0)
+        elif a.get("label") == "TYPE_DECL":
+            out[i] = min(1.0, span / 300.0)
+    return out
+
+
+def score_nodes(bundle: GraphBundle) -> Tuple[np.ndarray, Optional[np.ndarray], str, List[str]]:
+    """(P(smelly) per node, P(type) per node or None, detector name, warnings)."""
+    warnings: List[str] = []
+    if state.model is not None and state.embedder is not None:
+        texts = [node_text(t, c) for t, c in zip(bundle.node_types, bundle.node_codes)]
+        sem = state.embedder.transform(texts)
+        x = torch.cat([bundle.x_struct, sem], dim=-1)
+        if x.size(1) == state.feature_dim:
+            with state.lock, torch.no_grad():
+                p, pt = state.model.predict_all(x.to(DEVICE), bundle.edge_index.to(DEVICE),
+                                                bundle.edge_attr.to(DEVICE))
+            types = pt.cpu().numpy() if pt is not None else None
+            if types is not None and state.type_mask is not None and state.type_mask.size == types.shape[1]:
+                types = types * state.type_mask[None, :]        # unsupported types -> probability 0
+            return p.cpu().numpy(), types, "gnn", warnings
+        warnings.append(f"Feature dimension {x.size(1)} != checkpoint {state.feature_dim}; heuristic used.")
+    else:
+        warnings.append("GNN checkpoint or embedder missing; heuristic size rule used.")
+    return heuristic_scores(bundle.G, bundle.node_ids), None, "heuristic", warnings
+
+
+def _def_metrics(code: str) -> Dict[Tuple[str, int], Dict[str, int]]:
+    """(name, first line incl. decorators) -> size / complexity metrics, from the source AST."""
+    out: Dict[Tuple[str, int], Dict[str, int]] = {}
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return out
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            start = min([node.lineno] + [d.lineno for d in node.decorator_list])
+            m = {"loc": (node.end_lineno or node.lineno) - start + 1}
+            if isinstance(node, ast.ClassDef):
+                m["methods"] = sum(isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef)) for c in node.body)
+            else:
+                a = node.args
+                params = [x.arg for x in a.posonlyargs + a.args + a.kwonlyargs] + \
+                         ([a.vararg.arg] if a.vararg else []) + ([a.kwarg.arg] if a.kwarg else [])
+                m["params"] = len([p for p in params if p not in ("self", "cls")])
+                m["branches"] = sum(isinstance(c, (ast.If, ast.For, ast.While, ast.Try, ast.BoolOp, ast.IfExp))
+                                    for c in ast.walk(node))
+            out[(node.name, start)] = m
+            out.setdefault((node.name, node.lineno), m)
+    return out
+
+
+def summarize_findings(code: str, bundle: GraphBundle, probs: np.ndarray, type_probs: Optional[np.ndarray],
+                       threshold: float, detector: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], str]:
+    """
+    Groups flagged nodes by their enclosing function / class.
+    Returns (flagged node list, findings list, LLM-facing findings text).
+    Smell names come only from the GNN type head; without it, findings are described by
+    measured metrics (LOC, parameters, branches) instead of invented labels.
+    """
+    G = bundle.G
+    par = _ast_parents(G)
+    metrics = _def_metrics(code)
+    flagged_nodes: List[Dict[str, Any]] = []
+    groups: Dict[str, List[int]] = {}
+    for i, nid in enumerate(bundle.node_ids):
+        if probs[i] < threshold:
+            continue
+        a = G.nodes[nid]
+        entry = {"node_id": nid, "label": a.get("label", "UNKNOWN"), "name": a.get("name", ""),
+                 "line": int(a.get("line_number") or 1), "smell_probability": round(float(probs[i]), 4)}
+        if type_probs is not None and state.smell_types:
+            top = np.argsort(-type_probs[i])[:3]
+            entry["smell_types"] = [{"type": state.smell_types[k], "probability": round(float(type_probs[i, k]), 4)}
+                                    for k in top if type_probs[i, k] >= 0.3]
+        flagged_nodes.append(entry)
+        groups.setdefault(_enclosing(G, nid, par) or "__module__", []).append(i)
+
+    findings: List[Dict[str, Any]] = []
+    for owner, idxs in groups.items():
+        p = probs[idxs]
+        if owner == "__module__":
+            kind, name, line, end = "module", "<module>", 1, max(1, code.count("\n") + 1)
+        else:
+            a = G.nodes[owner]
+            kind = "class" if a.get("label") == "TYPE_DECL" else "function"
+            name, line = a.get("name", ""), int(a.get("line_number") or 1)
+            end = int(a.get("end_line") or line)
+        f: Dict[str, Any] = {"kind": kind, "name": name, "line": line, "end_line": end,
+                             "flagged_nodes": len(idxs), "max_probability": round(float(p.max()), 4),
+                             "mean_probability": round(float(p.mean()), 4), "detector": detector,
+                             "metrics": metrics.get((name, line), {})}
+        if type_probs is not None and state.smell_types:
+            mean_t = type_probs[idxs].mean(axis=0)
+            order = np.argsort(-mean_t)
+            f["predicted_smells"] = [{"type": state.smell_types[k], "probability": round(float(mean_t[k]), 4)}
+                                     for k in order[:3] if mean_t[k] >= 0.3]
+        findings.append(f)
+    findings.sort(key=lambda f: (-f["max_probability"], f["line"]))
+
+    if not findings:
+        text = "No node exceeded the smell threshold; apply only behaviour-preserving clean-ups."
+    else:
+        lines = []
+        for f in findings[:8]:
+            smells = ", ".join(f"{s['type']} ({s['probability']:.0%})" for s in f.get("predicted_smells", []))
+            mets = ", ".join(f"{k}={v}" for k, v in f["metrics"].items())
+            lines.append(f"- {f['kind']} '{f['name']}' (lines {f['line']}-{f['end_line']}): "
+                         f"{f['flagged_nodes']} flagged nodes, max P(smell)={f['max_probability']:.2f}"
+                         + (f"; predicted: {smells}" if smells else "") + (f"; metrics: {mets}" if mets else ""))
+        text = f"Detector: {detector}. Flagged regions (highest first):\n" + "\n".join(lines)
+    return flagged_nodes, findings, text
+
+
+@dataclass
+class Analysis:
+    bundle: GraphBundle
+    probs: np.ndarray
+    type_probs: Optional[np.ndarray]
+    detector: str
+    threshold: float
+    flagged_nodes: List[Dict[str, Any]]
+    findings: List[Dict[str, Any]]
+    findings_text: str
+    schema: Dict[str, Any]
+    context: str
+    compact_context: str
+    warnings: List[str]
+
+
+def analyse(code: str, file_name: str, k_hop: int, fmt: str, threshold: Optional[float]) -> Analysis:
+    bundle = build_graph(code, file_name)
+    probs, type_probs, detector, warnings = score_nodes(bundle)
+    thr = float(threshold) if threshold is not None else (state.threshold if detector == "gnn" else 1.0)
+    flagged_nodes, findings, text = summarize_findings(code, bundle, probs, type_probs, thr, detector)
+    flagged_ids = [f["node_id"] for f in flagged_nodes]
+    scores = {nid: float(p) for nid, p in zip(bundle.node_ids, probs)}
+    types = {f["node_id"]: [t["type"] for t in f.get("smell_types", [])] for f in flagged_nodes}
+    schema, context = compress_cpg(bundle.G, flagged_ids, k_hop=k_hop, output_format=fmt,
+                                   max_budget=None, node_scores=scores, node_smell_types=types)
+    _, compact = compress_cpg(bundle.G, flagged_ids, k_hop=1, output_format="yaml", max_budget=15,
+                              node_scores=scores, node_smell_types=types)
+    return Analysis(bundle, probs, type_probs, detector, thr, flagged_nodes, findings, text,
+                    schema, context, compact, warnings + state.warnings)
+
+
+def llm_context(an: Analysis, scope: Optional[RefactorScope], k_hop: int) -> Tuple[str, str]:
+    """(context, smaller fallback context) for the LLM prompt, in the compact line format.
+
+    In entity scope the compression is re-seeded with the flagged nodes inside the target (or,
+    when the user picked a target the GNN did not flag, with the target's definition node), so
+    the model is not given the neighbourhoods of smells it is not asked to fix."""
+    G = an.bundle.G
+    scores = {nid: float(p) for nid, p in zip(an.bundle.node_ids, an.probs)}
+    types = {f["node_id"]: [t["type"] for t in f.get("smell_types", [])] for f in an.flagged_nodes}
+    seeds = [f["node_id"] for f in an.flagged_nodes]
+    if scope is not None and scope.mode == "entity":
+        def line(n: str) -> int:
+            return int(G.nodes[n].get("line_number") or 0)
+        seeds = [n for n in seeds if scope.start <= line(n) <= scope.end]
+        if not seeds:
+            seeds = [n for n, a in G.nodes(data=True) if a.get("label") in ("METHOD", "TYPE_DECL")
+                     and a.get("name") == scope.name and scope.start <= line(n) <= scope.end][:1]
+    full, _ = compress_cpg(G, seeds, k_hop=k_hop, output_format="yaml", max_budget=None,
+                           node_scores=scores, node_smell_types=types)
+    small, _ = compress_cpg(G, seeds, k_hop=1, output_format="yaml", max_budget=15,
+                            node_scores=scores, node_smell_types=types)
+    return render_prompt_context(full), render_prompt_context(small)
+
+
+# ============================================================================
+# LLM output handling
+# ============================================================================
+_BLOCK_RE = re.compile(r"```[ \t]*(?:python|py|python3)?[ \t]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+
+
+def extract_refactored_code_and_explanation(response_text: str, original_code: str = "") -> Tuple[str, str, str]:
+    """
+    Returns (code, full response, explanation). Picks the longest fenced code block; if the
+    whole response is itself valid Python it is used as is. Returns code="" when no
+    usable code is present - callers must treat that as a failure (never guess).
+    """
+    blocks = [m for m in _BLOCK_RE.finditer(response_text)]
+    if blocks:
+        best = max(blocks, key=lambda m: len(m.group(1)))
+        code = best.group(1).strip("\n")
+        explanation = (response_text[:blocks[0].start()] + response_text[best.end():]).strip()
+        return code, response_text, explanation or "Refactored code generated by Qwen2.5-Coder."
+    if response_text.strip() and validate_python(response_text) is None:
+        return response_text.strip("\n"), response_text, "Refactored code generated by Qwen2.5-Coder."
+    return "", response_text, response_text.strip()
+
+
+def public_api_warnings(original: str, refactored: str) -> List[str]:
+    """Top-level classes / functions that disappeared (likely breaks importers)."""
+    def names(src: str) -> set:
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            return set()
+        return {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                and not n.name.startswith("_")}
+    missing = sorted(names(original) - names(refactored))
+    return [f"Public name(s) removed by the refactoring: {', '.join(missing)}"] if missing else []
+
+
+# ============================================================================
+# Endpoints
+# ============================================================================
+@app.get("/health")
 async def health_check():
-    """System health check and Ollama connectivity status."""
     ollama_status = await state.ollama_client.check_health() if state.ollama_client else {"status": "uninitialized"}
     return {
         "status": "healthy",
@@ -340,281 +666,158 @@ async def health_check():
         "cuda_available": torch.cuda.is_available(),
         "gnn_model_loaded": state.model is not None,
         "embedder_loaded": state.embedder is not None,
+        "graph_pipeline": state.pipeline,
         "classification_threshold": state.threshold,
-        "ollama": ollama_status
+        "checkpoint": state.checkpoint_info,
+        "workspace_roots": WORKSPACE_ROOTS,
+        "warnings": state.warnings,
+        "ollama": ollama_status,
     }
-
-
-def parse_code_to_cpg(source_code: str, file_name: str) -> nx.DiGraph:
-    """
-    Parses source code into a CPG DiGraph using Joern CLI if available,
-    falling back to Python standard ast parser.
-    """
-    with tempfile.TemporaryDirectory() as temp_dir:
-        temp_file = Path(temp_dir) / file_name
-        temp_file.parent.mkdir(parents=True, exist_ok=True)
-        temp_file.write_text(source_code, encoding="utf-8")
-        cpg_out_dir = Path(temp_dir) / "cpg_out"
-
-        # Attempt Joern parse if binaries are present
-        if state.joern_extractor and state.joern_extractor.joern_parse_cmd:
-            try:
-                success = state.joern_extractor.parse_and_export(temp_file, cpg_out_dir)
-                if success and cpg_out_dir.exists():
-                    # Pass slug="" so it NEVER matches external dataset files in data/raw
-                    G = state.graph_converter.build_networkx_graph_from_target(cpg_out_dir, slug="")
-                    if G.number_of_nodes() > 0:
-                        logger.info(f"Successfully generated CPG via Joern: {G.number_of_nodes()} nodes.")
-                        return G
-            except Exception as e:
-                logger.warning(f"Joern extraction encountered error ({e}). Transitioning to AST fallback.")
-
-        # Resilient AST/CFG Parser Fallback directly on the user's snippet
-        logger.info(f"Executing native AST/CFG structural parser on '{file_name}'.")
-        G = state.graph_converter.parse_raw_python_ast(temp_file)
-        return G
-
-
-def run_gnn_inference(
-    G: nx.DiGraph,
-    source_code: str,
-    threshold: float
-) -> Tuple[List[str], List[Dict[str, Any]]]:
-    """
-    Runs NodusGNN over the parsed CPG to identify anomalous/smelly nodes.
-    Returns (flagged_node_ids, detailed_flagged_list).
-    """
-    if G.number_of_nodes() == 0:
-        return [], []
-
-    node_list = list(G.nodes())
-    pyg_data = state.graph_converter.convert_to_pyg_data(G, graph_id="snippet", source_rel_path="snippet.py")
-    if pyg_data is None:
-        return [], []
-
-    # If model is loaded, compute deep embeddings and run inference
-    if state.model is not None:
-        try:
-            # 1. Structural features
-            x_struct = scale_structural(pyg_data.x)
-
-            # 2. Semantic embeddings
-            if state.embedder is not None:
-                codes = getattr(pyg_data, "node_codes", [""] * pyg_data.num_nodes)
-                codes = [str(c) if c is not None else "" for c in codes]
-                sem_emb = state.embedder.transform(codes)
-                x_full = torch.cat([x_struct, sem_emb], dim=-1).to(DEVICE)
-            else:
-                # Pad to expected feature dim if embedder is unavailable
-                pad_size = max(0, state.feature_dim - x_struct.shape[1])
-                x_full = torch.cat([x_struct, torch.zeros((x_struct.shape[0], pad_size))], dim=-1).to(DEVICE)
-
-            edge_index = pyg_data.edge_index.to(DEVICE)
-            edge_attr = pyg_data.edge_attr.to(DEVICE)
-
-            with torch.no_grad():
-                probs = state.model.predict_proba(x_full, edge_index, edge_attr).cpu().numpy()
-
-            flagged_ids = []
-            detailed = []
-            for idx, prob_val in enumerate(probs):
-                if float(prob_val) >= threshold:
-                    node_id = str(node_list[idx])
-                    flagged_ids.append(node_id)
-                    attrs = G.nodes[node_id]
-                    detailed.append({
-                        "node_id": node_id,
-                        "label": attrs.get("label", "UNKNOWN"),
-                        "name": attrs.get("name", ""),
-                        "line": attrs.get("line_number", 1),
-                        "smell_probability": float(prob_val)
-                    })
-
-            logger.info(f"GNN flagged {len(flagged_ids)} problematic nodes (threshold: {threshold:.3f}).")
-            return flagged_ids, detailed
-
-        except Exception as e:
-            logger.error(f"GNN inference failed ({e}). Proceeding to structural heuristic fallback.", exc_info=True)
-
-    # Heuristic fallback if model checkpoint not present or on tensor mismatch
-    logger.info("Applying heuristic smell detector (Long Method / Large Block).")
-    flagged_ids = []
-    detailed = []
-    for node_id, attrs in G.nodes(data=True):
-        lbl = str(attrs.get("label", "")).upper()
-        deg = G.degree(node_id)
-        # Methods or Control Structures with high degree or large code length
-        if (lbl in {"METHOD", "TYPE_DECL", "CONTROL_STRUCTURE"} and deg >= 4) or lbl == "METHOD":
-            flagged_ids.append(str(node_id))
-            detailed.append({
-                "node_id": str(node_id),
-                "label": lbl,
-                "name": attrs.get("name", ""),
-                "line": attrs.get("line_number", 1),
-                "smell_probability": 0.85
-            })
-
-    return flagged_ids, detailed
-
-
-def format_architectural_smell_summary(
-    detailed_smells: List[Dict[str, Any]],
-    total_nodes: int
-) -> str:
-    """
-    Synthesizes node-level GNN flaw predictions into high-level architectural smell findings.
-    Prevents token explosion and guides the LLM on specific anti-patterns (e.g. God Class,
-    Long Parameter List, Feature Envy, Deep Nesting).
-    """
-    if not detailed_smells:
-        return "No high-confidence smells detected. The code conforms to clean architectural standards."
-
-    num_flagged = len(detailed_smells)
-    smell_ratio = (num_flagged / max(total_nodes, 1)) * 100
-
-    # Aggregate by label and line number
-    label_counts: Dict[str, int] = {}
-    for s in detailed_smells:
-        lbl = s.get("label", "UNKNOWN")
-        label_counts[lbl] = label_counts.get(lbl, 0) + 1
-
-    sorted_smells = sorted(detailed_smells, key=lambda x: x.get("smell_probability", 0), reverse=True)
-    highest_prob_nodes = sorted_smells[:5]
-
-    findings = []
-
-    # 1. Component-level diagnostic (God Class / Large Component)
-    if smell_ratio > 25.0 and total_nodes > 40:
-        findings.append(
-            f"• ANTI-PATTERN: God Class / Large Component (Architectural Smell)\n"
-            f"  - Severity: CRITICAL ({num_flagged} of {total_nodes} nodes flagged, {smell_ratio:.1f}% density).\n"
-            f"  - Diagnosis: The component accumulates excessive responsibilities across multiple disparate domains.\n"
-            f"  - Refactoring Action: Decompose into single-responsibility classes (e.g., extract service & repository classes) and apply Dependency Injection."
-        )
-
-    # 2. Parameter-level diagnostic (Long Parameter List)
-    param_smells = label_counts.get("PARAM", 0) + label_counts.get("METHOD_PARAMETER_IN", 0)
-    if param_smells >= 4:
-        findings.append(
-            f"• ANTI-PATTERN: Long Parameter List\n"
-            f"  - Severity: HIGH ({param_smells} parameter nodes flagged).\n"
-            f"  - Diagnosis: Function signatures accept too many discrete parameters.\n"
-            f"  - Refactoring Action: Encapsulate related parameters into a dataclass, dictionary, or configuration object."
-        )
-
-    # 3. Control structure diagnostic (Deep Nesting / Cyclomatic Complexity)
-    ctrl_smells = label_counts.get("CONTROL_STRUCTURE", 0)
-    if ctrl_smells >= 3:
-        findings.append(
-            f"• ANTI-PATTERN: High Cyclomatic Complexity / Deep Nesting\n"
-            f"  - Severity: HIGH ({ctrl_smells} control flow structures flagged).\n"
-            f"  - Diagnosis: Deeply nested branching and conditional logic impair maintainability.\n"
-            f"  - Refactoring Action: Flatten nesting with early returns, guard clauses, or lookup tables."
-        )
-
-    # 4. Critical Node Hotspots (capped to 5 items)
-    hotspots = []
-    for s in highest_prob_nodes:
-        name_info = f" '{s.get('name')}'" if s.get("name") else ""
-        hotspots.append(
-            f"  - Line {s.get('line')}: {s.get('label')}{name_info} (smell confidence: {s.get('smell_probability', 0)*100:.1f}%)"
-        )
-    if hotspots:
-        findings.append("• Critical Flaw Hotspots:\n" + "\n".join(hotspots))
-
-    return "\n\n".join(findings)
 
 
 @app.post("/analyze-and-refactor", response_model=AnalyzeResponse)
 async def analyze_and_refactor(req: AnalyzeRequest):
-    """
-    End-to-End Analysis and Refactoring Pipeline:
-    1. Parse raw Python code into CPG.
-    2. Run GNN node-level flaw detection.
-    3. Prune peripheral nodes with Context Compression Engine.
-    4. Send compressed YAML context to local Qwen-2.5-Coder LLM via Ollama.
-    """
-    start_time = time.time()
-    code = req.source_code.strip()
-
-    if not code:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Source code string cannot be empty."
-        )
-
-    # Step 1: Parse to CPG
-    try:
-        G = parse_code_to_cpg(code, req.file_name)
-    except Exception as e:
-        logger.error(f"Error parsing source code: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to parse source code into CPG: {str(e)}"
-        )
-
-    # Step 2: GNN Flaw Detection
-    active_threshold = req.custom_threshold if req.custom_threshold is not None else state.threshold
-    flagged_ids, detailed_smells = run_gnn_inference(G, code, active_threshold)
-
-    # Step 3: Context Compression
-    try:
-        compression_schema, compressed_text = compress_cpg(
-            graph=G,
-            flagged_node_ids=flagged_ids,
-            k_hop=req.k_hop,
-            output_format=req.format
-        )
-    except Exception as e:
-        logger.error(f"Error during context compression: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Context compression failed: {str(e)}"
-        )
-
-    # Step 4: Local LLM Refactoring Patch via Ollama
-    refactored_patch = None
-    llm_metrics = None
-
+    start = time.time()
+    code = req.source_code
+    if not code.strip():
+        raise HTTPException(400, "Source code string cannot be empty.")
+    an = await run_in_threadpool(analyse, code, req.file_name or "snippet.py", req.k_hop, req.format,
+                                 req.custom_threshold)
+    patch, llm_metrics = None, None
     if req.invoke_llm:
-        smell_summary_text = format_architectural_smell_summary(
-            detailed_smells=detailed_smells,
-            total_nodes=G.number_of_nodes()
-        )
-
-        llm_res = await state.ollama_client.generate_refactoring(
-            source_code=code,
-            compressed_graph_str=compressed_text,
-            smell_details=smell_summary_text
-        )
-
-        if llm_res.get("success"):
-            refactored_patch = llm_res.get("refactored_patch")
-            llm_metrics = {
-                "model": llm_res.get("model"),
-                "eval_tokens": llm_res.get("eval_tokens"),
-                "duration_seconds": llm_res.get("duration_seconds")
-            }
+        ctx, ctx_small = await run_in_threadpool(llm_context, an, None, req.k_hop)
+        res = await state.ollama_client.generate_refactoring(code, ctx, an.findings_text,
+                                                             fallback_graph_str=ctx_small)
+        if res.get("success"):
+            patch = res.get("refactored_patch")
+            llm_metrics = {k: res.get(k) for k in ("model", "prompt_tokens", "eval_tokens", "duration_seconds",
+                                                   "num_ctx", "truncated")}
+            if res.get("truncated"):
+                an.warnings.append("LLM output was truncated (hit the generation limit); patch is incomplete.")
         else:
-            logger.warning(f"Ollama generation note: {llm_res.get('error')}")
-            llm_metrics = {"error": llm_res.get("error")}
-
-    elapsed = round(time.time() - start_time, 3)
-
+            llm_metrics = {"error": res.get("error")}
     return AnalyzeResponse(
-        success=True,
-        file_name=req.file_name,
-        total_nodes=G.number_of_nodes(),
-        flagged_smelly_nodes=detailed_smells,
-        compression_summary=compression_schema.get("summary", {}),
-        compressed_graph_context=compressed_text,
-        compressed_graph_nodes=compression_schema.get("retained_nodes", []),
-        refactored_code_patch=refactored_patch,
-        llm_metrics=llm_metrics,
-        execution_time_seconds=elapsed
-    )
+        success=True, file_name=_safe_name(req.file_name), total_nodes=an.bundle.G.number_of_nodes(),
+        detector=an.detector, graph_pipeline=state.pipeline, threshold=an.threshold,
+        flagged_smelly_nodes=an.flagged_nodes, findings=an.findings,
+        compression_summary=an.schema.get("summary", {}), compressed_graph_context=an.context,
+        compressed_graph_nodes=an.schema.get("retained_nodes", []),
+        compressed_graph_edges=an.schema.get("dependency_graph_edges", []),
+        refactored_code_patch=patch, llm_metrics=llm_metrics, warnings=an.warnings,
+        execution_time_seconds=round(time.time() - start, 3))
 
+
+@app.post("/refactor-smell", response_model=RefactorSmellResponse)
+@app.post("/refactor-code", response_model=RefactorSmellResponse)
+async def refactor_smell(req: RefactorSmellRequest):
+    start = time.time()
+    code = req.source_code
+    if not code.strip():
+        raise HTTPException(400, "Source code string cannot be empty for refactoring.")
+    an = await run_in_threadpool(analyse, code, req.file_path or "snippet.py", req.k_hop, "yaml",
+                                 req.custom_threshold)
+
+    focus = []
+    if req.smell_title:
+        focus.append(f"Target flaw selected by the user: {req.smell_title}")
+    if req.smell_description:
+        focus.append(f"User-facing diagnosis: {req.smell_description}")
+    if req.affected_nodes:
+        focus.append("Affected CPG nodes: " + ", ".join(str(n) for n in req.affected_nodes[:30]))
+    smell_details = "\n".join(focus + [an.findings_text])
+
+    focus_lines = []
+    G = an.bundle.G
+    for nid in (req.affected_nodes or [])[:30]:
+        key = nid if G.has_node(nid) else str(nid)
+        if G.has_node(key) and G.nodes[key].get("line_number"):
+            focus_lines.append(int(G.nodes[key]["line_number"]))
+    scope = choose_scope(code, an.findings, req.scope, focus_lines)
+    # the context is rebuilt server-side from the same analysis (compact format, scoped to the
+    # target); a client-supplied compressed_graph_context is only an echo of /analyze output
+    context, context_small = await run_in_threadpool(llm_context, an, scope, req.k_hop)
+
+    res = await state.ollama_client.generate_refactoring(code, context, smell_details,
+                                                         fallback_graph_str=context_small, scope=scope)
+    if not res.get("success"):
+        code_ = 413 if res.get("too_long") else 503
+        raise HTTPException(code_, f"Coder Agent (Ollama) failed: {res.get('error')}")
+    if res.get("truncated"):
+        raise HTTPException(422, "The model's answer was cut off at the generation limit; nothing was written. "
+                                 "Try a smaller file or class.")
+    snippet, patch, explanation = extract_refactored_code_and_explanation(res.get("refactored_patch", ""), code)
+    if not snippet:
+        raise HTTPException(422, "The model did not return a Python code block; nothing was written.")
+    scope_notes: List[str] = []
+    if scope.mode == "entity":
+        err = validate_python(snippet)
+        if err:
+            raise HTTPException(422, f"The model returned invalid Python ({err}); nothing was written.")
+        new_code, scope_notes = splice(code, scope, snippet)
+    else:
+        new_code = snippet
+    err = validate_python(new_code)
+    if err:
+        raise HTTPException(422, f"The model returned invalid Python ({err}); nothing was written.")
+    warnings = an.warnings + scope_notes + public_api_warnings(code, new_code)
+    if new_code.strip() == code.strip():
+        warnings.append("The model returned the code unchanged.")
+
+    written = None
+    if req.apply_to_file and req.file_path:
+        target, rel, _ = resolve_workspace_path(req.file_path)
+        explicit = PurePosixPath(req.file_path.replace("\\", "/")).parts[0] in WORKSPACE_ROOTS
+        if target.exists() or explicit:
+            written = await run_in_threadpool(execute_file_write, req.file_path, new_code, req.backup)
+        else:
+            warnings.append(f"Not written: {rel} does not exist (pass a path under {DEFAULT_ROOT}/ to create it).")
+    return RefactorSmellResponse(
+        success=True, smell_id=req.smell_id, refactored_code=new_code, refactored_patch=patch,
+        architectural_explanation=explanation, file_path=req.file_path,
+        target_written_path=written["target_written_path"] if written else None,
+        bytes_written=written["bytes_written"] if written else None, applied_to_disk=written is not None,
+        llm_metrics={**{k: res.get(k) for k in ("model", "prompt_tokens", "eval_tokens", "duration_seconds",
+                                                "num_ctx")}, "scope": scope.as_dict()},
+        warnings=warnings, execution_time_seconds=round(time.time() - start, 3))
+
+
+@app.post("/apply-refactor", response_model=ApplyRefactorResponse)
+async def apply_refactor(req: ApplyRefactorRequest):
+    res = await run_in_threadpool(execute_file_write, req.file_path, req.source_code, req.backup)
+    return ApplyRefactorResponse(success=True, file_path=req.file_path, **res)
+
+
+def _revert(file_path: str, original_code: Optional[str]) -> Dict[str, str]:
+    target, rel, root = resolve_workspace_path(file_path)
+    bak = backup_path_for(rel, root)
+    if bak.exists():
+        content = bak.read_text(encoding="utf-8")
+    elif original_code and original_code.strip():
+        err = validate_python(original_code)
+        if err:
+            raise HTTPException(422, f"original_code is not valid Python: {err}")
+        content = original_code
+    else:
+        raise HTTPException(404, f"No backup or original code available to revert {rel}")
+    _atomic_write(target, content)
+    return {"target_written_path": rel, "message": f"Reverted {rel} back to original implementation."}
+
+
+@app.post("/revert-file", response_model=RevertFileResponse)
+async def revert_file(req: RevertFileRequest):
+    res = await run_in_threadpool(_revert, req.file_path, req.original_code)
+    return RevertFileResponse(success=True, file_path=req.file_path, **res)
+
+
+# Backward-compatible names used by evaluation scripts / tests
+def parse_code_to_cpg(source_code: str, file_name: str) -> nx.DiGraph:
+    return build_graph(source_code, file_name).G
+
+
+__all__ = ["app", "state", "build_graph", "score_nodes", "analyse", "compress_cpg", "execute_file_write",
+           "resolve_workspace_path", "extract_refactored_code_and_explanation", "validate_python",
+           "NODE_TYPE_TO_IDX"]
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main_api:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("src.api.main_api:app", host=os.environ.get("NODUS_HOST", "127.0.0.1"), port=8000, reload=False)

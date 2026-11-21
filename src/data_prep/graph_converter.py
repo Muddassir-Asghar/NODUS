@@ -1,890 +1,410 @@
 #!/usr/bin/env python3
 """
-Nodus - Architecture-Aware Multi-Agent System for Repository-Level Refactoring
-PyG Data Converter (src/data_prep/graph_converter.py)
+Nodus - CPG -> PyTorch Geometric converter (src/data_prep/graph_converter.py).
 
-Reads Joern CPG outputs (JSON, GraphSON, DOT, ZIP, or extensionless graph files)
-from data/cpg_json/, constructs NetworkX directed graphs, extracts node and edge
-attributes, converts them into PyTorch Geometric Data objects, and saves individual
-.pt files to data/processed/.
+Two interchangeable graph backends produce the *same* schema (src/common/cpg_schema.py):
 
-Engineered with strict CPU offload, memory-efficient tensor dtypes, streaming
-serialization, and resilient fallback to adhere to the 8GB VRAM RTX 5060 hardware envelope.
+  --backend python  (default) build the CPG directly from data/raw/**/*.py with the
+                    Python-native builder (src/data_prep/python_cpg.py): AST, CFG, CDG,
+                    REACHING_DEF, ARGUMENT, RECEIVER, CALL, REF edges. Fast, CPU only.
+  --backend joern   import Joern GraphSON exports written by cpg_extractor.py into
+                    data/cpg_json/<repo>/<slug>/ (each target carries nodus_meta.json with
+                    the exact source path, so no fuzzy file matching is ever needed).
+
+The backend used is stored on every graph (``data.backend``) and in the manifest; the
+API refuses to mix backends between training and inference.
+
+Unparsable files are *skipped and logged* (manifest ``skipped``) instead of being turned
+into empty or placeholder graphs.
 """
 
+from __future__ import annotations
+
 import argparse
-import ast
 import gc
 import json
 import logging
+import multiprocessing
 import os
-import re
 import shutil
 import sys
-import zipfile
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Iterator, List, Optional, Tuple
 
 import networkx as nx
-import pandas as pd
 import torch
 from torch_geometric.data import Data
-from tqdm import tqdm
 
-# Configure logging
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.common.cpg_schema import (  # noqa: E402
+    CPG_EDGE_TYPES, DROPPED_NODE_LABELS, FEATURE_SCHEMA_VERSION, STRUCT_DIM,
+    add_cpg_edge, canonical_node_label, edge_relations, structural_features,
+)
+from src.common.corpus import SKIP_DIRS, is_test_or_migration  # noqa: E402
+from src.data_prep.python_cpg import build_python_cpg  # noqa: E402
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.StreamHandler(sys.stdout)
-    ]
+    handlers=[logging.StreamHandler(sys.stdout)],
 )
 logger = logging.getLogger("nodus.graph_converter")
 
-# Canonical Joern CPG Node Types for one-hot encoding
-CPG_NODE_TYPES = [
-    "METHOD",
-    "METHOD_PARAMETER_IN",
-    "METHOD_RETURN",
-    "PARAM",
-    "BLOCK",
-    "CALL",
-    "IDENTIFIER",
-    "LITERAL",
-    "TYPE_REF",
-    "RETURN",
-    "CONTROL_STRUCTURE",
-    "LOCAL",
-    "MEMBER",
-    "MODIFIER",
-    "TYPE_DECL",
-    "FIELD_IDENTIFIER",
-    "FILE",
-    "NAMESPACE_BLOCK",
-    "UNKNOWN"
-]
-NODE_TYPE_TO_IDX = {nt: idx for idx, nt in enumerate(CPG_NODE_TYPES)}
-NUM_NODE_TYPES = len(CPG_NODE_TYPES)
+SKIP_DIR_NAMES = set(SKIP_DIRS)
+META_FILE = "nodus_meta.json"
 
-# Canonical CPG Edge Types
-CPG_EDGE_TYPES = {
-    "AST": 0,
-    "CFG": 1,
-    "CDG": 2,
-    "DDG": 3,
-    "REACHING_DEF": 3,
-    "ARGUMENT": 4,
-    "CALL": 5,
-    "REF": 6,
-    "EVAL_TYPE": 7,
-    "CONTAINS": 8,
-    "OTHER": 9
-}
 
-# Standard Code Smells mapping for multi-hot classification targets
-SMELL_TYPES = [
-    "Large Class",
-    "Long Method",
-    "Long Parameter List",
-    "Primitive Obsession",
-    "Data Clumps",
-    "Switch Statements",
-    "Temporary Field",
-    "Shotgun Surgery",
-    "Divergent Change",
-    "Parallel Inheritance Hierarchies",
-    "Speculative Generality",
-    "Dead Code",
-    "Message Chains",
-    "Middle Man",
-    "Long Base Class List",
-    "Long Lambda Function",
-    "Long Scope Chaining",
-    "Long Ternary Conditional Expression",
-    "Multiply Nested Container",
-    "Complex Container Comprehension"
-]
-SMELL_TO_IDX = {s.lower(): idx for idx, s in enumerate(SMELL_TYPES)}
-NUM_SMELLS = len(SMELL_TYPES)
+def slug_for(rel_path: str) -> str:
+    """Collision-free graph id: 'django/db/models/base.py' -> 'django__db__models__base'."""
+    rel = rel_path.replace("\\", "/")
+    if rel.endswith(".py"):
+        rel = rel[:-3]
+    return rel.replace("/", "__")
+
+
+def iter_python_files(raw_dir: Path) -> Iterator[Path]:
+    for root, dirs, files in os.walk(raw_dir):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIR_NAMES and not d.startswith("."))
+        for f in sorted(files):
+            if f.endswith(".py"):
+                yield Path(root) / f
+
+
+# ---------------------------------------------------------------------------
+# Joern GraphSON import
+# ---------------------------------------------------------------------------
+def _gs(value: Any) -> Any:
+    """Unwraps GraphSON typed values ({'@type':..., '@value':...}) and singleton lists."""
+    while isinstance(value, dict) and "@value" in value:
+        value = value["@value"]
+    if isinstance(value, list):
+        value = [_gs(v) for v in value]
+        if len(value) == 1:
+            return value[0]
+    return value
+
+
+def parse_graphson(data: Any) -> nx.DiGraph:
+    """
+    Converts a Joern GraphSON export (``joern-export --repr=all --format=graphson``) into
+    a schema-v2 DiGraph: bookkeeping node labels and external stubs are dropped, edge
+    relations are canonicalised, and missing line numbers inherit from AST parents.
+    """
+    G = nx.DiGraph()
+    root = _gs(data) if isinstance(data, dict) and "@value" in data else data
+    if isinstance(root, dict) and "vertices" in root:
+        vertices, edges = root.get("vertices", []), root.get("edges", [])
+    elif isinstance(root, dict) and "nodes" in root:          # legacy plain-JSON export
+        vertices, edges = root.get("nodes", []), root.get("edges", [])
+    else:
+        raise ValueError("Unrecognised Joern export layout (expected GraphSON vertices/edges).")
+
+    for v in vertices:
+        label = str(v.get("label", v.get("_label", "UNKNOWN"))).upper()
+        if label in DROPPED_NODE_LABELS:
+            continue
+        props = v.get("properties", {}) or {}
+        get = lambda k, d=None: _gs(props.get(k, v.get(k, d)))  # noqa: E731
+        if str(get("IS_EXTERNAL", False)).lower() == "true":
+            continue
+        nid = str(_gs(v.get("id")))
+        line = get("LINE_NUMBER")
+        end = get("LINE_NUMBER_END")
+        try:
+            line = int(line) if line not in (None, "", []) else None
+        except (TypeError, ValueError):
+            line = None
+        try:
+            end = int(end) if end not in (None, "", []) else None
+        except (TypeError, ValueError):
+            end = None
+        code = get("CODE", "") or ""
+        if isinstance(code, list):
+            code = " ".join(map(str, code))
+        name = get("NAME", "") or ""
+        G.add_node(nid, label=canonical_node_label(label), code=str(code)[:400],
+                   name=str(name)[:80], line_number=line, end_line=end)
+
+    for e in edges:
+        u, w = str(_gs(e.get("outV", e.get("out")))), str(_gs(e.get("inV", e.get("in"))))
+        if u in G and w in G:
+            add_cpg_edge(G, u, w, str(e.get("label", e.get("_label", "OTHER"))))
+
+    # Line-number propagation along AST edges (BLOCK/METHOD_RETURN often lack one).
+    for _ in range(64):
+        changed = False
+        for u, w, d in G.edges(data=True):
+            if "AST" in edge_relations(d):
+                if G.nodes[w]["line_number"] is None and G.nodes[u]["line_number"] is not None:
+                    G.nodes[w]["line_number"] = G.nodes[u]["line_number"]
+                    changed = True
+        if not changed:
+            break
+    for n, a in G.nodes(data=True):
+        if a["line_number"] is None:
+            a["line_number"] = 1
+        if a["end_line"] is None:
+            a["end_line"] = a["line_number"]
+    return G
+
+
+def load_joern_target(target_dir: Path) -> Tuple[nx.DiGraph, Optional[str]]:
+    """Loads one cpg_extractor output directory -> (graph, source path relative to data/raw)."""
+    meta_path = target_dir / META_FILE
+    source_rel = None
+    if meta_path.exists():
+        source_rel = json.loads(meta_path.read_text(encoding="utf-8")).get("source")
+    G = nx.DiGraph()
+    for f in sorted(target_dir.rglob("*")):
+        if f.is_file() and f.name != META_FILE and f.stat().st_size > 0:
+            with open(f, "r", encoding="utf-8", errors="replace") as fh:
+                try:
+                    data = json.load(fh)
+                except json.JSONDecodeError:
+                    continue
+            G = nx.compose(G, parse_graphson(data))
+    return G, source_rel
+
+
+# ---------------------------------------------------------------------------
+# Converter
+# ---------------------------------------------------------------------------
+def _graph_entry(gid: str, rel: str, out_pt: Path, data: Data, backend: str) -> dict:
+    rel_counts = Counter(data.edge_attr.tolist())
+    return {
+        "graph_id": gid,
+        "file": out_pt.name,
+        "source_file": rel,
+        "repo": rel.split("/", 1)[0],
+        "backend": backend,
+        "num_nodes": int(data.num_nodes),
+        "num_edges": int(data.edge_index.size(1)),
+        "edge_types": {k: rel_counts.get(v, 0) for k, v in CPG_EDGE_TYPES.items()},
+    }
+
+
+def _convert_python_file(job: Tuple[str, str, str, Optional[int]]) -> Tuple[str, str, Any]:
+    """Worker (separate process): build + save one Python-backend graph.
+    Returns ("ok", rel, manifest entry) or ("skip", rel, reason)."""
+    rel, py_str, out_str, max_file_kb = job
+    py, out_pt = Path(py_str), Path(out_str)
+    try:
+        if max_file_kb and py.stat().st_size > max_file_kb * 1024:
+            return "skip", rel, f"larger than {max_file_kb} KB"
+        G = build_python_cpg(py.read_text(encoding="utf-8", errors="replace"), py.name)
+        data = CPGGraphConverter.convert_to_pyg_data(G, out_pt.stem, rel, "python")
+        if data is None:
+            raise ValueError("empty graph")
+        tmp = out_pt.with_suffix(".pt.tmp")
+        torch.save(data, tmp)
+        os.replace(tmp, out_pt)                     # never leave a truncated .pt behind
+        return "ok", rel, _graph_entry(out_pt.stem, rel, out_pt, data, "python")
+    except (SyntaxError, ValueError, RecursionError, MemoryError, OSError) as e:
+        return "skip", rel, f"{type(e).__name__}: {e}"[:300]
 
 
 class CPGGraphConverter:
-    """
-    Parses Joern outputs (JSON, GraphSON, DOT, ZIP, or extensionless files)
-    into NetworkX DiGraphs and serializes them into optimized PyTorch Geometric Data tensors.
-    """
-
-    def __init__(
-        self,
-        labels_csv: Optional[Path] = None,
-        raw_dir: Optional[Path] = None,
-        stream_cleanup: bool = True
-    ):
-        self.device = torch.device("cpu")  # Ensure CPU-only processing for zero VRAM consumption
-        self.labels_map = self._load_labels_map(labels_csv) if labels_csv else {}
-        self.raw_dir = raw_dir or Path("data/raw")
+    def __init__(self, raw_dir: Optional[Path] = None, stream_cleanup: bool = True,
+                 backend: str = "python", max_file_kb: Optional[int] = None,
+                 include_tests: bool = False, workers: int = 1):
+        if backend not in ("python", "joern"):
+            raise ValueError(f"Unknown backend '{backend}'")
+        self.raw_dir = raw_dir or PROJECT_ROOT / "data" / "raw"
         self.stream_cleanup = stream_cleanup
-        self._raw_slug_cache: Dict[str, Path] = {}
-        self._raw_stem_cache: Dict[str, Path] = {}
-        self._cache_initialized = False
+        self.backend = backend
+        self.max_file_kb = max_file_kb
+        # test / migration files are excluded from every split (label_mapper), so by default no
+        # graphs are built for them; --include-tests pairs with label_mapper --keep-tests
+        self.include_tests = include_tests
+        self.workers = max(1, workers)
 
-    def _ensure_raw_cache(self) -> None:
-        if self._cache_initialized or not self.raw_dir.exists():
-            return
-        logger.info(f"Indexing raw Python files in {self.raw_dir} for instant O(1) fallback matching...")
-        for py_file in self.raw_dir.rglob("*.py"):
-            py_stem = py_file.stem.lower()
-            rel_slug = str(py_file.relative_to(self.raw_dir)).replace(os.sep, "_").replace(".py", "").lower()
-            self._raw_slug_cache[rel_slug] = py_file
-            if py_stem not in self._raw_stem_cache:
-                self._raw_stem_cache[py_stem] = py_file
-        self._cache_initialized = True
-        logger.info(f"Indexed {len(self._raw_slug_cache)} raw Python files into lookup cache.")
-
-    def cleanup_cpg_json_target(self, target_path: Path) -> int:
-        """
-        Deletes the raw Joern JSON file(s) or directory from data/cpg_json/
-        immediately after successful conversion to PyG binary tensor to prevent SSD exhaustion.
-        Returns the count of deleted files.
-        """
-        deleted_count = 0
-        try:
-            if target_path.is_file():
-                if target_path.exists():
-                    os.remove(target_path)
-                    deleted_count += 1
-                    logger.debug(f"Removed Joern JSON file: {target_path}")
-            elif target_path.is_dir():
-                for item in list(target_path.rglob("*")):
-                    if item.is_file() and not item.name.startswith(".") and item.name != ".gitkeep":
-                        try:
-                            os.remove(item)
-                            deleted_count += 1
-                        except OSError as e:
-                            logger.debug(f"Could not remove {item}: {e}")
-                try:
-                    shutil.rmtree(target_path)
-                except OSError as e:
-                    logger.debug(f"Could not rmtree {target_path}: {e}")
-        except Exception as e:
-            logger.warning(f"Error during streaming cleanup of {target_path}: {e}")
-        return deleted_count
-
-    def _load_labels_map(self, labels_csv: Path) -> Dict[str, List[str]]:
-        """
-        Loads the unified smell labels catalog and indexes smells by file/class names.
-        Specifies low_memory=False and dtype for method_name to eliminate Pandas DtypeWarning.
-        """
-        labels_map: Dict[str, List[str]] = {}
-        if not labels_csv.exists() or labels_csv.stat().st_size == 0:
-            logger.warning(f"Labels file {labels_csv} not found or empty.")
-            return labels_map
-
-        try:
-            df = pd.read_csv(labels_csv, low_memory=False, dtype={"method_name": str})
-            for _, row in df.iterrows():
-                source_file = str(row.get("source_file", "")).strip().lower()
-                class_name = str(row.get("class_name", "")).strip().lower()
-                smell = str(row.get("smell_type", "")).strip()
-
-                if smell:
-                    # Index by filename stem and full normalized relative path
-                    if source_file:
-                        stem = Path(source_file).stem.lower()
-                        labels_map.setdefault(stem, []).append(smell)
-                        labels_map.setdefault(source_file, []).append(smell)
-                    if class_name:
-                        labels_map.setdefault(class_name, []).append(smell)
-
-            logger.info(f"Loaded ground-truth smell labels for {len(labels_map)} entity keys.")
-        except Exception as e:
-            logger.warning(f"Error loading labels catalog: {e}")
-
-        return labels_map
+    # ---- graph builders ---------------------------------------------------------
+    @staticmethod
+    def build_from_source(source: str, filename: str = "snippet.py") -> nx.DiGraph:
+        """Python backend on a source string. Raises SyntaxError on invalid code."""
+        return build_python_cpg(source, filename)
 
     def parse_raw_python_ast(self, py_path: Path) -> nx.DiGraph:
-        """
-        Fallback parser: Parses Python source code into an AST/CFG DiGraph using the standard ast module.
-        Ensures complete graph recovery if Joern export yielded empty directories or syntax warnings.
-        """
-        G = nx.DiGraph()
+        """Backward-compatible name: Python-native CPG of a file; empty graph if unparsable."""
         try:
-            with open(py_path, "r", encoding="utf-8", errors="replace") as f:
-                code_content = f.read()
-            tree = ast.parse(code_content, filename=str(py_path))
-        except Exception as e:
-            logger.warning(f"Could not parse Python AST for {py_path.name}: {e}")
-            return G
+            source = Path(py_path).read_text(encoding="utf-8", errors="replace")
+            return build_python_cpg(source, Path(py_path).name)
+        except (SyntaxError, ValueError, RecursionError) as e:
+            logger.warning(f"Cannot build CPG for {Path(py_path).name}: {e}")
+            return nx.DiGraph()
 
-        node_counter = 0
-
-        def add_ast_node(ast_node: ast.AST, parent_id: Optional[str] = None) -> str:
-            nonlocal node_counter
-            node_counter += 1
-            curr_id = str(node_counter)
-
-            node_class = ast_node.__class__.__name__
-            if isinstance(ast_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                label = "METHOD"
-                name = ast_node.name
-                code = f"def {ast_node.name}(...)"
-            elif isinstance(ast_node, ast.ClassDef):
-                label = "TYPE_DECL"
-                name = ast_node.name
-                code = f"class {ast_node.name}"
-            elif isinstance(ast_node, ast.Call):
-                label = "CALL"
-                name = getattr(ast_node.func, "id", getattr(ast_node.func, "attr", "call"))
-                code = name
-            elif isinstance(ast_node, ast.Name):
-                label = "IDENTIFIER"
-                name = ast_node.id
-                code = ast_node.id
-            elif isinstance(ast_node, ast.Constant):
-                label = "LITERAL"
-                val_str = str(ast_node.value)[:40]
-                name = val_str
-                code = val_str
-            elif isinstance(ast_node, ast.Return):
-                label = "RETURN"
-                name = "return"
-                code = "return"
-            elif isinstance(ast_node, (ast.If, ast.For, ast.While, ast.Try, ast.With)):
-                label = "CONTROL_STRUCTURE"
-                name = node_class.lower()
-                code = node_class
-            elif isinstance(ast_node, (ast.arg, ast.arguments)):
-                label = "PARAM"
-                name = getattr(ast_node, "arg", "param")
-                code = name
-            elif isinstance(ast_node, ast.Module):
-                label = "FILE"
-                name = py_path.name
-                code = py_path.name
-            else:
-                label = "BLOCK"
-                name = node_class
-                code = node_class
-
-            line_no = getattr(ast_node, "lineno", 1)
-
-            G.add_node(
-                curr_id,
-                label=label,
-                code=code,
-                type_full_name=name,
-                line_number=line_no,
-                name=name
-            )
-
-            if parent_id is not None:
-                G.add_edge(parent_id, curr_id, label="AST")
-
-            child_ids = []
-            for child in ast.iter_child_nodes(ast_node):
-                cid = add_ast_node(child, curr_id)
-                child_ids.append(cid)
-
-            # Connect sequential statements in bodies with CFG edges
-            if hasattr(ast_node, "body") and isinstance(ast_node.body, list) and len(child_ids) > 1:
-                for i in range(len(child_ids) - 1):
-                    G.add_edge(child_ids[i], child_ids[i + 1], label="CFG")
-
-            return curr_id
-
-        add_ast_node(tree)
+    @staticmethod
+    def build_networkx_graph_from_target(target_path: Path, slug: str = "") -> nx.DiGraph:
+        """Joern backend on one export directory (kept for API compatibility)."""
+        G, _ = load_joern_target(Path(target_path))
         return G
 
-    def parse_dot_text(self, dot_text: str) -> nx.DiGraph:
-        """
-        Parses Graphviz DOT formatted text into a NetworkX DiGraph.
-        Supports both standard quoted attributes and Joern <(...)> HTML-like labels.
-        """
-        G = nx.DiGraph()
-
-        node_pattern = re.compile(r'^\s*"?([a-zA-Z0-9_.-]+)"?\s*\[(.*)\]\s*;?', re.MULTILINE)
-        edge_pattern = re.compile(r'^\s*"?([a-zA-Z0-9_.-]+)"?\s*->\s*"?([a-zA-Z0-9_.-]+)"?\s*\[(.*)\]\s*;?', re.MULTILINE)
-
-        for match in node_pattern.finditer(dot_text):
-            node_id = match.group(1).strip()
-            attrs_str = match.group(2).strip()
-
-            # Extract label
-            label = "UNKNOWN"
-            code = ""
-            line_no = 1
-            name = ""
-
-            lbl_match = re.search(r'label\s*=\s*<([^>]+)>', attrs_str)
-            if lbl_match:
-                inner = lbl_match.group(1)
-                parts = [p.strip() for p in inner.strip("()").split(",")]
-                if parts:
-                    label = parts[0].upper()
-                    if len(parts) > 1:
-                        code = parts[1]
-                        name = parts[1]
-            else:
-                lbl_q = re.search(r'label\s*=\s*"([^"]*)"', attrs_str)
-                if lbl_q:
-                    label = lbl_q.group(1).upper()
-
-            code_match = re.search(r'code\s*=\s*"([^"]*)"', attrs_str, re.IGNORECASE)
-            if code_match:
-                code = code_match.group(1)
-
-            line_match = re.search(r'line(?:Number)?\s*=\s*"?(\d+)"?', attrs_str, re.IGNORECASE)
-            if line_match:
-                try:
-                    line_no = int(line_match.group(1))
-                except ValueError:
-                    line_no = 1
-
-            G.add_node(
-                node_id,
-                label=label,
-                code=code,
-                type_full_name=name,
-                line_number=line_no,
-                name=name
-            )
-
-        for match in edge_pattern.finditer(dot_text):
-            src = match.group(1).strip()
-            dst = match.group(2).strip()
-            attrs_str = match.group(3).strip()
-
-            edge_label = "AST"
-            lbl_m = re.search(r'label\s*=\s*"([^"]*)"', attrs_str)
-            if lbl_m:
-                edge_label = lbl_m.group(1).upper()
-
-            if not G.has_node(src):
-                G.add_node(src, label="UNKNOWN", code="", type_full_name="", line_number=1, name="")
-            if not G.has_node(dst):
-                G.add_node(dst, label="UNKNOWN", code="", type_full_name="", line_number=1, name="")
-
-            G.add_edge(src, dst, label=edge_label)
-
-        return G
-
-    def parse_json_data(self, data: Any) -> nx.DiGraph:
-        """
-        Parses structured JSON/GraphSON object into a NetworkX DiGraph.
-        """
-        G = nx.DiGraph()
-        raw_nodes: List[dict] = []
-        raw_edges: List[dict] = []
-
-        if isinstance(data, dict):
-            if "nodes" in data and "edges" in data:
-                raw_nodes = data.get("nodes", [])
-                raw_edges = data.get("edges", [])
-            elif "vertices" in data and "edges" in data:
-                raw_nodes = data.get("vertices", [])
-                raw_edges = data.get("edges", [])
-            elif "graphs" in data:
-                for g in data.get("graphs", []):
-                    raw_nodes.extend(g.get("vertices", g.get("nodes", [])))
-                    raw_edges.extend(g.get("edges", []))
-            else:
-                # Dict of node items
-                for k, v in data.items():
-                    if isinstance(v, dict):
-                        v_copy = dict(v)
-                        v_copy.setdefault("id", k)
-                        raw_nodes.append(v_copy)
-        elif isinstance(data, list):
-            for item in data:
-                if isinstance(item, dict):
-                    if "nodes" in item or "edges" in item:
-                        raw_nodes.extend(item.get("nodes", []))
-                        raw_edges.extend(item.get("edges", []))
-                    elif "outV" in item or "inV" in item or "src" in item or "dst" in item or "target" in item:
-                        raw_edges.append(item)
-                    elif "id" in item or "_id" in item:
-                        raw_nodes.append(item)
-
-        # 1. Ingest Nodes
-        for node in raw_nodes:
-            node_id = str(node.get("id", node.get("_id", node.get("key", ""))))
-            if not node_id:
-                continue
-
-            label = str(node.get("_label", node.get("label", "UNKNOWN"))).upper()
-            props = node.get("properties", {})
-            if not isinstance(props, dict):
-                props = {}
-
-            code = str(props.get("CODE", props.get("code", node.get("CODE", node.get("code", "")))))
-            type_full_name = str(props.get("TYPE_FULL_NAME", props.get("typeFullName", node.get("TYPE_FULL_NAME", ""))))
-            line_no = props.get("LINE_NUMBER", props.get("lineNumber", node.get("LINE_NUMBER", node.get("lineNumber", 1))))
-            name = str(props.get("NAME", props.get("name", node.get("NAME", node.get("name", "")))))
-
-            try:
-                line_no = int(line_no) if line_no is not None else 1
-            except (ValueError, TypeError):
-                line_no = 1
-
-            G.add_node(
-                node_id,
-                label=label,
-                code=code,
-                type_full_name=type_full_name,
-                line_number=line_no,
-                name=name
-            )
-
-        # 2. Ingest Edges
-        for edge in raw_edges:
-            src = str(edge.get("out", edge.get("outV", edge.get("src", edge.get("source", "")))))
-            dst = str(edge.get("in", edge.get("inV", edge.get("dst", edge.get("target", "")))))
-            label = str(edge.get("_label", edge.get("label", "AST"))).upper()
-
-            if src and dst:
-                if not G.has_node(src):
-                    G.add_node(src, label="UNKNOWN", code="", type_full_name="", line_number=1, name="")
-                if not G.has_node(dst):
-                    G.add_node(dst, label="UNKNOWN", code="", type_full_name="", line_number=1, name="")
-                G.add_edge(src, dst, label=label)
-
-        return G
-
-    def parse_graph_file(self, file_path: Path) -> nx.DiGraph:
-        """
-        Opens and parses any CPG graph output format:
-        - .zip archives
-        - .json / .graphson / .jsonl
-        - .dot
-        - extensionless files (e.g. 0-cpg, 0-ast, 0-cfg, export)
-        """
-        G = nx.DiGraph()
-        if not file_path.is_file() or file_path.stat().st_size == 0:
-            return G
-
-        # Handle zip archives
-        if zipfile.is_zipfile(file_path):
-            try:
-                with zipfile.ZipFile(file_path, "r") as zf:
-                    for inner_name in zf.namelist():
-                        if inner_name.endswith("/") or inner_name.startswith("__MACOSX"):
-                            continue
-                        try:
-                            content_bytes = zf.read(inner_name)
-                            content_str = content_bytes.decode("utf-8", errors="replace").strip()
-                            if content_str.startswith("{") or content_str.startswith("["):
-                                data = json.loads(content_str)
-                                sub_g = self.parse_json_data(data)
-                                if sub_g.number_of_nodes() > 0:
-                                    G = nx.compose(G, sub_g)
-                            elif "digraph" in content_str or "graph" in content_str:
-                                sub_g = self.parse_dot_text(content_str)
-                                if sub_g.number_of_nodes() > 0:
-                                    G = nx.compose(G, sub_g)
-                        except Exception as e:
-                            logger.debug(f"Could not parse inner zip entry {inner_name}: {e}")
-                return G
-            except Exception as e:
-                logger.warning(f"Error opening zip file {file_path.name}: {e}")
-
-        # Read text content
-        try:
-            with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-                content = f.read().strip()
-        except Exception as e:
-            logger.warning(f"Could not read graph file {file_path.name}: {e}")
-            return G
-
-        if not content:
-            return G
-
-        # Try JSON / GraphSON
-        if content.startswith("{") or content.startswith("["):
-            try:
-                data = json.loads(content)
-                return self.parse_json_data(data)
-            except Exception:
-                # Try JSON Lines format
-                lines_nodes = []
-                for line in content.splitlines():
-                    line = line.strip()
-                    if line:
-                        try:
-                            lines_nodes.append(json.loads(line))
-                        except Exception:
-                            pass
-                if lines_nodes:
-                    return self.parse_json_data(lines_nodes)
-
-        # Try DOT / Graphviz
-        if "digraph" in content or "graph" in content or file_path.suffix == ".dot":
-            return self.parse_dot_text(content)
-
-        # Fallback line-by-line JSON check for extensionless files
-        json_lines = []
-        for line in content.splitlines():
-            line = line.strip()
-            if line.startswith("{") and line.endswith("}"):
-                try:
-                    json_lines.append(json.loads(line))
-                except Exception:
-                    pass
-        if json_lines:
-            return self.parse_json_data(json_lines)
-
-        return G
-
-    def _find_matching_raw_python(self, slug: str) -> Optional[Path]:
-        """
-        Locates the original Python source file in data/raw corresponding to a directory slug
-        in O(1) time using the precomputed in-memory cache.
-        """
-        if not slug or not slug.strip():
+    # ---- PyG conversion -------------------------------------------------------------
+    @staticmethod
+    def convert_to_pyg_data(G: nx.DiGraph, graph_id: str, source_rel_path: str = "",
+                            backend: str = "python") -> Optional[Data]:
+        n = G.number_of_nodes()
+        if n == 0:
             return None
-        self._ensure_raw_cache()
-        slug_clean = slug.replace(".py", "").lower()
-        if slug_clean in self._raw_slug_cache:
-            return self._raw_slug_cache[slug_clean]
-
-        for rel_slug, path in self._raw_slug_cache.items():
-            if slug_clean.endswith(rel_slug) or rel_slug.endswith(slug_clean):
-                return path
-
-        slug_parts = [p.lower() for p in slug_clean.split("_") if p]
-        if slug_parts and slug_parts[-1] in self._raw_stem_cache:
-            return self._raw_stem_cache[slug_parts[-1]]
-
-        return None
-
-    def build_networkx_graph_from_target(self, target_path: Path, slug: str) -> nx.DiGraph:
-        """
-        Builds a unified NetworkX DiGraph from a target container (directory or file).
-        Resiliently falls back to Python AST extraction if Joern produced empty directory output.
-        """
-        combined_G = nx.DiGraph()
-
-        if target_path.is_file():
-            combined_G = self.parse_graph_file(target_path)
-        elif target_path.is_dir():
-            # Discover any graph files in directory (with or without extensions, zips, dots)
-            all_files: List[Path] = []
-            for root, _, files in os.walk(target_path):
-                for f in files:
-                    if not f.startswith(".") and f != ".gitkeep":
-                        all_files.append(Path(root) / f)
-
-            for graph_file in all_files:
-                sub_g = self.parse_graph_file(graph_file)
-                if sub_g.number_of_nodes() > 0:
-                    combined_G = nx.compose(combined_G, sub_g)
-
-        # Fallback to raw Python AST if target had no graph nodes
-        if combined_G.number_of_nodes() == 0:
-            raw_py = self._find_matching_raw_python(slug)
-            if raw_py and raw_py.exists():
-                logger.info(f"Target {slug} empty; applying AST/CFG fallback from {raw_py.name}")
-                combined_G = self.parse_raw_python_ast(raw_py)
-
-        return combined_G
-
-    def convert_to_pyg_data(
-        self,
-        G: nx.DiGraph,
-        graph_id: str,
-        source_rel_path: str = ""
-    ) -> Optional[Data]:
-        """
-        Transforms a NetworkX DiGraph into a memory-efficient PyTorch Geometric Data object.
-        """
-        num_nodes = G.number_of_nodes()
-        if num_nodes == 0:
-            return None
-
-        # 1. Contiguous node indexing
         node_list = list(G.nodes())
-        node2idx = {node_id: idx for idx, node_id in enumerate(node_list)}
+        idx = {nid: i for i, nid in enumerate(node_list)}
 
-        # 2. Edge Index construction
-        edge_index_list: List[Tuple[int, int]] = []
-        edge_type_list: List[int] = []
-
-        for u, v, data in G.edges(data=True):
-            src_idx = node2idx[u]
-            dst_idx = node2idx[v]
-            edge_index_list.append((src_idx, dst_idx))
-
-            edge_label = data.get("label", "OTHER").upper()
-            edge_type = CPG_EDGE_TYPES.get(edge_label, CPG_EDGE_TYPES["OTHER"])
-            edge_type_list.append(edge_type)
-
-        if edge_index_list:
-            edge_index = torch.tensor(edge_index_list, dtype=torch.long, device=self.device).t().contiguous()
-            edge_attr = torch.tensor(edge_type_list, dtype=torch.long, device=self.device)
+        src, dst, etype = [], [], []
+        for u, v, d in G.edges(data=True):
+            for rel in edge_relations(d):
+                src.append(idx[u])
+                dst.append(idx[v])
+                etype.append(CPG_EDGE_TYPES[rel])
+        if src:
+            edge_index = torch.tensor([src, dst], dtype=torch.long)
+            edge_attr = torch.tensor(etype, dtype=torch.long)
         else:
-            edge_index = torch.empty((2, 0), dtype=torch.long, device=self.device)
-            edge_attr = torch.empty((0,), dtype=torch.long, device=self.device)
+            edge_index = torch.empty((2, 0), dtype=torch.long)
+            edge_attr = torch.empty((0,), dtype=torch.long)
 
-        # 3. Node Feature Tensor (x) Construction:
-        # [0 : NUM_NODE_TYPES]  -> One-hot CPG node type (19 dims)
-        # [NUM_NODE_TYPES + 0]  -> Normalized line number (1 dim)
-        # [NUM_NODE_TYPES + 1]  -> Code token length normalized (1 dim)
-        # [NUM_NODE_TYPES + 2]  -> In-degree (1 dim)
-        # [NUM_NODE_TYPES + 3]  -> Out-degree (1 dim)
-        # [NUM_NODE_TYPES + 4]  -> Total degree (1 dim)
-        # Total feature dimensions = 24
-        feature_dim = NUM_NODE_TYPES + 5
-        x = torch.zeros((num_nodes, feature_dim), dtype=torch.float32, device=self.device)
+        x = torch.tensor(structural_features(G, node_list), dtype=torch.float32)
+        assert x.shape == (n, STRUCT_DIM)
 
-        line_numbers: List[int] = []
-        node_codes: List[str] = []
-        node_types: List[str] = []
+        attrs = [G.nodes[nid] for nid in node_list]
+        data = Data(x=x, edge_index=edge_index, edge_attr=edge_attr, num_nodes=n)
+        data.graph_id = graph_id
+        data.source_file = source_rel_path
+        data.backend = backend
+        data.feature_schema = FEATURE_SCHEMA_VERSION
+        data.node_ids = [str(nid) for nid in node_list]
+        data.node_types = [canonical_node_label(a.get("label")) for a in attrs]
+        data.node_codes = [str(a.get("code", "")) for a in attrs]
+        data.node_names = [str(a.get("name", "")) for a in attrs]
+        data.line_numbers = torch.tensor([int(a.get("line_number") or 1) for a in attrs], dtype=torch.long)
+        data.end_lines = torch.tensor([int(a.get("end_line") or a.get("line_number") or 1) for a in attrs],
+                                      dtype=torch.long)
+        return data
 
-        for idx, node_id in enumerate(node_list):
-            attrs = G.nodes[node_id]
-            node_label = attrs.get("label", "UNKNOWN").upper()
-            line_no = attrs.get("line_number", 1)
-            code_str = attrs.get("code", "")
+    # ---- corpus processing -------------------------------------------------------------
+    def _targets(self, cpg_json_dir: Path) -> Iterator[Tuple[str, Any]]:
+        """Yields (source_rel_path, payload) for the active backend."""
+        if self.backend == "python":
+            for py in iter_python_files(self.raw_dir):
+                rel = str(py.relative_to(self.raw_dir)).replace(os.sep, "/")
+                if self.include_tests or not is_test_or_migration(rel):
+                    yield rel, py
+        else:
+            for meta in sorted(cpg_json_dir.rglob(META_FILE)):
+                rel = json.loads(meta.read_text(encoding="utf-8")).get("source")
+                if rel and (self.include_tests or not is_test_or_migration(rel)):
+                    yield rel, meta.parent
 
-            # Type one-hot
-            type_idx = NODE_TYPE_TO_IDX.get(node_label, NODE_TYPE_TO_IDX["UNKNOWN"])
-            x[idx, type_idx] = 1.0
-
-            # Structural / numeric properties
-            x[idx, NUM_NODE_TYPES + 0] = min(float(line_no) / 1000.0, 10.0)
-            x[idx, NUM_NODE_TYPES + 1] = min(float(len(code_str)) / 100.0, 10.0)
-            x[idx, NUM_NODE_TYPES + 2] = float(G.in_degree(node_id))
-            x[idx, NUM_NODE_TYPES + 3] = float(G.out_degree(node_id))
-            x[idx, NUM_NODE_TYPES + 4] = float(G.degree(node_id))
-
-            line_numbers.append(line_no)
-            node_codes.append(code_str)
-            node_types.append(node_label)
-
-        # 4. Target Labels (y) Construction
-        y = torch.zeros((NUM_SMELLS,), dtype=torch.float32, device=self.device)
-        stem_key = Path(graph_id).stem.lower()
-
-        # Multi-hot ground truth indexing
-        matched_smells: Set[str] = set(self.labels_map.get(stem_key, []))
-        for key, smells in self.labels_map.items():
-            if key and (key in stem_key or stem_key.endswith(key) or key in source_rel_path.lower()):
-                matched_smells.update(smells)
-
-        for smell in matched_smells:
-            s_idx = SMELL_TO_IDX.get(smell.lower())
-            if s_idx is not None:
-                y[s_idx] = 1.0
-
-        # 5. Assemble PyG Data container
-        pyg_data = Data(
-            x=x,
-            edge_index=edge_index,
-            edge_attr=edge_attr,
-            y=y.unsqueeze(0),  # Shape [1, NUM_SMELLS]
-            num_nodes=num_nodes
-        )
-
-        # Attach metadata for multi-agent inspection
-        pyg_data.graph_id = graph_id
-        pyg_data.source_file = source_rel_path
-        pyg_data.line_numbers = torch.tensor(line_numbers, dtype=torch.long, device=self.device)
-        pyg_data.node_codes = node_codes
-        pyg_data.node_types = node_types
-
-        return pyg_data
-
-    def discover_targets(self, cpg_json_dir: Path) -> List[Tuple[str, Path]]:
-        """
-        Discovers all CPG targets in cpg_json_dir.
-        Correctly detects:
-        - Output directories created by cpg_extractor (e.g. data/cpg_json/PySmell/pysmell_detection_account)
-        - Standalone graph files without .json extension (e.g. 0-cpg, 0-ast)
-        - Files with .json, .graphson, .dot, or .zip extensions
-        - Nested subdirectories containing graph chunks
-        """
-        potential_targets: List[Tuple[str, Path]] = []
-        seen_paths: Set[Path] = set()
-
-        if not cpg_json_dir.exists():
-            return potential_targets
-
-        # 1. Inspect directories using os.walk
-        for root_dir, dirs, files in os.walk(cpg_json_dir):
-            root_path = Path(root_dir)
-            if root_path == cpg_json_dir:
-                continue
-
-            valid_files = [f for f in files if not f.startswith(".") and f != ".gitkeep"]
-
-            # If directory directly contains graph files, it is an output target
-            if valid_files:
-                slug = str(root_path.relative_to(cpg_json_dir)).replace(os.sep, "_")
-                potential_targets.append((slug, root_path))
-                seen_paths.add(root_path)
-            # If it is a leaf directory (e.g. created by cpg_extractor) under a dataset folder
-            elif not dirs and root_path not in seen_paths:
-                slug = str(root_path.relative_to(cpg_json_dir)).replace(os.sep, "_")
-                potential_targets.append((slug, root_path))
-                seen_paths.add(root_path)
-
-        # 2. Inspect standalone graph files not already inside a processed target directory
-        for item in cpg_json_dir.rglob("*"):
-            if item.is_file() and not item.name.startswith(".") and item.name != ".gitkeep":
-                if item.parent not in seen_paths and item not in seen_paths:
-                    slug = str(item.relative_to(cpg_json_dir).with_suffix("")).replace(os.sep, "_")
-                    potential_targets.append((slug, item))
-                    seen_paths.add(item)
-
-        # Sort targets for deterministic processing order
-        potential_targets.sort(key=lambda t: t[0])
-        return potential_targets
-
-    def process_all(
-        self,
-        cpg_json_dir: Path,
-        processed_dir: Path,
-        max_graphs: Optional[int] = None
-    ) -> dict:
-        """
-        Iterates over all Joern CPG targets, converts each to PyG Data,
-        and saves as <graph_id>.pt in data/processed/.
-        """
+    def process_all(self, cpg_json_dir: Path, processed_dir: Path,
+                    max_graphs: Optional[int] = None, overwrite: bool = False) -> dict:
         processed_dir.mkdir(parents=True, exist_ok=True)
-        stats = {"total_evaluated": 0, "converted": 0, "empty_skipped": 0}
-        manifest_entries: List[dict] = []
+        stats: Counter = Counter()
+        graphs: List[dict] = []
+        skipped: List[dict] = []
 
-        potential_targets = self.discover_targets(cpg_json_dir)
-
-        if max_graphs:
-            potential_targets = potential_targets[:max_graphs]
-
-        stats["total_evaluated"] = len(potential_targets)
-        logger.info(f"Discovered {len(potential_targets)} CPG graph targets in {cpg_json_dir}.")
-
-        for slug, target_path in tqdm(potential_targets, desc="Converting CPG to PyG"):
-            out_pt_path = processed_dir / f"{slug}.pt"
-
-            if out_pt_path.exists() and out_pt_path.stat().st_size > 0:
-                stats["converted"] += 1
-                if self.stream_cleanup and target_path.exists():
-                    self.cleanup_cpg_json_target(target_path)
+        pending: List[Tuple[str, str, str, Optional[int]]] = []
+        for i, (rel, payload) in enumerate(self._targets(cpg_json_dir)):
+            if max_graphs is not None and i >= max_graphs:
+                break
+            stats["evaluated"] += 1
+            gid = slug_for(rel)
+            out_pt = processed_dir / f"{gid}.pt"
+            if out_pt.exists() and not overwrite:
+                stats["already_present"] += 1
+                continue
+            if self.backend == "python" and self.workers > 1:
+                pending.append((rel, str(payload), str(out_pt), self.max_file_kb))
+                continue
+            try:
+                if self.backend == "python":
+                    py: Path = payload
+                    if self.max_file_kb and py.stat().st_size > self.max_file_kb * 1024:
+                        skipped.append({"source_file": rel, "reason": f"larger than {self.max_file_kb} KB"})
+                        stats["skipped"] += 1
+                        continue
+                    source = py.read_text(encoding="utf-8", errors="replace")
+                    G = build_python_cpg(source, py.name)
+                else:
+                    G, _ = load_joern_target(payload)
+                data = self.convert_to_pyg_data(G, gid, rel, self.backend)
+                if data is None:
+                    raise ValueError("empty graph")
+            except (SyntaxError, ValueError, RecursionError, json.JSONDecodeError) as e:
+                skipped.append({"source_file": rel, "reason": f"{type(e).__name__}: {e}"[:300]})
+                stats["skipped"] += 1
+                logger.warning(f"[skip] {rel}: {type(e).__name__}: {e}")
                 continue
 
-            # Build unified NetworkX graph
-            G = self.build_networkx_graph_from_target(target_path, slug=slug)
-
-            if G.number_of_nodes() == 0:
-                stats["empty_skipped"] += 1
-                continue
-
-            # Convert to PyG Data container
-            pyg_data = self.convert_to_pyg_data(
-                G=G,
-                graph_id=slug,
-                source_rel_path=str(target_path)
-            )
-
-            if pyg_data is None:
-                stats["empty_skipped"] += 1
-                continue
-
-            # Save tensor object to disk
-            torch.save(pyg_data, out_pt_path)
-
-            # Streaming cleanup: Immediately delete raw Joern JSON to conserve SSD storage
-            if out_pt_path.exists() and out_pt_path.stat().st_size > 0:
-                stats["converted"] += 1
-                if self.stream_cleanup:
-                    self.cleanup_cpg_json_target(target_path)
-
-            manifest_entries.append({
-                "graph_id": slug,
-                "file_path": str(out_pt_path.relative_to(processed_dir)),
-                "num_nodes": int(pyg_data.num_nodes),
-                "num_edges": int(pyg_data.edge_index.size(1)),
-                "has_smell": bool(pyg_data.y.sum().item() > 0),
-                "file_size_bytes": out_pt_path.stat().st_size
-            })
-
-            # Explicit garbage collection to maintain lean memory footprint
-            del G, pyg_data
+            torch.save(data, out_pt)
+            stats["converted"] += 1
+            graphs.append(_graph_entry(gid, rel, out_pt, data, self.backend))
+            if self.backend == "joern" and self.stream_cleanup:
+                shutil.rmtree(payload, ignore_errors=True)
+            if stats["converted"] % 200 == 0:
+                logger.info(f"Converted {stats['converted']} graphs ...")
+            del data
             gc.collect()
 
-        # Save manifest
+        if pending:
+            logger.info(f"Building {len(pending)} graphs with {self.workers} worker processes ...")
+            ctx = multiprocessing.get_context("spawn")      # torch + fork is unsafe
+            with ProcessPoolExecutor(max_workers=self.workers, mp_context=ctx) as pool:
+                for status, rel, payload in pool.map(_convert_python_file, pending, chunksize=8):
+                    if status == "ok":
+                        graphs.append(payload)
+                        stats["converted"] += 1
+                        if stats["converted"] % 500 == 0:
+                            logger.info(f"Converted {stats['converted']} graphs ...")
+                    else:
+                        skipped.append({"source_file": rel, "reason": payload})
+                        stats["skipped"] += 1
+                        logger.warning(f"[skip] {rel}: {payload}")
+
+        manifest = {"backend": self.backend, "feature_schema": FEATURE_SCHEMA_VERSION,
+                    "include_tests": self.include_tests, "graphs": graphs, "skipped": skipped}
         manifest_path = processed_dir / "manifest.json"
-        with open(manifest_path, "w", encoding="utf-8") as mf:
-            json.dump(manifest_entries, mf, indent=2)
+        if manifest_path.exists() and not overwrite:
+            # merge with an earlier (resumed) run
+            try:
+                old = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if isinstance(old, dict) and old.get("backend") == self.backend:
+                    seen = {g["graph_id"] for g in graphs}
+                    graphs[:0] = [g for g in old.get("graphs", []) if g["graph_id"] not in seen]
+                    skipped[:0] = old.get("skipped", [])
+            except (json.JSONDecodeError, KeyError):
+                pass
+        with open(manifest_path, "w", encoding="utf-8") as fh:
+            json.dump(manifest, fh, indent=2)
+        logger.info(f"Manifest: {len(graphs)} graphs, {len(skipped)} skipped -> {manifest_path}")
+        return dict(stats)
 
-        logger.info(f"Manifest written with {len(manifest_entries)} graph records to {manifest_path}.")
-        return stats
 
+def main() -> None:
+    p = argparse.ArgumentParser(description="Nodus CPG -> PyG converter")
+    p.add_argument("--backend", default="python", choices=["python", "joern"])
+    p.add_argument("--raw-dir", default="data/raw")
+    p.add_argument("--cpg-dir", default="data/cpg_json", help="Joern exports (joern backend only)")
+    p.add_argument("--processed-dir", default="data/processed")
+    p.add_argument("--max-graphs", type=int, default=None)
+    p.add_argument("--max-file-kb", type=int, default=None, help="skip source files larger than this")
+    p.add_argument("--overwrite", action="store_true", help="rebuild graphs that already exist")
+    p.add_argument("--keep-json", action="store_true", help="joern backend: keep exports after conversion")
+    p.add_argument("--include-tests", action="store_true",
+                   help="also build graphs for test / migration files (needed by label_mapper --keep-tests)")
+    p.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2),
+                   help="python backend: parallel worker processes")
+    args = p.parse_args()
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Nodus PyG Data Converter (Phase 1)"
-    )
-    parser.add_argument(
-        "--cpg-dir",
-        type=str,
-        default="data/cpg_json",
-        help="Path to Joern JSON outputs directory (default: data/cpg_json)"
-    )
-    parser.add_argument(
-        "--processed-dir",
-        type=str,
-        default="data/processed",
-        help="Destination directory for PyG .pt tensors (default: data/processed)"
-    )
-    parser.add_argument(
-        "--raw-dir",
-        type=str,
-        default="data/raw",
-        help="Path to raw source code directory for fallback parsing (default: data/raw)"
-    )
-    parser.add_argument(
-        "--labels-csv",
-        type=str,
-        default="data/labels/nodus_unified_smells.csv",
-        help="Path to ground truth smell labels CSV."
-    )
-    parser.add_argument(
-        "--max-graphs",
-        type=int,
-        default=None,
-        help="Limit number of graphs to convert (useful for testing)."
-    )
-    parser.add_argument(
-        "--keep-json",
-        action="store_true",
-        help="Preserve raw Joern JSON files instead of deleting them dynamically (WARNING: high SSD usage)."
-    )
-    args = parser.parse_args()
-
-    cpg_dir = Path(args.cpg_dir).resolve()
-    processed_dir = Path(args.processed_dir).resolve()
-    raw_dir = Path(args.raw_dir).resolve() if args.raw_dir else None
-    labels_csv = Path(args.labels_csv).resolve() if args.labels_csv else None
-
-    logger.info(f"Reading CPG graphs from: {cpg_dir}")
-    logger.info(f"Writing PyG .pt files to: {processed_dir}")
-    logger.info(f"Streaming JSON cleanup enabled: {not args.keep_json}")
-
-    converter = CPGGraphConverter(
-        labels_csv=labels_csv,
-        raw_dir=raw_dir,
-        stream_cleanup=not args.keep_json
-    )
-    stats = converter.process_all(
-        cpg_json_dir=cpg_dir,
-        processed_dir=processed_dir,
-        max_graphs=args.max_graphs
-    )
-
-    logger.info("=== PyG Conversion Summary ===")
-    logger.info(f"Total Targets Evaluated: {stats['total_evaluated']}")
-    logger.info(f"Successfully Converted:  {stats['converted']}")
-    logger.info(f"Empty/Skipped Graphs:    {stats['empty_skipped']}")
-    logger.info("Graph conversion phase completed.")
+    conv = CPGGraphConverter(raw_dir=Path(args.raw_dir).resolve(), stream_cleanup=not args.keep_json,
+                             backend=args.backend, max_file_kb=args.max_file_kb,
+                             include_tests=args.include_tests, workers=args.workers)
+    stats = conv.process_all(Path(args.cpg_dir).resolve(), Path(args.processed_dir).resolve(),
+                             max_graphs=args.max_graphs, overwrite=args.overwrite)
+    logger.info(f"=== Conversion summary ({args.backend}) === {stats}")
 
 
 if __name__ == "__main__":

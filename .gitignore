@@ -57,6 +57,9 @@ secrets.json
 # (Track src/gnn/weights/.gitkeep so directory structure remains intact)
 src/gnn/weights/*
 !src/gnn/weights/.gitkeep
+# small, reviewable training artifacts are versioned (weights themselves are not)
+!src/gnn/weights/train_history.json
+!src/gnn/weights/eval_results_seed*.json
 *.pth
 *.pt
 *.bin
@@ -67,14 +70,18 @@ src/gnn/weights/*
 # Preserve directory skeletons via .gitkeep
 data/raw/*
 !data/raw/.gitkeep
+!data/raw/repos.lock.json
 data/cpg_json/*
 !data/cpg_json/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
+!data/processed/manifest.json
 data/labeled/*
 !data/labeled/.gitkeep
+!data/labeled/manifest.json
 data/embedded/*
 !data/embedded/.gitkeep
+!data/embedded/embedding_meta.json
 
 # Exclude multi-megabyte CSV label files from git tracking (keep .gitkeep)
 data/labels/*
@@ -99,3 +106,13 @@ scratch/
 *.fls
 *.fdb_latexmk
 *.synctex.gz
+
+# named experiment runs (run_pipeline.sh --run-name): keep manifests and held-out results only
+data/runs/*/labeled/*
+!data/runs/*/labeled/manifest.json
+data/runs/*/embedded/*
+!data/runs/*/embedded/embedding_meta.json
+!src/gnn/weights/runs/
+src/gnn/weights/runs/*/*
+!src/gnn/weights/runs/*/eval_results_seed*.json
+!src/gnn/weights/runs/*/train_history_seed*.json

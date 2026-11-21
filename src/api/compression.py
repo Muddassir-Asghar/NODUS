@@ -1,382 +1,339 @@
 #!/usr/bin/env python3
 """
-Nodus - Architecture-Aware Multi-Agent System for Repository-Level Refactoring
-Phase 3: Context Compression Engine (src/api/compression.py)
+Nodus - Context Compression Engine (src/api/compression.py).
 
-Extracts k-hop semantic neighborhoods around GNN-flagged code smells and applies
-structural pruning to eliminate non-informative leaf nodes (such as isolated
-IDENTIFIER and LITERAL nodes outside the k-hop boundary). Converts the pruned
-subgraph into compact YAML / JSON representations suitable for low-footprint
-local LLM prompting under strict 8GB VRAM budgets.
+Turns a full CPG plus GNN smell scores into a compact, smell-centred structural context
+for the LLM:
+
+  1. Seeds      - flagged nodes ranked by smell probability (structural declarations first).
+  2. Region     - the k-hop neighbourhood of the seeds (undirected, with hop distances)
+                  plus the *enclosing* method / class of every seed and their parameters.
+                  (Phase 4 added every CALL/PARAM of the whole file as an "anchor", which
+                  on large files crowded the smell neighbourhood out of the budget.)
+  3. Pruning    - token leaves (IDENTIFIER, LITERAL, LOCAL, ...) and structural filler
+                  (BLOCK, METHOD_RETURN) are dropped unless flagged; the remainder is ranked
+                  by (flagged, probability, hop distance, declaration weight) and cut to the
+                  node budget. Seeds always survive.
+  4. Edges      - induced edges among retained nodes, semantic relations (CALL,
+                  REACHING_DEF, CDG, CFG, ...) before AST, capped at 2 x budget.
+  5. Outline    - a separate, cheap class -> method map of the whole file (names + line
+                  spans) so the LLM keeps the architectural overview without spending the
+                  node budget on it.
+
+Output: (schema dict, YAML/JSON string). Schema keys used by the dashboard
+(summary, retained_nodes, dependency_graph_edges, structural_hierarchy) are stable.
 """
 
+from __future__ import annotations
+
+import json
 import logging
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+import math
+from collections import deque
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 import networkx as nx
 import yaml
-import json
 
-try:
-    import torch
-    from torch_geometric.data import Data
-    _TORCH_AVAILABLE = True
-except ImportError:
-    _TORCH_AVAILABLE = False
+from src.common.cpg_schema import EDGE_TYPE_NAMES, add_cpg_edge, edge_relations
 
 logger = logging.getLogger("nodus.compression")
 
-# Node labels classified as non-informative leaf tokens if not directly near a smell
-PRUNABLE_LEAF_LABELS: Set[str] = {
-    "IDENTIFIER",
-    "LITERAL",
-    "LOCAL",
-    "MODIFIER",
-    "FIELD_IDENTIFIER",
-    "COMMENT"
-}
-
-# Structural architectural anchors that should always be retained if present in connected scope
-STRUCTURAL_ANCHOR_LABELS: Set[str] = {
-    "TYPE_DECL",          # Class definitions
-    "METHOD",             # Method signatures / function definitions
-    "METHOD_PARAMETER_IN",# Parameter declarations
-    "PARAM",              # Parameters
-    "RETURN",             # Return statements
-    "CONTROL_STRUCTURE",  # Loops, branches
-    "CALL"                # Function invocations
-}
+PRUNABLE_LEAF_LABELS: Set[str] = {"IDENTIFIER", "LITERAL", "LOCAL", "MODIFIER", "FIELD_IDENTIFIER",
+                                  "COMMENT", "TYPE_REF", "JUMP_TARGET"}
+FILLER_LABELS: Set[str] = {"BLOCK", "METHOD_RETURN", "FILE", "NAMESPACE_BLOCK", "UNKNOWN"}
+STRUCTURAL_ANCHOR_LABELS: Set[str] = {"TYPE_DECL", "METHOD", "METHOD_PARAMETER_IN", "RETURN",
+                                      "CONTROL_STRUCTURE", "CALL", "MEMBER"}
+_LABEL_WEIGHT = {"TYPE_DECL": 60, "METHOD": 55, "METHOD_PARAMETER_IN": 40, "MEMBER": 35,
+                 "CONTROL_STRUCTURE": 35, "CALL": 30, "RETURN": 25}
+_EDGE_PRIORITY = ["CALL", "REACHING_DEF", "CDG", "CFG", "RECEIVER", "ARGUMENT", "CONDITION",
+                  "REF", "OTHER", "AST"]
+MAX_SEEDS = 20
 
 
-def _ensure_networkx_graph(
-    graph: Union[nx.DiGraph, "Data"],
-    flagged_node_ids: Optional[List[Union[int, str]]] = None
-) -> Tuple[nx.DiGraph, List[str]]:
-    """
-    Standardizes input into a NetworkX DiGraph with string node IDs.
-    If a PyG Data object is provided, reconstructs node attributes from metadata tensors.
-    """
+def adaptive_budget(num_nodes: int, base: int = 35, cap: int = 90) -> int:
+    """Budget grows slowly with file size: 35 nodes up to ~230-node files, at most 90."""
+    return int(min(cap, max(base, round(0.15 * num_nodes))))
+
+
+def _label(G: nx.DiGraph, n: str) -> str:
+    return str(G.nodes[n].get("label", "UNKNOWN")).upper()
+
+
+def _line(G: nx.DiGraph, n: str) -> int:
+    v = G.nodes[n].get("line_number")
+    try:
+        return int(v) if v is not None else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _ensure_networkx_graph(graph: Any) -> nx.DiGraph:
     if isinstance(graph, nx.DiGraph):
-        G = graph.copy()
-        str_flagged = [str(fid) for fid in (flagged_node_ids or [])]
-        return G, str_flagged
-
-    if _TORCH_AVAILABLE and isinstance(graph, Data):
+        return graph
+    try:  # PyG Data produced by graph_converter.convert_to_pyg_data
+        from torch_geometric.data import Data
+    except ImportError:  # pragma: no cover
+        Data = None  # type: ignore
+    if Data is not None and isinstance(graph, Data):
+        n = int(graph.num_nodes)
+        ids = list(getattr(graph, "node_ids", [str(i) for i in range(n)]))
+        types = list(getattr(graph, "node_types", ["UNKNOWN"] * n))
+        codes = list(getattr(graph, "node_codes", [""] * n))
+        names = list(getattr(graph, "node_names", [""] * n))
+        lines = graph.line_numbers.tolist() if getattr(graph, "line_numbers", None) is not None else [1] * n
         G = nx.DiGraph()
-        num_nodes = int(graph.num_nodes) if graph.num_nodes is not None else 0
-        node_codes = getattr(graph, "node_codes", None) or getattr(graph, "CODE", None) or []
-        node_types = getattr(graph, "node_types", None) or []
-        line_numbers = getattr(graph, "line_numbers", None)
-
-        if isinstance(line_numbers, torch.Tensor):
-            line_numbers = line_numbers.cpu().tolist()
-
-        for idx in range(num_nodes):
-            str_id = str(idx)
-            lbl = str(node_types[idx]) if idx < len(node_types) else "UNKNOWN"
-            code_str = str(node_codes[idx]) if idx < len(node_codes) else ""
-            line_no = line_numbers[idx] if line_numbers and idx < len(line_numbers) else 1
-
-            G.add_node(
-                str_id,
-                label=lbl,
-                code=code_str,
-                line_number=line_no,
-                name=code_str[:40]
-            )
-
-        edge_index = getattr(graph, "edge_index", None)
-        edge_attr = getattr(graph, "edge_attr", None)
-        if edge_index is not None and edge_index.numel() > 0:
-            edge_index_cpu = edge_index.cpu().numpy()
-            has_attr = edge_attr is not None and edge_attr.numel() > 0
-            edge_attr_cpu = edge_attr.cpu().numpy() if has_attr else None
-
-            # Mapping for standard CPG edge types
-            edge_type_names = {
-                0: "AST", 1: "CFG", 2: "CDG", 3: "DDG", 4: "ARGUMENT",
-                5: "CALL", 6: "REF", 7: "EVAL_TYPE", 8: "CONTAINS", 9: "OTHER"
-            }
-
-            for e_idx in range(edge_index_cpu.shape[1]):
-                u = str(int(edge_index_cpu[0, e_idx]))
-                v = str(int(edge_index_cpu[1, e_idx]))
-                t_val = int(edge_attr_cpu[e_idx]) if edge_attr_cpu is not None else 0
-                t_label = edge_type_names.get(t_val, "AST")
-                G.add_edge(u, v, label=t_label)
-
-        str_flagged = [str(fid) for fid in (flagged_node_ids or [])]
-        return G, str_flagged
-
-    raise TypeError(f"Unsupported graph type: {type(graph)}. Expected NetworkX DiGraph or PyG Data.")
+        for i in range(n):
+            G.add_node(ids[i], label=types[i], code=codes[i], name=names[i], line_number=lines[i])
+        ei, et = graph.edge_index.tolist(), graph.edge_attr.tolist()
+        for (u, v), t in zip(zip(ei[0], ei[1]), et):
+            add_cpg_edge(G, ids[u], ids[v], EDGE_TYPE_NAMES.get(int(t), "OTHER"))
+        return G
+    raise TypeError(f"Unsupported graph type: {type(graph)}")
 
 
-def extract_khop_subgraph(
-    G: nx.DiGraph,
-    seed_nodes: List[str],
-    k: int = 2
-) -> Set[str]:
-    """
-    Computes the k-hop undirected neighborhood around seed_nodes.
-    Traverses both predecessors (in-edges) and successors (out-edges) to capture
-    full control/data/AST dependencies.
-    """
-    valid_seeds = {s for s in seed_nodes if s in G}
-    if not valid_seeds:
-        return set()
-
-    # Treat graph as undirected for structural radius expansion
-    undirected_adj = G.to_undirected(as_view=True)
-    visited: Set[str] = set(valid_seeds)
-    current_frontier: Set[str] = set(valid_seeds)
-
-    for hop in range(k):
-        next_frontier: Set[str] = set()
-        for node in current_frontier:
-            neighbors = set(undirected_adj.neighbors(node))
-            unseen = neighbors - visited
-            next_frontier.update(unseen)
-            visited.update(unseen)
-        current_frontier = next_frontier
-        if not current_frontier:
-            break
-
-    return visited
-
-
-def extract_structural_anchors(G: nx.DiGraph) -> Set[str]:
-    """
-    Identifies high-level architectural anchors (Classes, Methods, Signatures)
-    across the graph to maintain syntactic context even if distant from the smell.
-    """
-    anchors: Set[str] = set()
-    for node_id, attrs in G.nodes(data=True):
-        label = str(attrs.get("label", "")).upper()
-        if label in STRUCTURAL_ANCHOR_LABELS:
-            anchors.add(node_id)
-    return anchors
-
-
-def prune_leaf_nodes(
-    subgraph: nx.DiGraph,
-    khop_nodes: Set[str],
-    flagged_nodes: Set[str],
-    max_budget: int = 40
-) -> nx.DiGraph:
-    """
-    Mathematically prunes uninformative leaf nodes (such as IDENTIFIER, LITERAL,
-    LOCAL, and trivial BLOCK nodes) to conserve strict LLM token budgets.
-    If the graph exceeds max_budget, aggressively prunes leaf tokens even if flagged,
-    retaining high-level structural anchors (TYPE_DECL, METHOD, PARAM, CALL, CONTROL_STRUCTURE).
-    """
-    pruned_G = subgraph.copy()
-    nodes_to_remove: List[str] = []
-    current_count = pruned_G.number_of_nodes()
-
-    # Pass 1: Prune token leaves (IDENTIFIER, LITERAL, LOCAL, MODIFIER, etc.)
-    for node_id, attrs in pruned_G.nodes(data=True):
-        label = str(attrs.get("label", "")).upper()
-        if label in STRUCTURAL_ANCHOR_LABELS:
+def extract_khop_subgraph(G: nx.DiGraph, seed_nodes: Iterable[str], k: int = 2) -> Dict[str, int]:
+    """Undirected BFS from the seeds; returns {node: hop distance <= k}."""
+    dist: Dict[str, int] = {}
+    q: deque = deque()
+    for s in seed_nodes:
+        if s in G and s not in dist:
+            dist[s] = 0
+            q.append(s)
+    while q:
+        u = q.popleft()
+        if dist[u] >= k:
             continue
+        for v in list(G.successors(u)) + list(G.predecessors(u)):
+            if v not in dist:
+                dist[v] = dist[u] + 1
+                q.append(v)
+    return dist
 
-        degree = pruned_G.degree(node_id)
-        is_prunable_type = label in PRUNABLE_LEAF_LABELS
 
-        # If graph is large (exceeds budget), eliminate all leaf tokens regardless of flag status
-        if current_count > max_budget:
-            if is_prunable_type:
-                nodes_to_remove.append(node_id)
-            elif label == "BLOCK" and degree <= 2:
-                nodes_to_remove.append(node_id)
+def _ast_parent_map(G: nx.DiGraph) -> Dict[str, str]:
+    parent: Dict[str, str] = {}
+    for u, v, d in G.edges(data=True):
+        if "AST" in edge_relations(d):
+            parent.setdefault(v, u)
+    return parent
+
+
+def enclosing_scopes(G: nx.DiGraph, nodes: Iterable[str], parent: Dict[str, str]) -> Set[str]:
+    """Nearest enclosing METHOD and TYPE_DECL (ancestors via AST) of each node + their params."""
+    out: Set[str] = set()
+    for n in nodes:
+        cur, found_m, found_t, guard = n, False, False, 0
+        while cur is not None and guard < 512 and not (found_m and found_t):
+            lbl = _label(G, cur)
+            name = str(G.nodes[cur].get("name", ""))
+            if lbl == "METHOD" and name != "<module>" and not found_m:
+                out.add(cur)
+                found_m = True
+            elif lbl == "TYPE_DECL" and not found_t:
+                out.add(cur)
+                found_t = True
+            cur = parent.get(cur)
+            guard += 1
+    for m in list(out):
+        if _label(G, m) == "METHOD":
+            out.update(c for c in G.successors(m) if _label(G, c) == "METHOD_PARAMETER_IN")
+    return out
+
+
+def file_outline(G: nx.DiGraph, parent: Dict[str, str], flagged: Set[str]) -> Dict[str, Any]:
+    classes: Dict[str, Dict[str, Any]] = {}
+    functions: List[Dict[str, Any]] = []
+
+    def owner_class(n: str) -> Optional[str]:
+        cur, guard = parent.get(n), 0
+        while cur is not None and guard < 512:
+            if _label(G, cur) == "TYPE_DECL":
+                return cur
+            if _label(G, cur) == "METHOD" and G.nodes[cur].get("name") != "<module>":
+                return None
+            cur, guard = parent.get(cur), guard + 1
+        return None
+
+    for n, a in G.nodes(data=True):
+        lbl = str(a.get("label", "")).upper()
+        if lbl == "TYPE_DECL":
+            classes.setdefault(n, {"class_name": a.get("name", ""), "line": _line(G, n),
+                                   "end_line": a.get("end_line", _line(G, n)),
+                                   "flagged": n in flagged, "methods": []})
+    for n, a in G.nodes(data=True):
+        if str(a.get("label", "")).upper() != "METHOD" or a.get("name") in ("<module>", "<lambda>"):
+            continue
+        entry = {"name": a.get("name", ""), "line": _line(G, n), "end_line": a.get("end_line", _line(G, n)),
+                 "flagged": n in flagged}
+        cls = owner_class(n)
+        if cls is not None and cls in classes:
+            classes[cls]["methods"].append(entry)
         else:
-            # If graph is within budget, prune only peripheral uninformative leaves
-            if (node_id not in khop_nodes and is_prunable_type) or (is_prunable_type and degree <= 1 and node_id not in flagged_nodes):
-                nodes_to_remove.append(node_id)
-
-    pruned_G.remove_nodes_from(nodes_to_remove)
-    logger.debug(f"Pass 1: Pruned {len(nodes_to_remove)} leaf nodes. Remaining: {pruned_G.number_of_nodes()}")
-
-    # Pass 2: If still exceeding budget, prioritize by structural hierarchy
-    if pruned_G.number_of_nodes() > max_budget:
-        def node_priority(nid: str) -> int:
-            lbl = str(pruned_G.nodes[nid].get("label", "")).upper()
-            is_flg = 1 if nid in flagged_nodes else 0
-            deg = pruned_G.degree(nid)
-            # Priorities: TYPE_DECL > METHOD > PARAM > CALL > CONTROL_STRUCTURE > others
-            base_score = 0
-            if lbl == "TYPE_DECL":
-                base_score = 1000
-            elif lbl == "METHOD":
-                base_score = 800
-            elif lbl in {"PARAM", "METHOD_PARAMETER_IN"}:
-                base_score = 600
-            elif lbl == "CALL":
-                base_score = 400
-            elif lbl in {"CONTROL_STRUCTURE", "RETURN"}:
-                base_score = 300
-            else:
-                base_score = 50
-            return base_score + (is_flg * 100) + min(deg, 20)
-
-        sorted_nodes = sorted(pruned_G.nodes(), key=node_priority, reverse=True)
-        keep_nodes = set(sorted_nodes[:max_budget])
-        excess_nodes = set(pruned_G.nodes()) - keep_nodes
-        pruned_G.remove_nodes_from(excess_nodes)
-        logger.debug(f"Pass 2: Trimmed {len(excess_nodes)} excess nodes to meet budget {max_budget}.")
-
-    return pruned_G
+            functions.append(entry)
+    cls_list = sorted(classes.values(), key=lambda c: c["line"])
+    for c in cls_list:
+        c["methods"].sort(key=lambda m: m["line"])
+    return {"classes": cls_list, "functions": sorted(functions, key=lambda f: f["line"])}
 
 
 def compress_cpg(
-    graph: Union[nx.DiGraph, "Data"],
-    flagged_node_ids: List[Union[int, str]],
+    graph: Union[nx.DiGraph, Any],
+    flagged_node_ids: Sequence[Union[int, str]],
     k_hop: int = 2,
     output_format: str = "yaml",
-    max_budget: int = 35
+    max_budget: Optional[int] = 35,
+    node_scores: Optional[Dict[str, float]] = None,
+    node_smell_types: Optional[Dict[str, List[str]]] = None,
 ) -> Tuple[Dict[str, Any], str]:
     """
-    Full Context Compression Pipeline:
-    1. Extracts k-hop neighborhood around GNN-flagged structural anchors.
-    2. Unions with critical structural anchors (Class boundaries, Method signatures, Calls).
-    3. Prunes non-informative leaf tokens (IDENTIFIER, LITERAL) under strict node budgets.
-    4. Serializes the compressed graph into structured YAML / JSON text string for LLM prompting.
+    Compresses ``graph`` around ``flagged_node_ids``.
 
-    Returns:
-        (compressed_dict, formatted_string)
+    node_scores       optional {node_id: P(smelly)} from the GNN (ranking signal)
+    node_smell_types  optional {node_id: [smell type, ...]} from the GNN type head
+    max_budget        node budget; None = adaptive_budget(|V|)
     """
-    G, flagged_str = _ensure_networkx_graph(graph, flagged_node_ids)
-    flagged_set = set(flagged_str)
+    if output_format.lower() not in ("yaml", "json"):
+        raise ValueError("output_format must be 'yaml' or 'json'")
+    G = _ensure_networkx_graph(graph)
+    scores = {str(k): float(v) for k, v in (node_scores or {}).items()}
+    flagged = {str(f) for f in flagged_node_ids if str(f) in G}
+    budget = adaptive_budget(G.number_of_nodes()) if max_budget is None else int(max_budget)
+    parent = _ast_parent_map(G)
 
-    # 1. Structural anchors across the entire component
-    anchor_nodes = extract_structural_anchors(G)
+    # 1. seeds -----------------------------------------------------------------------
+    def seed_key(n: str) -> Tuple[int, float, int]:
+        return (1 if _label(G, n) in STRUCTURAL_ANCHOR_LABELS else 0, scores.get(n, 0.0), G.degree(n))
 
-    # 2. Seed selection for K-hop expansion
-    # In large God Classes, hundreds of nodes may be flagged. Seeding k-hop from all 400+ nodes
-    # expands to the entire graph. We prioritize structural flagged nodes as expansion seeds.
-    structural_flagged = [
-        fid for fid in flagged_str
-        if G.nodes[fid].get("label", "").upper() in STRUCTURAL_ANCHOR_LABELS
-    ]
-    if structural_flagged:
-        expansion_seeds = structural_flagged[:20]
-    elif flagged_str:
-        # Fallback: pick top flagged nodes by connectivity degree
-        sorted_flagged = sorted(flagged_str, key=lambda nid: G.degree(nid) if nid in G else 0, reverse=True)
-        expansion_seeds = sorted_flagged[:15]
-    else:
-        expansion_seeds = []
+    seeds = sorted(flagged, key=seed_key, reverse=True)[:MAX_SEEDS]
 
-    if expansion_seeds:
-        khop_nodes = extract_khop_subgraph(G, expansion_seeds, k=k_hop)
-    else:
-        khop_nodes = set()
+    # 2. region -------------------------------------------------------------------------
+    dist = extract_khop_subgraph(G, seeds, k=k_hop) if seeds else {}
+    scopes = enclosing_scopes(G, seeds, parent) if seeds else set()
+    if not seeds:  # nothing flagged: describe the file's declarations only
+        scopes = {n for n in G if _label(G, n) in {"TYPE_DECL", "METHOD", "METHOD_PARAMETER_IN"}
+                  and G.nodes[n].get("name") != "<module>"}
+    candidates = set(dist) | scopes
 
-    # 3. Initial Subgraph Formation
-    if not khop_nodes and not anchor_nodes:
-        retained_node_ids = set(list(G.nodes())[:max_budget])
-    else:
-        retained_node_ids = khop_nodes.union(anchor_nodes)
+    # 3. pruning + ranking -------------------------------------------------------------------
+    def keep(n: str) -> bool:
+        lbl = _label(G, n)
+        if n in flagged and lbl not in FILLER_LABELS:
+            return True
+        return lbl not in PRUNABLE_LEAF_LABELS and lbl not in FILLER_LABELS
 
-    subgraph = G.subgraph(retained_node_ids).copy()
+    pool = [n for n in candidates if keep(n)]
 
-    # 4. Mathematical Pruning of peripheral leaves with strict budget capping
-    compressed_G = prune_leaf_nodes(
-        subgraph,
-        khop_nodes=khop_nodes,
-        flagged_nodes=flagged_set,
-        max_budget=max_budget
-    )
+    def rank(n: str) -> float:
+        d = dist.get(n, k_hop + 1)
+        return ((1000.0 if n in flagged else 0.0) + 100.0 * scores.get(n, 0.0)
+                + 40.0 * (k_hop + 1 - d) + _LABEL_WEIGHT.get(_label(G, n), 10) + min(G.degree(n), 20))
 
-    # 5. Convert to structured schema
-    classes_map: Dict[str, Dict[str, Any]] = {}
-    methods_list: List[Dict[str, Any]] = []
-    flagged_smells_summary: List[Dict[str, Any]] = []
+    pool.sort(key=rank, reverse=True)
+    retained: List[str] = list(dict.fromkeys(seeds + pool))[: max(budget, len(seeds))]
+    retained_set = set(retained)
 
-    # Map node info
-    retained_nodes_list: List[Dict[str, Any]] = []
-    for node_id, attrs in compressed_G.nodes(data=True):
-        label = str(attrs.get("label", "UNKNOWN")).upper()
-        code_text = str(attrs.get("code", "")).strip()
-        line_no = attrs.get("line_number", 1)
-        name = str(attrs.get("name", ""))
-        is_smelly = node_id in flagged_set
+    # 4. edges -------------------------------------------------------------------------------
+    edges: List[Tuple[int, Dict[str, str]]] = []
+    for u, v, d in G.edges(data=True):
+        if u in retained_set and v in retained_set:
+            for rel in edge_relations(d):
+                edges.append((_EDGE_PRIORITY.index(rel) if rel in _EDGE_PRIORITY else len(_EDGE_PRIORITY),
+                              {"source": str(u), "target": str(v), "relation": rel}))
+    edges.sort(key=lambda t: t[0])
+    edge_cap = 2 * budget
+    edges_out = [e for _, e in edges[:edge_cap]]
 
-        entry = {
-            "id": node_id,
-            "type": label,
-            "name": name,
-            "code": code_text[:120],  # Bound code length to conserve LLM tokens
-            "line": line_no,
-            "is_flagged_smell": is_smelly
-        }
-        retained_nodes_list.append(entry)
+    # 5. schema ----------------------------------------------------------------------------------
+    types_map = node_smell_types or {}
+    retained_nodes = []
+    for n in sorted(retained, key=lambda x: (_line(G, x), x)):
+        a = G.nodes[n]
+        entry = {"id": str(n), "type": _label(G, n), "name": str(a.get("name", "")),
+                 "code": str(a.get("code", "")).strip()[:120], "line": _line(G, n),
+                 "is_flagged_smell": n in flagged}
+        if n in scores:
+            entry["smell_probability"] = round(scores[n], 4)
+        if types_map.get(n):
+            entry["smell_types"] = types_map[n]
+        retained_nodes.append(entry)
 
-        if is_smelly:
-            flagged_smells_summary.append({
-                "node_id": node_id,
-                "type": label,
-                "name": name,
-                "line": line_no,
-                "code_snippet": code_text[:80]
-            })
-
-        if label == "TYPE_DECL":
-            classes_map[node_id] = {
-                "class_name": name,
-                "line": line_no,
-                "methods": []
-            }
-        elif label == "METHOD":
-            methods_list.append(entry)
-
-    # Prioritize and cap flagged smells in YAML to the most critical structural hotspots
-    # to avoid blowing up the LLM prompt when hundreds of nodes are flagged in God Classes
-    structural_priority = {"TYPE_DECL": 5, "METHOD": 4, "PARAM": 3, "CALL": 2, "CONTROL_STRUCTURE": 1}
-    flagged_smells_summary.sort(
-        key=lambda s: (structural_priority.get(s["type"], 0), -s["line"]),
-        reverse=True
-    )
-    capped_smells_for_yaml = flagged_smells_summary[:12]
-
-    # Compile compressed edges (AST, CFG, DDG, CALL)
-    edges_list: List[Dict[str, str]] = []
-    for u, v, eattrs in compressed_G.edges(data=True):
-        edges_list.append({
-            "source": str(u),
-            "target": str(v),
-            "relation": str(eattrs.get("label", "AST"))
-        })
-
-    compressed_schema: Dict[str, Any] = {
+    hotspots = sorted((e for e in retained_nodes if e["is_flagged_smell"]),
+                      key=lambda e: (-e.get("smell_probability", 0.0), e["line"]))[:12]
+    outline = file_outline(G, parent, flagged)
+    n_orig = G.number_of_nodes()
+    schema: Dict[str, Any] = {
         "summary": {
-            "total_nodes_original": G.number_of_nodes(),
+            "total_nodes_original": n_orig,
             "total_edges_original": G.number_of_edges(),
-            "nodes_retained": compressed_G.number_of_nodes(),
-            "edges_retained": compressed_G.number_of_edges(),
-            "compression_ratio": round(
-                (1.0 - (compressed_G.number_of_nodes() / max(G.number_of_nodes(), 1))) * 100, 2
-            ),
-            "total_flagged_in_original_graph": len(flagged_set),
-            "flagged_smell_nodes_count": len(flagged_smells_summary)
+            "nodes_retained": len(retained),
+            "edges_retained": len(edges_out),
+            "edges_dropped_by_cap": max(0, len(edges) - edge_cap),
+            "node_budget": budget,
+            "k_hop": k_hop,
+            "compression_ratio": round((1.0 - len(retained) / max(n_orig, 1)) * 100, 2),
+            "total_flagged_in_original_graph": len(flagged),
+            "flagged_smell_nodes_count": sum(1 for e in retained_nodes if e["is_flagged_smell"]),
         },
-        "flagged_code_smells": capped_smells_for_yaml,
-        "structural_hierarchy": {
-            "classes": list(classes_map.values()),
-            "methods": methods_list
-        },
-        "retained_nodes": retained_nodes_list,
-        "dependency_graph_edges": edges_list[:45]  # Cap edges to prevent token explosion
+        "flagged_code_smells": [
+            {k: e[k] for k in ("id", "type", "name", "line", "code", "smell_probability", "smell_types") if k in e}
+            for e in hotspots
+        ],
+        "structural_hierarchy": outline,
+        "retained_nodes": retained_nodes,
+        "dependency_graph_edges": edges_out,
     }
-
-    # 6. Serialization into YAML or JSON
     if output_format.lower() == "json":
-        text_output = json.dumps(compressed_schema, indent=2)
+        text = json.dumps(schema, indent=2)
     else:
-        text_output = yaml.dump(
-            compressed_schema,
-            sort_keys=False,
-            default_flow_style=False,
-            allow_unicode=True
-        )
+        text = yaml.safe_dump(schema, sort_keys=False, default_flow_style=False, allow_unicode=True)
+    return schema, text
 
-    return compressed_schema, text_output
+
+def render_prompt_context(schema: Dict[str, Any], min_probability: float = 0.3,
+                          max_code_chars: int = 70) -> str:
+    """Compact, line-oriented rendering of a ``compress_cpg`` schema for the LLM prompt.
+
+    The YAML/JSON schema (API response, dashboard) spends ~7 lines per node and 3 per edge and
+    repeats a hierarchy the prompt already shows as source / outline. The model needs the same
+    facts - which nodes, how they connect, where the smell is - so here every node is one line,
+    code is omitted when it only repeats the name, probabilities are shown only where they carry
+    signal, and edges are grouped by relation."""
+    s = schema.get("summary", {})
+    nodes = schema.get("retained_nodes", [])
+    out = [f"CPG: {s.get('total_nodes_original', '?')} nodes -> {s.get('nodes_retained', len(nodes))} kept "
+           f"(k={s.get('k_hop', '?')}); {s.get('total_flagged_in_original_graph', 0)} flagged by the GNN"]
+    flagged = schema.get("flagged_code_smells", [])
+    if flagged:
+        out.append("FLAGGED:")
+        for e in flagged:
+            types = ",".join(e.get("smell_types") or [])
+            out.append(f"  #{e['id']} {e['type']} {e['name']} L{e['line']} P={e.get('smell_probability', 0):.2f}"
+                       + (f" types={types}" if types else ""))
+    out.append("NODES (#id TYPE Lline name | code):")
+    for e in nodes:
+        code = " ".join(str(e.get("code", "")).split())
+        name = str(e.get("name", ""))
+        line = f"  #{e['id']} {e['type']} L{e['line']} {name}"
+        if code and code != name and not name.startswith("<operator>"):
+            line += " | " + (code if len(code) <= max_code_chars else code[:max_code_chars - 3] + "...")
+        elif code and name.startswith("<operator>"):
+            line = f"  #{e['id']} {e['type']} L{e['line']} | " + code[:max_code_chars]
+        p = e.get("smell_probability")
+        if e.get("is_flagged_smell"):
+            line += " [FLAGGED]"
+        elif p is not None and p >= min_probability:
+            line += f" P={p:.2f}"
+        out.append(line)
+    by_rel: Dict[str, List[str]] = {}
+    for ed in schema.get("dependency_graph_edges", []):
+        by_rel.setdefault(ed["relation"], []).append(f"{ed['source']}>{ed['target']}")
+    if by_rel:
+        out.append("EDGES (src>dst):")
+        out.extend(f"  {rel}: " + " ".join(pairs) for rel, pairs in by_rel.items())
+    return "\n".join(out)
+
+
+def estimate_tokens(text: str) -> int:
+    """Rough fallback when no tokenizer is available (~3.8 chars/token for code/YAML)."""
+    return max(1, math.ceil(len(text) / 3.8))

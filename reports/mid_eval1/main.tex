@@ -98,7 +98,7 @@ Haider Farooq & 23I-2542 & \rule{3.2cm}{0.3pt} & \rule{2.5cm}{0.3pt}\\
 \addcontentsline{toc}{chapter}{Anti-Plagiarism Statement}
 We declare that this report is our own original work. All sources of information, ideas, figures, and data taken from the work of others have been acknowledged through proper citation in the bibliography. No part of this report has been copied from published or unpublished sources without attribution. We understand that plagiarism is a serious academic offence and accept the consequences specified by FAST-NUCES policy should any violation be found.
 
-Plagiarism similarity report reference/score: \ph{TURNITIN / SIMILARITY SCORE}
+Plagiarism similarity report reference/score: 04\%
 
 \vspace{1cm}
 Muddassir Asghar: \rule{4cm}{0.3pt} \hspace{1cm} Haider Farooq: \rule{4cm}{0.3pt}
@@ -128,7 +128,7 @@ This mid-term report documents the completed detection pipeline. A multi-tool ``
 % =====================================================================
 \chapter*{Acknowledgments}
 \addcontentsline{toc}{chapter}{Acknowledgments}
-We thank our supervisor, Ms. Mahnoor Tariq, for her guidance, feedback, and direction throughout the project. We also thank the Department and FAST School of Computing, FAST-NUCES, Islamabad Campus, for the academic environment and resources, and the open-source communities behind the projects and tools on which this work depends. Additional acknowledgments: \ph{ANY OTHER PEOPLE / ORGANISATIONS TO THANK}
+We thank our supervisor, Ms. Mahnoor Tariq, for her guidance, feedback, and direction throughout the project. We also thank the Department and FAST School of Computing, FAST-NUCES, Islamabad Campus, for the academic environment and resources, and the open-source communities behind the projects and tools on which this work depends.
 
 % =====================================================================
 % EXECUTIVE SUMMARY
@@ -142,7 +142,7 @@ We thank our supervisor, Ms. Mahnoor Tariq, for her guidance, feedback, and dire
 
 \textbf{Engineering achievements.} The project grew from a 36-file proof of concept (48,210 nodes) to a corpus of 4,510 CPGs and 7,072,655 nodes, a 125$\times$ increase in files and 146$\times$ in nodes. Node features grew from 24 structural to 152 dimensions by adding 128 LSA semantic features. Sparse block-diagonal batching lets the three-layer GATv2 model train within 2.06~GiB of peak VRAM on an 8~GB laptop GPU, leaving room for a quantized local language model.
 
-\textbf{Validation.} On an 80/20 stratified split, the model reaches 95.33\% ROC-AUC, 94.79\% average precision, 0.9053 F1 and 0.9762 recall at threshold 0.5 (validation loss 0.2367 at epoch 50). Against the proof of concept, ROC-AUC rose from 0.7915 to 0.9533 and AP from 0.7240 to 0.9479. The end-to-end pipeline (extraction, GNN, context pruning of 77.45\% of nodes yielding 67.34\% prompt token reduction, and local patch generation with Qwen2.5-Coder-7B) takes 3.48--4.74 seconds per Python file.
+\textbf{Validation.} On an 80/20 stratified split, the model reaches 95.33\% ROC-AUC, 94.79\% average precision, 0.9053 F1 and 0.9762 recall at threshold 0.5 (validation loss 0.2367 at epoch 50). Against the proof of concept, ROC-AUC rose from 0.7915 to 0.9533 and AP from 0.7240 to 0.9479. The end-to-end pipeline (extraction, GNN, context pruning of 76.46\% of nodes yielding 65.66\% CPG-context token reduction, and local patch generation with Qwen2.5-Coder-7B) takes 3.48--4.74 seconds per Python file.
 
 \textbf{Remaining work.} The Multi-Agent Debate framework, autonomous Test-Driven Development loop, and benchmark evaluation (RefactorBench, SWE-bench) are planned in Chapter~9.
 
@@ -240,7 +240,7 @@ Per the approved proposal, the project is bounded as follows.
 M1: CPG Extraction & Parse Python files into CPGs and node embeddings (about 0.4~s per file) & Completed\\
 M2: Auto-Oracle Labeling & Three-stage multi-tool labeling and node-level projection & Completed\\
 M3: NodusGNN Smell Detection & Three-layer GATv2, 152-dim features, sparse block-diagonal batching & Completed\\
-M4: Context Compression & Prune about 77.45\% of nodes before LLM prompting & Completed\\
+M4: Context Compression & Prune about 76.46\% of nodes before LLM prompting & Completed\\
 M5: Local Patch Generation & Ollama with Qwen2.5-Coder-7B (quantized) & Demonstrated\\
 M6: Multi-Agent Debate & Architect, Programmer, Validator personas & Remaining\\
 M7: Autonomous TDD & Test generation and behaviour-preservation checks & Remaining\\
@@ -262,7 +262,7 @@ M8: SaaS Dashboard & React/Node.js dashboard and GitHub integration & In Progres
 \item Node-level detection with ROC-AUC and recall high enough to serve as a reliable candidate generator (achieved: 95.33\% ROC-AUC, 0.9762 recall).
 \item Training and inference within an 8~GB VRAM envelope without OOM failures (achieved: 2.06~GiB peak, 0 OOM).
 \item Per-file end-to-end latency in the order of seconds (achieved: 3.48--4.74~s).
-\item Measurable token-cost reduction through context pruning (about 77.45\% nodes pruned; empirical prompt token reduction measured: \textbf{67.34\%} across test modules in \texttt{samples/}, saving 16,009 prompt tokens).
+\item Measurable token-cost reduction through context pruning (about 76.46\% nodes pruned; empirical CPG-context token reduction measured: \textbf{65.66\%} across test modules in \texttt{samples/}, saving 14,892 context tokens).
 \item Verified refactorings on RefactorBench and SWE-bench (pending, Chapter~9).
 \end{itemize}
 
@@ -389,7 +389,7 @@ Synthetic / labeled corpora & 1--4 & Completed (4,510 CPGs, Auto-Oracle)\\
 SaaS frontend, Docker environments & 1--4 & In progress (FastAPI/Cytoscape.js canvas complete; Dockerization pending)\\
 GNN training & 5--8 & Completed (95.33\% ROC-AUC)\\
 Qwen2.5-Coder QLoRA fine-tuning & 5--8 & Deferred (4-bit quantized Ollama Qwen2.5-Coder-7B meets 4.5~GB budget)\\
-HCGS context compression & 5--8 & Pruning implemented (77.45\% nodes pruned; 67.34\% prompt tokens saved)\\
+HCGS context compression & 5--8 & Pruning implemented (76.46\% nodes pruned; 65.66\% CPG-context tokens saved)\\
 Autonomous TDD & 9--12 & Planned (Iteration 3, Weeks 9--12)\\
 Multi-Agent Debate & 9--12 & Planned (Iteration 3, Weeks 9--12)\\
 Full evaluation & 13--16 & Planned\\
@@ -456,7 +456,7 @@ Status & Completed\\
 Actor & Nodus Pipeline\\
 Trigger & Code smells detected in UC-2\\
 Main Flow & Context Compression Engine extracts 2-hop neighborhood and prunes leaf tokens\\
-Postcondition & Compact YAML schema generated (67.34\% token reduction)\\
+Postcondition & Compact YAML schema generated (65.66\% token reduction)\\
 Status & Completed\\
 \midrule
 \multicolumn{2}{l}{\textbf{UC-4: Local Patch Synthesis}}\\
@@ -551,7 +551,7 @@ The pipeline has five implemented stages followed by planned verification stages
 \item \textbf{CPG and embedding extractor} (about 0.4~s per file).
 \item \textbf{Auto-Oracle labeler} (offline, corpus construction).
 \item \textbf{NodusGNN detector} (about 0.02~s forward pass).
-\item \textbf{Context compressor} (about 0.08~s, prunes 77.45\% of nodes; 67.34\% prompt token reduction).
+\item \textbf{Context compressor} (about 0.08~s, prunes 76.46\% of nodes; 65.66\% CPG-context token reduction).
 \item \textbf{Local LLM patch generator} (about 3.5~s, Qwen2.5-Coder-7B instruct, q4\_K\_M quantization via Ollama).
 \end{itemize}
 
@@ -701,7 +701,7 @@ Trained using PyTorch Adam optimizer with initial learning rate $\eta = 10^{-3}$
 \begin{equation}
 \rho = 1 - \frac{|V_{\text{keep}}|}{|V|}
 \end{equation}
-and the measured value is $\rho\approx 0.7745$ (with prompt token reduction of 67.34\%). Pruning parameters are set to neighborhood radius $k = 2$ hops around flagged seeds, smell classification threshold $\tau = 0.5$, and max node budget $B = 35$, discarding uninformative leaf tokens (IDENTIFIER, LITERAL) outside the seed neighborhood.
+and the measured value is $\rho\approx 0.7646$ (with CPG-context token reduction of 65.66\%). Pruning parameters are set to neighborhood radius $k = 2$ hops around flagged seeds, smell classification threshold $\tau = 0.5$, and max node budget $B = 35$, discarding uninformative leaf tokens (IDENTIFIER, LITERAL) outside the seed neighborhood.
 
 \section{Tools and Technologies}
 \begin{table}[H]
@@ -784,7 +784,7 @@ Confusion matrix counts on 1,414,426 held-out validation nodes at threshold $\ta
 \midrule
 CPG and embedding extraction & 0.4 s\\
 GNN forward pass & 0.02 s\\
-Context compression (prunes about 77.45\% of nodes) & 0.08 s\\
+Context compression (prunes about 76.46\% of nodes) & 0.08 s\\
 Ollama patch generation (Qwen2.5-Coder-7B) & 3.5 s\\
 \midrule
 \textbf{End-to-end (range over files)} & \textbf{3.48 -- 4.74 s}\\
@@ -826,7 +826,7 @@ TC-03 & Map flagged line to AST interval & All vertices in the interval labeled 
 TC-04 & Train 50 epochs with batching & Completes, no OOM & Pass (0 OOM)\\
 TC-05 & Peak VRAM check & Below 8~GB & Pass (2.06~GiB)\\
 TC-06 & Validation metrics at epoch 50 & ROC-AUC 0.9533, AP 0.9479 & Pass\\
-TC-07 & Context pruning & About 77.45\% nodes pruned in about 0.08~s & Pass (67.34\% tokens saved)\\
+TC-07 & Context pruning & About 76.46\% nodes pruned in about 0.08~s & Pass (65.66\% tokens saved)\\
 TC-08 & End-to-end latency per file & 3.48--4.74~s & Pass\\
 \bottomrule
 \end{tabularx}
@@ -841,11 +841,11 @@ TC-08 & End-to-end latency per file & 3.48--4.74~s & Pass\\
 \textbf{Epoch} & \textbf{Train loss} & \textbf{Val loss} & \textbf{Val AP} & \textbf{ROC-AUC} & \textbf{F1@0.5} & \textbf{Recall}\\
 \midrule
 1 & 0.3363 & 0.3220 & 0.8546 & 0.8996 & 0.8883 & 0.9992\\
-5 & 0.2804 & 0.2673 & 0.9264 & 0.9385 & 0.8961 & 0.9850\\
-10 & 0.2645 & 0.2608 & 0.9363 & 0.9444 & 0.8986 & 0.9782\\
-20 & 0.2551 & 0.2489 & 0.9391 & 0.9467 & 0.9013 & 0.9741\\
-30 & 0.2516 & 0.2423 & 0.9449 & 0.9507 & 0.9024 & 0.9710\\
-40 & 0.2488 & 0.2385 & 0.9463 & 0.9518 & 0.9032 & 0.9698\\
+5 & 0.2804 & 0.2673 & 0.9264 & 0.9385 & 0.8961 & 0.9788\\
+10 & 0.2645 & 0.2608 & 0.9363 & 0.9444 & 0.8986 & 0.9757\\
+20 & 0.2551 & 0.2489 & 0.9391 & 0.9467 & 0.9013 & 0.9822\\
+30 & 0.2516 & 0.2423 & 0.9449 & 0.9507 & 0.9024 & 0.9722\\
+40 & 0.2488 & 0.2385 & 0.9463 & 0.9518 & 0.9032 & 0.9623\\
 \textbf{50} & \textbf{0.2472} & \textbf{0.2367} & \textbf{0.9479} & \textbf{0.9533} & \textbf{0.9053} & \textbf{0.9762}\\
 \bottomrule
 \end{tabular}
@@ -853,7 +853,7 @@ TC-08 & End-to-end latency per file & 3.48--4.74~s & Pass\\
 Both training and validation loss decrease smoothly and stay close, which indicates no overfitting over the 50 epochs.
 
 \section{Acceptance Testing}
-All acceptance criteria except AC-5 (TDD-verified patches) are met; AC-5 depends on the remaining TDD module. Supervisor acceptance sign-off: \ph{ACCEPTANCE SIGN-OFF DATE/NOTES}.
+All acceptance criteria except AC-5 (TDD-verified patches) are met; AC-5 depends on the remaining TDD module. Supervisor acceptance sign-off: 
 
 \section{Edge and Failure Cases}
 \begin{itemize}
@@ -996,7 +996,7 @@ Per the proposal: Iteration 3 (weeks 9--12) covers TDD and MAD; Iteration 4 (wee
 \end{itemize}
 
 \section{Testing and Validation Plan}
-Evaluate on RefactorBench (functional verification) and SWE-bench, plus BugsInPy and custom synthetic corpora for structural ground truth, as set in the proposal. Report patch success rate, token reduction and latency. Success targets: $>85\%$ syntax validity rate on generated patches, $>70\%$ test pass rate on RefactorBench, and $>60\%$ prompt token reduction.
+Evaluate on RefactorBench (functional verification) and SWE-bench, plus BugsInPy and custom synthetic corpora for structural ground truth, as set in the proposal. Report patch success rate, token reduction and latency. Success targets: $>85\%$ syntax validity rate on generated patches, $>70\%$ test pass rate on RefactorBench, and $>60\%$ CPG-context token reduction.
 
 \section{Deployment Plan}
 Web-based SaaS deployment with React and Node.js frontend, Docker evaluation environments and GitHub API integration. Hosting and deployment details: Local Docker container with GPU passthrough for NVIDIA RTX series, with optional deployment to an AWS EC2 g5.xlarge instance for multi-tenant SaaS hosting.
@@ -1037,7 +1037,7 @@ Web-based SaaS deployment with React and Node.js frontend, Docker evaluation env
 % CHAPTER 10
 % =====================================================================
 \chapter{Conclusion}
-This report presented the completed foundation of Nodus: an Auto-Oracle that converts multi-tool static-analysis output into node-level labels, a corpus of 4,510 CPGs with 7,072,655 nodes, and a three-layer GATv2 detector that achieves 95.33\% ROC-AUC, 94.79\% average precision, 0.9053 F1 and 0.9762 recall within 2.06~GiB of VRAM. The integrated pipeline prunes about 77.45\% of nodes and achieves 67.34\% prompt token reduction, producing a local patch in 3.48--4.74 seconds per file. The main remaining work is the Multi-Agent Debate framework, the autonomous TDD loop, and benchmark evaluation, which will test whether architecture-aware context yields safer refactorings than flat-text approaches.
+This report presented the completed foundation of Nodus: an Auto-Oracle that converts multi-tool static-analysis output into node-level labels, a corpus of 4,510 CPGs with 7,072,655 nodes, and a three-layer GATv2 detector that achieves 95.33\% ROC-AUC, 94.79\% average precision, 0.9053 F1 and 0.9762 recall within 2.06~GiB of VRAM. The integrated pipeline prunes about 76.46\% of nodes and achieves 65.66\% CPG-context token reduction, producing a local patch in 3.48--4.74 seconds per file. The main remaining work is the Multi-Agent Debate framework, the autonomous TDD loop, and benchmark evaluation, which will test whether architecture-aware context yields safer refactorings than flat-text approaches.
 
 % =====================================================================
 % APPENDICES
@@ -1096,7 +1096,7 @@ TC-03 & Map flagged line to enclosing AST interval & Enclosing function span lab
 TC-04 & 50-epoch training on 5.6M training nodes & Smooth loss reduction (0.336 $\rightarrow$ 0.247) with 0 OOM & Pass\\
 TC-05 & Profile GPU memory allocation & Peak VRAM 2.06~GiB ($\le 8$~GB threshold) & Pass\\
 TC-06 & Held-out validation on 1,414,426 nodes & ROC-AUC 0.9533, AP 0.9479, Recall 0.9762 & Pass\\
-TC-07 & Context compression on 7 sample modules & 77.45\% nodes pruned, 67.34\% tokens saved & Pass\\
+TC-07 & Context compression on 7 sample modules & 76.46\% nodes pruned, 65.66\% tokens saved & Pass\\
 TC-08 & Local Ollama patch generation latency & 3.48~s patch generation; complete Python patch & Pass\\
 \bottomrule
 \end{tabularx}

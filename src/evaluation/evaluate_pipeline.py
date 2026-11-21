@@ -2,12 +2,13 @@
 """
 Nodus Evaluation & Metrics Generator (src/evaluation/evaluate_pipeline.py)
 Automates empirical measurements across the workspace:
-1. Token and node reduction across samples using the Context Compression Engine.
-2. Confusion matrix calculations from the production 50-epoch training history.
+1. Prompt-token accounting on samples/ through the production pipeline (CPG -> GNN ->
+   compression) against a raw-source baseline and an uncompressed-CPG baseline, with the
+   real Qwen tokenizer when available.
+2. Confusion matrix of the held-out test split (exact counts from train.py results).
 3. Generation of all publication-grade diagrams and charts for the FYP-1 report.
 """
 
-import ast
 import json
 import logging
 import math
@@ -42,223 +43,282 @@ FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 MID_EVAL_DIR.mkdir(parents=True, exist_ok=True)
 
 SAMPLES_DIR = PROJECT_ROOT / "samples"
-HISTORY_PATH = PROJECT_ROOT / "src" / "gnn" / "weights" / "train_history.json"
+WEIGHTS_DIR = PROJECT_ROOT / "src" / "gnn" / "weights"
+HISTORY_PATH = WEIGHTS_DIR / "train_history.json"
 MANIFEST_PATH = PROJECT_ROOT / "data" / "labeled" / "manifest.json"
 
 
-def parse_python_to_ast_digraph(py_path: Path) -> nx.DiGraph:
+# ---------------------------------------------------------------------------
+# Tokenisation
+# ---------------------------------------------------------------------------
+class TokenCounter:
     """
-    Lightweight, fast AST-to-DiGraph parser matching CPG structure.
-    Does not require loading heavy C extensions (PyTorch/PyG).
+    Counts tokens with the real Qwen2.5 tokenizer when available:
+      1. ``tokenizers`` + a local tokenizer.json (NODUS_TOKENIZER or src/api/assets/qwen2.5-coder-tokenizer.json)
+      2. ``transformers`` AutoTokenizer for Qwen/Qwen2.5-Coder-7B-Instruct (local cache / hub)
+    Otherwise falls back to a character estimate and *says so* in every result.
     """
-    G = nx.DiGraph()
+
+    def __init__(self) -> None:
+        self.name = "estimate(chars/3.8)"
+        self._encode = None
+        path = Path(os.environ.get("NODUS_TOKENIZER", PROJECT_ROOT / "src" / "api" / "assets" /
+                                   "qwen2.5-coder-tokenizer.json"))
+        try:
+            from tokenizers import Tokenizer  # type: ignore
+            if path.exists():
+                tok = Tokenizer.from_file(str(path))
+                self._encode = lambda t: len(tok.encode(t).ids)
+                self.name = f"qwen2.5 tokenizer.json ({path.name})"
+        except ImportError:
+            pass
+        if self._encode is None:
+            try:
+                from transformers import AutoTokenizer  # type: ignore
+                tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-Coder-7B-Instruct")
+                self._encode = lambda t: len(tok.encode(t))
+                self.name = "Qwen/Qwen2.5-Coder-7B-Instruct (transformers)"
+            except Exception:  # noqa: BLE001 - offline / not installed
+                pass
+        if self._encode is None:
+            logger.warning("No Qwen tokenizer available - token counts are ESTIMATES (chars/3.8). "
+                           "pip install tokenizers and place tokenizer.json to measure exactly.")
+
+    @property
+    def exact(self) -> bool:
+        return self._encode is not None
+
+    def __call__(self, text: str) -> int:
+        return self._encode(text) if self._encode else max(1, math.ceil(len(text) / 3.8))
+
+
+def full_cpg_context(G: nx.DiGraph) -> str:
+    """Every node and relation of the CPG in the same compact format the API sends."""
+    from src.api.compression import render_prompt_context
+    from src.common.cpg_schema import edge_relations
+    nodes = [{"id": str(n), "type": a.get("label", "UNKNOWN"), "name": str(a.get("name", "")),
+              "code": str(a.get("code", "")).strip()[:120], "line": a.get("line_number", 1),
+              "is_flagged_smell": False}
+             for n, a in sorted(G.nodes(data=True), key=lambda t: (t[1].get("line_number") or 0, str(t[0])))]
+    edges = [{"source": str(u), "target": str(v), "relation": r}
+             for u, v, d in G.edges(data=True) for r in edge_relations(d)]
+    return render_prompt_context({"summary": {"total_nodes_original": len(nodes), "nodes_retained": len(nodes),
+                                              "k_hop": "all"}, "retained_nodes": nodes,
+                                  "dependency_graph_edges": edges})
+
+
+def full_cpg_yaml(G: nx.DiGraph) -> str:
+    """Uncompressed structural context: every node and every relation of the CPG."""
+    from src.common.cpg_schema import edge_relations
+    nodes = [{"id": str(n), "type": a.get("label", "UNKNOWN"), "name": a.get("name", ""),
+              "code": str(a.get("code", ""))[:120], "line": a.get("line_number", 1)} for n, a in G.nodes(data=True)]
+    edges = [{"source": str(u), "target": str(v), "relation": r}
+             for u, v, d in G.edges(data=True) for r in edge_relations(d)]
+    return yaml.safe_dump({"summary": {"total_nodes": len(nodes), "total_edges": len(edges)},
+                           "nodes": nodes, "edges": edges}, sort_keys=False)
+
+
+SIZE_BUCKETS = ((0, 120), (120, 300), (300, 800), (800, 10 ** 9))
+
+
+def _pct(a: float, b: float) -> float:
+    return round(100 * (a / max(1, b) - 1), 2)
+
+
+def _measure_files(items, count, client, main_api) -> Tuple[List[Dict[str, any]], Dict[str, int]]:
+    """One row per file: the four prompts, the structural contexts, and the size of what the model
+    has to write back (whole module vs. the scoped target), all in tokens."""
+    from src.api.scoping import choose_scope
+
+    sys_file = count(client.system_prompt_for(None))
+    rows: List[Dict[str, any]] = []
+    totals = {k: 0 for k in ("raw", "full_cpg", "nodus", "nodus_scoped", "ctx_full", "ctx_nodus",
+                             "ctx_nodus_scoped", "ctx_full_yaml", "ctx_nodus_yaml", "nodes",
+                             "nodes_kept", "out_file", "out_scoped")}
+    for name, code in items:
+        try:
+            an = main_api.analyse(code, name.rsplit("/", 1)[-1], 2, "yaml", None)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Skipping {name}: {e}")
+            continue
+        scope = choose_scope(code, an.findings, "auto")
+        # what the API sends (compact line format); the full-CPG baseline uses the same format,
+        # so the context reduction measures pruning, not serialisation
+        full_ctx = full_cpg_context(an.bundle.G)
+        ctx_file, _ = main_api.llm_context(an, None, 2)
+        ctx_scoped, _ = main_api.llm_context(an, scope, 2)
+        sys_scoped = count(client.system_prompt_for(scope))
+        r = {
+            "file": name,
+            "lines": len(code.splitlines()),
+            "detector": an.detector,
+            "nodes": an.bundle.G.number_of_nodes(),
+            "nodes_retained": an.schema["summary"]["nodes_retained"],
+            "flagged_nodes": len(an.flagged_nodes),
+            "ctx_tokens_full_cpg": count(full_ctx),
+            "ctx_tokens_nodus": count(ctx_file),
+            "ctx_tokens_nodus_scoped": count(ctx_scoped),
+            "ctx_tokens_full_cpg_yaml": count(full_cpg_yaml(an.bundle.G)),
+            "ctx_tokens_nodus_yaml": count(an.context),
+            "prompt_tokens_raw": count(client.build_prompt(code, "", None)) + sys_file,
+            "prompt_tokens_full_cpg": count(client.build_prompt(code, full_ctx, None)) + sys_file,
+            "prompt_tokens_nodus": count(client.build_prompt(code, ctx_file, an.findings_text)) + sys_file,
+            "prompt_tokens_nodus_scoped": count(client.build_prompt(code, ctx_scoped, an.findings_text, scope))
+            + sys_scoped,
+            "scope": scope.as_dict(),
+            # the answer must reproduce the whole module (file scope) or only the target
+            "output_basis_tokens_file": count(code),
+            "output_basis_tokens_scoped": count(scope.target),
+        }
+        r["node_prune_pct"] = round(100 * (1 - r["nodes_retained"] / max(1, r["nodes"])), 2)
+        r["ctx_reduction_pct"] = round(100 * (1 - r["ctx_tokens_nodus"] / max(1, r["ctx_tokens_full_cpg"])), 2)
+        r["prompt_reduction_vs_full_cpg_pct"] = round(
+            100 * (1 - r["prompt_tokens_nodus"] / max(1, r["prompt_tokens_full_cpg"])), 2)
+        r["prompt_overhead_vs_raw_pct"] = _pct(r["prompt_tokens_nodus"], r["prompt_tokens_raw"])
+        r["scoped_prompt_vs_raw_pct"] = _pct(r["prompt_tokens_nodus_scoped"], r["prompt_tokens_raw"])
+        rows.append(r)
+        for k, f in (("raw", "prompt_tokens_raw"), ("full_cpg", "prompt_tokens_full_cpg"),
+                     ("nodus", "prompt_tokens_nodus"), ("nodus_scoped", "prompt_tokens_nodus_scoped"),
+                     ("ctx_full", "ctx_tokens_full_cpg"), ("ctx_nodus", "ctx_tokens_nodus"),
+                     ("ctx_nodus_scoped", "ctx_tokens_nodus_scoped"), ("ctx_full_yaml", "ctx_tokens_full_cpg_yaml"),
+                     ("ctx_nodus_yaml", "ctx_tokens_nodus_yaml"),
+                     ("nodes", "nodes"), ("nodes_kept", "nodes_retained"),
+                     ("out_file", "output_basis_tokens_file"), ("out_scoped", "output_basis_tokens_scoped")):
+            totals[k] += r[f]
+    return rows, totals
+
+
+def _summarise(rows, totals, count, main_api) -> Dict[str, any]:
+    s = {
+        "tokenizer": count.name, "tokens_exact": count.exact,
+        "graph_pipeline": main_api.state.pipeline,
+        "detector": rows[0]["detector"] if rows else None,
+        "files": len(rows),
+        "samples": rows,
+        "totals": totals,
+        "node_prune_pct": round(100 * (1 - totals["nodes_kept"] / max(1, totals["nodes"])), 2),
+        "structural_context_reduction_pct": round(100 * (1 - totals["ctx_nodus"] / max(1, totals["ctx_full"])), 2),
+        "compact_vs_yaml_context_pct": _pct(totals["ctx_nodus"], totals["ctx_nodus_yaml"]),
+        "prompt_reduction_vs_full_cpg_pct": round(100 * (1 - totals["nodus"] / max(1, totals["full_cpg"])), 2),
+        "prompt_overhead_vs_raw_pct": _pct(totals["nodus"], totals["raw"]),
+        "scoped_prompt_vs_raw_pct": _pct(totals["nodus_scoped"], totals["raw"]),
+        "scoped_output_vs_file_pct": _pct(totals["out_scoped"], totals["out_file"]),
+        "entity_scoped_files": sum(1 for r in rows if r["scope"]["mode"] == "entity"),
+    }
+    buckets = []
+    for lo, hi in SIZE_BUCKETS:
+        b = [r for r in rows if lo <= r["lines"] < hi]
+        if not b:
+            continue
+        ratio = [r["prompt_tokens_nodus_scoped"] / max(1, r["prompt_tokens_raw"]) for r in b]
+        ratio_file = [r["prompt_tokens_nodus"] / max(1, r["prompt_tokens_raw"]) for r in b]
+        out_ratio = [r["output_basis_tokens_scoped"] / max(1, r["output_basis_tokens_file"]) for r in b]
+        buckets.append({"lines": f"{lo}-{hi if hi < 10 ** 9 else 'inf'}", "files": len(b),
+                        "entity_scoped": sum(1 for r in b if r["scope"]["mode"] == "entity"),
+                        "median_file_prompt_vs_raw": round(float(np.median(ratio_file)), 3),
+                        "median_scoped_prompt_vs_raw": round(float(np.median(ratio)), 3),
+                        "median_scoped_output_vs_file": round(float(np.median(out_ratio)), 3)})
+    s["by_size"] = buckets
+    return s
+
+
+def corpus_benchmark_files(n: int = 40, min_lines: int = 30) -> List[Tuple[str, str]]:
+    """``n`` held-out (test split) corpus files spread evenly over the size distribution."""
     try:
-        code_content = py_path.read_text(encoding="utf-8", errors="replace")
-        tree = ast.parse(code_content, filename=str(py_path))
-    except Exception as e:
-        logger.warning(f"Could not parse Python AST for {py_path.name}: {e}")
-        return G
-
-    node_counter = 0
-
-    def add_ast_node(ast_node: ast.AST, parent_id: Optional[str] = None) -> str:
-        nonlocal node_counter
-        node_counter += 1
-        curr_id = str(node_counter)
-
-        if isinstance(ast_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            label = "METHOD"
-            name = ast_node.name
-            code = f"def {ast_node.name}(...)"
-        elif isinstance(ast_node, ast.ClassDef):
-            label = "TYPE_DECL"
-            name = ast_node.name
-            code = f"class {ast_node.name}"
-        elif isinstance(ast_node, ast.Call):
-            label = "CALL"
-            name = getattr(ast_node.func, "id", getattr(ast_node.func, "attr", "call"))
-            code = name
-        elif isinstance(ast_node, ast.Name):
-            label = "IDENTIFIER"
-            name = ast_node.id
-            code = ast_node.id
-        elif isinstance(ast_node, ast.Constant):
-            label = "LITERAL"
-            val_str = str(ast_node.value)[:40]
-            name = val_str
-            code = val_str
-        elif isinstance(ast_node, ast.Return):
-            label = "RETURN"
-            name = "return"
-            code = "return ..."
-        elif isinstance(ast_node, (ast.If, ast.While, ast.For, ast.Try, ast.With)):
-            label = "CONTROL_STRUCTURE"
-            name = ast_node.__class__.__name__
-            code = ast_node.__class__.__name__
-        elif isinstance(ast_node, ast.arg):
-            label = "PARAM"
-            name = ast_node.arg
-            code = ast_node.arg
-        else:
-            label = "BLOCK"
-            name = ast_node.__class__.__name__
-            code = name
-
-        lineno = getattr(ast_node, "lineno", 1)
-
-        G.add_node(
-            curr_id,
-            label=label,
-            name=name,
-            code=code,
-            line_number=lineno
-        )
-
-        if parent_id is not None:
-            G.add_edge(parent_id, curr_id, label="AST")
-
-        for child in ast.iter_child_nodes(ast_node):
-            child_id = add_ast_node(child, curr_id)
-            if label == "METHOD" and G.nodes[child_id].get("label") == "CALL":
-                G.add_edge(curr_id, child_id, label="CALL")
-
-        return curr_id
-
-    add_ast_node(tree)
-    return G
-
-
-def estimate_tokens(text: str) -> int:
-    """Standard token estimation: ~3.8 chars per token for code/YAML."""
-    return max(1, int(len(text) / 3.8))
+        man = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    raw = PROJECT_ROOT / "data" / "raw"
+    cands = []
+    for g in man.get("graphs", []) if isinstance(man, dict) else []:
+        if g.get("split") != "test" or not g.get("source_file"):
+            continue
+        f = raw / g["source_file"]
+        try:
+            code = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        lines = len(code.splitlines())
+        if lines >= min_lines:
+            cands.append((lines, g["source_file"], code))
+    if not cands:
+        return []
+    cands.sort()
+    idx = sorted({int(round(i)) for i in np.linspace(0, len(cands) - 1, min(n, len(cands)))})
+    return [(cands[i][1], cands[i][2]) for i in idx]
 
 
 def measure_token_reduction() -> Dict[str, any]:
     """
-    Executes CPG parsing and Context Compression on all sample Python scripts
-    in samples/ to measure actual node pruning and prompt token reduction.
+    Runs the *production* analysis pipeline (CPG -> GNN -> compression) and compares the prompts
+    that differ only in what they carry:
+
+      raw           source code only (flat-text baseline, what a plain LLM call would send)
+      full_cpg      source code + the complete CPG serialised (structure without compression)
+      nodus         source code + compressed CPG + GNN findings (whole-module refactoring)
+      nodus_scoped  what /refactor-smell sends with scope=auto: the flagged definition + module
+                    outline + compressed CPG + findings (src/api/scoping.py; small modules stay
+                    whole-file)
+
+    Measured on samples/ and on held-out corpus files spread over the size range, because the
+    trade-off depends on file size: for a 50-line module any added structure costs more than
+    the module itself.
     """
-    logger.info("Measuring empirical token reduction on samples/...")
-    sample_files = sorted(list(SAMPLES_DIR.glob("*.py")))
-    if not sample_files:
-        logger.warning("No python files found in samples/.")
-        return {}
+    from src.api import main_api
+    from src.api.ollama_client import OllamaClient
 
-    results = []
-    total_orig_nodes = 0
-    total_comp_nodes = 0
-    total_orig_tokens = 0
-    total_comp_tokens = 0
-
-    for sfile in sample_files:
-        G = parse_python_to_ast_digraph(sfile)
-        if G.number_of_nodes() == 0:
-            continue
-
-        # Flag structural anchors (methods and classes) as seeds
-        flagged_nodes = [
-            str(nid) for nid, attrs in G.nodes(data=True)
-            if attrs.get("label") in {"METHOD", "TYPE_DECL", "CONTROL_STRUCTURE"}
-        ]
-        if not flagged_nodes:
-            flagged_nodes = [str(list(G.nodes())[0])]
-
-        # Full uncompressed YAML representation
-        full_nodes = []
-        for nid, attrs in G.nodes(data=True):
-            full_nodes.append({
-                "id": str(nid),
-                "type": attrs.get("label", "UNKNOWN"),
-                "name": attrs.get("name", ""),
-                "code": attrs.get("code", "")[:120],
-                "line": attrs.get("line_number", 1)
-            })
-        full_edges = [{"source": str(u), "target": str(v), "relation": attrs.get("label", "AST")}
-                      for u, v, attrs in G.edges(data=True)]
-        uncompressed_yaml = yaml.dump({
-            "summary": {"total_nodes": G.number_of_nodes(), "total_edges": G.number_of_edges()},
-            "nodes": full_nodes,
-            "edges": full_edges
-        }, sort_keys=False)
-
-        # Compressed representation
-        comp_schema, comp_yaml = compress_cpg(G, flagged_nodes, k_hop=2, max_budget=35)
-
-        orig_nodes = G.number_of_nodes()
-        comp_nodes = comp_schema["summary"]["nodes_retained"]
-        orig_tokens = estimate_tokens(uncompressed_yaml)
-        comp_tokens = estimate_tokens(comp_yaml)
-
-        node_reduction_pct = (1.0 - (comp_nodes / max(orig_nodes, 1))) * 100
-        token_reduction_pct = (1.0 - (comp_tokens / max(orig_tokens, 1))) * 100
-
-        total_orig_nodes += orig_nodes
-        total_comp_nodes += comp_nodes
-        total_orig_tokens += orig_tokens
-        total_comp_tokens += comp_tokens
-
-        results.append({
-            "file": sfile.name,
-            "orig_nodes": orig_nodes,
-            "comp_nodes": comp_nodes,
-            "node_prune_pct": round(node_reduction_pct, 1),
-            "orig_tokens": orig_tokens,
-            "comp_tokens": comp_tokens,
-            "token_reduction_pct": round(token_reduction_pct, 1)
-        })
-
-    avg_node_prune = (1.0 - (total_comp_nodes / max(total_orig_nodes, 1))) * 100
-    avg_token_reduction = (1.0 - (total_comp_tokens / max(total_orig_tokens, 1))) * 100
-
-    summary = {
-        "samples": results,
-        "total_orig_nodes": total_orig_nodes,
-        "total_comp_nodes": total_comp_nodes,
-        "mean_node_prune_pct": round(avg_node_prune, 2),
-        "total_orig_tokens": total_orig_tokens,
-        "total_comp_tokens": total_comp_tokens,
-        "mean_token_reduction_pct": round(avg_token_reduction, 2)
-    }
-
-    logger.info(f"Token Reduction: {avg_token_reduction:.2f}% across {len(results)} samples.")
-    logger.info(f"Node Pruning: {avg_node_prune:.2f}% across {len(results)} samples.")
+    main_api.state.load_resources()
+    count = TokenCounter()
+    client = OllamaClient()
+    samples = [(f.name, f.read_text(encoding="utf-8")) for f in sorted(SAMPLES_DIR.glob("*.py"))]
+    rows, totals = _measure_files(samples, count, client, main_api)
+    summary = _summarise(rows, totals, count, main_api)
+    logger.info(f"[samples | {count.name}] structural context -{summary['structural_context_reduction_pct']}% vs "
+                f"full CPG; prompt -{summary['prompt_reduction_vs_full_cpg_pct']}% vs full-CPG prompt; "
+                f"{summary['prompt_overhead_vs_raw_pct']:+}% (whole-file) / {summary['scoped_prompt_vs_raw_pct']:+}% "
+                f"(scoped) vs the raw-source prompt.")
+    corpus = corpus_benchmark_files()
+    if corpus:
+        c_rows, c_totals = _measure_files(corpus, count, client, main_api)
+        c = _summarise(c_rows, c_totals, count, main_api)
+        summary["corpus"] = c
+        logger.info(f"[corpus test files: {c['files']}] whole-file prompt {c['prompt_overhead_vs_raw_pct']:+}% vs raw, "
+                    f"scoped prompt {c['scoped_prompt_vs_raw_pct']:+}% vs raw, scoped output basis "
+                    f"{c['scoped_output_vs_file_pct']:+}% vs whole module "
+                    f"({c['entity_scoped_files']} of {c['files']} files entity-scoped)")
+        for b in c["by_size"]:
+            logger.info(f"   lines {b['lines']:>9}: {b['files']:>2} files | prompt/raw whole-file "
+                        f"{b['median_file_prompt_vs_raw']:.2f} scoped {b['median_scoped_prompt_vs_raw']:.2f} | "
+                        f"output scoped/file {b['median_scoped_output_vs_file']:.2f}")
     return summary
 
 
-def get_confusion_matrix_from_history() -> Dict[str, any]:
-    """Computes exact TP, FP, FN, TN counts from epoch 50 in train_history.json."""
+def get_confusion_matrix() -> Dict[str, any]:
+    """
+    Exact confusion matrix of the held-out TEST split from train.py's eval_results_seed*.json
+    (counts computed from predictions at the validation-calibrated threshold).
+    Falls back to the Phase-4 validation history (counts back-derived from rates) and labels it so.
+    """
+    results = sorted(WEIGHTS_DIR.glob("eval_results_seed*.json"))
+    if results:
+        res = json.loads(results[0].read_text(encoding="utf-8"))
+        split = "test" if "test" in res else "val"
+        r = res[split]
+        out = {k: r.get(k) for k in ("tp", "fp", "fn", "tn", "precision", "recall", "f1", "roc_auc", "ap")}
+        out.update(total_nodes=int(r["n"]), threshold=r.get("threshold"), split=split,
+                   source=results[0].name, split_mode=(res.get("split_info") or {}).get("split_mode"))
+        return out
     with open(HISTORY_PATH, "r", encoding="utf-8") as f:
-        history = json.load(f)
-
-    ep50 = history[-1]
-    val_n = int(ep50["val_n"])
-    val_pos = int(ep50["val_pos"])
-    val_neg = val_n - val_pos
-    recall = ep50["val_recall@0.5"]
-    precision = ep50["val_precision@0.5"]
-    f1 = ep50["val_f1@0.5"]
-
-    tp = round(val_pos * recall)
-    fn = val_pos - tp
-    fp = round(tp / precision - tp)
-    tn = val_neg - fp
-
-    matrix = {
-        "total_val_nodes": val_n,
-        "val_pos": val_pos,
-        "val_neg": val_neg,
-        "tp": tp,
-        "fp": fp,
-        "fn": fn,
-        "tn": tn,
-        "recall": recall,
-        "precision": precision,
-        "f1": f1,
-        "roc_auc": ep50["val_roc_auc"],
-        "ap": ep50["val_ap"]
-    }
-    logger.info(f"Confusion Matrix: TP={tp:,}, FP={fp:,}, FN={fn:,}, TN={tn:,}")
-    return matrix
+        last = json.load(f)[-1]
+    n, pos = int(last["val_n"]), int(last["val_pos"])
+    rec = last.get("val_recall@0.5", last.get("val_recall"))
+    prec = last.get("val_precision@0.5", last.get("val_precision"))
+    tp = round(pos * rec)
+    fp = round(tp / prec - tp)
+    return {"tp": tp, "fp": fp, "fn": pos - tp, "tn": n - pos - fp, "precision": prec, "recall": rec,
+            "f1": last.get("val_f1@0.5", last.get("val_f1")), "roc_auc": last["val_roc_auc"], "ap": last["val_ap"],
+            "total_nodes": n, "threshold": 0.5, "split": "val (node-level split, Phase 4)",
+            "source": "train_history.json (counts derived from rates)"}
 
 
 def plot_confusion_matrix(matrix: Dict[str, any]):
@@ -272,9 +332,9 @@ def plot_confusion_matrix(matrix: Dict[str, any]):
     for i in range(2):
         for j in range(2):
             val = data[i, j]
-            pct = val / matrix["total_val_nodes"] * 100
+            pct = val / matrix["total_nodes"] * 100
             label = f"{val:,}\n({pct:.1f}%)"
-            color = "white" if val > matrix["total_val_nodes"] * 0.35 else "black"
+            color = "white" if val > matrix["total_nodes"] * 0.35 else "black"
             ax.text(j, i, label, ha="center", va="center", fontsize=11, fontweight="bold", color=color)
 
     fig.colorbar(cax)
@@ -282,8 +342,8 @@ def plot_confusion_matrix(matrix: Dict[str, any]):
     ax.set_yticks([0, 1])
     ax.set_xticklabels(["Predicted Clean (0)", "Predicted Smelly (1)"], fontsize=10, fontweight="bold")
     ax.set_yticklabels(["Actual Clean (0)", "Actual Smelly (1)"], fontsize=10, fontweight="bold")
-    ax.set_title(f"Validation Confusion Matrix (Threshold = 0.5)\n1,414,426 Nodes across 50 Epochs",
-                 fontsize=11, fontweight="bold", pad=15)
+    ax.set_title(f"Confusion Matrix - {matrix['split']} (threshold = {float(matrix['threshold']):.3f})\n"
+                 f"{matrix['total_nodes']:,} nodes", fontsize=11, fontweight="bold", pad=15)
     plt.tight_layout()
 
     for target_dir in [FIGURES_DIR, MID_EVAL_DIR]:
@@ -344,17 +404,37 @@ def plot_gantt_chart():
 
 
 def plot_gnn_layer_stack():
-    """Generates diagram of NodusGNN 3-Layer GATv2 Architecture."""
+    """Diagram of the NodusGNN architecture, generated from the actual model configuration."""
+    import torch
+    from src.gnn.gnn_model import NodusGNN
+    meta_path = PROJECT_ROOT / "data" / "embedded" / "embedding_meta.json"
+    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {"struct_dim": 24, "semantic_dim": 128}
+    cfg = {"in_dim": int(meta.get("struct_dim", 24)) + int(meta.get("semantic_dim", 128))}
+    ckpt_path = WEIGHTS_DIR / "best_model.pth"
+    if ckpt_path.exists():
+        cfg = torch.load(ckpt_path, map_location="cpu", weights_only=False).get("model_config", cfg)
+    model = NodusGNN(**cfg)
+    h, heads = model.config["hidden_dim"], model.config["heads"]
+    k, in_dim = model.config.get("num_smell_types", 0), model.config["in_dim"]
+    struct_dim = in_dim - int(meta.get("semantic_dim", 128))
+    head_txt = (f"Concat(h_0, h_3) [N, {2 * h}] -> MLP({2 * h} -> {h} -> 1)"
+                + (f"  |  type head -> {k}" if k else "")
+                + f"\nSigmoid -> node smell probability ({model.num_parameters():,} parameters)")
+    conv_txt = (f"GATv2Conv({h}, {h // heads}, heads={heads}) + edge-type embedding "
+                f"(dim={model.config['edge_emb_dim']})\nLayerNorm + GELU + Dropout + residual")
     fig, ax = plt.subplots(figsize=(8, 5.5), dpi=300)
     ax.axis("off")
 
     layers = [
-        ("Input Feature Tensor", "x: [N, 152]\n(24 Structural + 128 LSA Semantics)", "#e0f2fe", "#0284c7"),
-        ("Linear Projection & LayerNorm", "Linear(152 -> 128) + LayerNorm + GELU + Dropout(0.3)", "#f1f5f9", "#475569"),
-        ("GATv2 Layer 1 (Residual)", "GATv2Conv(128, 32, heads=4) + Edge Embedding (dim=16)\nPre-activation LayerNorm + GELU + Residual", "#dbeafe", "#2563eb"),
-        ("GATv2 Layer 2 (Residual)", "GATv2Conv(128, 32, heads=4) + Edge Embedding (dim=16)\nPre-activation LayerNorm + GELU + Residual", "#dbeafe", "#2563eb"),
-        ("GATv2 Layer 3 (Residual)", "GATv2Conv(128, 32, heads=4) + Edge Embedding (dim=16)\nPre-activation LayerNorm + GELU + Residual", "#dbeafe", "#2563eb"),
-        ("Jumping Knowledge & Classifier", "Concat(h_0, h_3) [N, 256] -> MLP(256 -> 64 -> 1)\nSigmoid -> Node Smell Probability", "#fef3c7", "#d97706"),
+        ("Input Feature Tensor",
+         f"x: [N, {in_dim}]\n({struct_dim} structural + {meta.get('semantic_dim', 128)} LSA semantic)",
+         "#e0f2fe", "#0284c7"),
+        ("Linear Projection & LayerNorm", f"Linear({in_dim} -> {h}) + LayerNorm + GELU + Dropout({model.config['dropout']})",
+         "#f1f5f9", "#475569"),
+        ("GATv2 Layer 1 (Residual)", conv_txt, "#dbeafe", "#2563eb"),
+        ("GATv2 Layer 2 (Residual)", conv_txt, "#dbeafe", "#2563eb"),
+        ("GATv2 Layer 3 (Residual)", conv_txt, "#dbeafe", "#2563eb"),
+        ("Jumping Knowledge & Classifier", head_txt, "#fef3c7", "#d97706"),
     ]
 
     y = 0.88
@@ -432,7 +512,7 @@ def main():
     reduction_data = measure_token_reduction()
 
     # 2. Confusion matrix
-    conf_matrix = get_confusion_matrix_from_history()
+    conf_matrix = get_confusion_matrix()
 
     # 3. Plots
     plot_confusion_matrix(conf_matrix)

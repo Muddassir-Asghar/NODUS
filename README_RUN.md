@@ -1,120 +1,165 @@
-# Nodus Phase 3: Setup & Execution Guide
-## Context Compression Engine & API Layer v1
+# Nodus - Setup & Run Guide
 
-This document provides instructions for starting the **FastAPI Backend** and the **Ollama Local LLM Service** simultaneously on Linux/WSL or Windows, while adhering to the **8GB VRAM constraint** on RTX 5060 laptops.
-
----
-
-### Hardware & VRAM Memory Budget (8GB VRAM RTX 5060)
-
-| Service | Target Hardware | Allocation |
-|---|---|---|
-| **Ollama (`qwen2.5-coder:7b-instruct-q4_K_M`)** | GPU (CUDA) | **~4.5 GB VRAM** |
-| **GNN Inference (`NodusGNN GATv2`)** | GPU/CPU (Automatic) | **~150 MB VRAM** (or 0 MiB on CPU) |
-| **Context Compression Engine** | CPU (NetworkX) | **0 MB VRAM** |
-| **Joern CPG Extraction / AST Fallback** | CPU / JVM (capped 2GB heap) | **0 MB VRAM** |
-| **Remaining Free VRAM Safety Headroom** | Display & OS | **~3.2 GB** |
+All commands run **inside WSL2 Ubuntu** from the project root
+(`/mnt/c/Users/Muddassir/Desktop/FYP/__NODUS`) with `source venv/bin/activate`.
 
 ---
 
-### 1. Install & Launch Ollama Service
-
-#### On Linux / WSL:
-1. If not installed, install Ollama:
-   ```bash
-   curl -fsSL https://ollama.com/install.sh | sh
-   ```
-2. Pull the 4-bit quantized Qwen-2.5-Coder model specified for Phase 3:
-   ```bash
-   ollama pull qwen2.5-coder:7b-instruct-q4_K_M
-   ```
-3. Start the Ollama background daemon:
-   ```bash
-   ollama serve
-   ```
-   *(Keep this terminal open, or run in the background)*
-
-#### On Windows:
-1. Download and run the Ollama Windows installer from [ollama.com](https://ollama.com).
-2. Open PowerShell or Command Prompt:
-   ```powershell
-   ollama pull qwen2.5-coder:7b-instruct-q4_K_M
-   ```
-   The Ollama system tray application automatically starts `http://localhost:11434`.
-
----
-
-### 2. Prepare Python Environment
-
-Ensure your virtual environment has the required dependencies:
-```bash
-# Activate environment
-source venv/bin/activate    # On Windows: venv\Scripts\activate
-
-# Install Phase 3 dependencies (FastAPI, Uvicorn, PyYAML, AioHTTP, Pydantic)
-pip install fastapi uvicorn pyyaml pydantic aiohttp
-```
-
----
-
-### 3. Start the FastAPI Backend
-
-Run the server with Uvicorn from the project root directory:
+## 1. Environment
 
 ```bash
-uvicorn src.api.main_api:app --host 0.0.0.0 --port 8000 --reload
+./setup.sh                                   # venv, requirements, Joern v4.0.653
+# or manually:
+pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
+pip install -r requirements.txt              # pinned, verified versions
+pip install -r requirements-dev.txt          # + pytest / httpx
+ollama pull qwen2.5-coder:7b-instruct-q4_K_M
 ```
 
-You should see:
-```text
-INFO:     Initializing Nodus Pipeline Services (Target Device: cuda)...
-INFO:     Loading TF-IDF/SVD Embedder from src/gnn/weights/embedder.joblib...
-INFO:     Loading NodusGNN weights from src/gnn/weights/best_model.pth...
-INFO:     NodusGNN successfully loaded (Decision threshold: 0.9968).
-INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-```
+| Service | Device | Budget |
+| --- | --- | --- |
+| Ollama `qwen2.5-coder:7b-instruct-q4_K_M` | GPU | ~4.5 GB VRAM + KV cache (num_ctx sized per request, max 16k) |
+| NodusGNN inference | GPU or CPU (`NODUS_DEVICE=cpu`) | ~150 MB |
+| CPG builder, compression, oracles | CPU | 0 |
 
-The interactive Swagger API documentation is available at:
-👉 **`http://localhost:8000/docs`**
+## 2. Tests (CPU only)
 
----
-
-### 4. Verification & Testing
-
-#### Health Check:
 ```bash
-curl -X GET "http://localhost:8000/health"
-```
-Expected output:
-```json
-{
-  "status": "healthy",
-  "device": "cuda",
-  "cuda_available": true,
-  "gnn_model_loaded": true,
-  "embedder_loaded": true,
-  "classification_threshold": 0.9968,
-  "ollama": {
-    "status": "online",
-    "target_model_installed": true,
-    "target_model": "qwen2.5-coder:7b-instruct-q4_K_M"
-  }
-}
+CUDA_VISIBLE_DEVICES= python -m pytest -q        # pytest.ini restricts collection to tests/
 ```
 
-#### Run `/analyze-and-refactor`:
+Do not point pytest at the project root without `pytest.ini`: `data/raw/` holds the cloned corpus
+(django, numpy, ...) and pytest would try to collect their own test suites.
+
+## 3. Dashboard + API
+
 ```bash
-curl -X POST "http://localhost:8000/analyze-and-refactor" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "source_code": "class OrderProcessor:\n    def process(self, order, user, items, coupon, discount, tax, currency):\n        if discount > 0:\n            order.total -= discount\n        if tax > 0:\n            order.total += tax\n        return order",
-    "k_hop": 2,
-    "invoke_llm": true
-  }'
+./run_nodus            # starts ollama if needed, binds 127.0.0.1:8000
 ```
 
-The response contains:
-1. `flagged_smelly_nodes`: GNN-flagged nodes with smell probabilities.
-2. `compression_summary`: Original nodes vs retained nodes and compression ratio.
-3. `compressed_graph_context`: The compact YAML text representation sent to the LLM.
-4. `refactored_code_patch`: The refactored Python code generated by Qwen-2.5-Coder.
+* Dashboard `http://localhost:8000/` · Swagger `http://localhost:8000/docs` · Health `http://localhost:8000/health`
+* `/health` reports the graph pipeline the checkpoint was trained with (`python`, `joern`, or
+  `legacy_v1` for the Phase-4 checkpoint), its held-out metrics, and any warnings.
+* Every analysis response carries `detector` (`gnn` or `heuristic`) and `warnings`.
+
+Environment variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NODUS_HOST` | `127.0.0.1` | bind address (the API writes files - keep it on loopback) |
+| `NODUS_WORKSPACE_ROOTS` | `samples` | comma-separated dirs the API may write to; backups in `<root> - Copy/` |
+| `NODUS_CORS_ORIGINS` | `http://localhost:8000,http://127.0.0.1:8000` | allowed browser origins (others get 403 on POST) |
+| `NODUS_DEVICE` | auto | `cpu` forces CPU inference |
+| `NODUS_WEIGHTS` / `NODUS_EMBEDDER` | `src/gnn/weights/...` | alternative checkpoint / embedder |
+
+Refactoring safety: the LLM answer is only accepted if it is complete (not cut off at the
+generation limit) and compiles; otherwise the endpoint returns 422 and nothing is written.
+Writes are atomic; the pristine original is backed up once.
+
+## 4. Rebuilding the corpus and retraining
+
+```bash
+./run_pipeline.sh --to 6                        # CPU: remap labels, build CPGs, label, embed, baselines
+./run_pipeline.sh --from 7 --seeds "42 43 44"   # GPU: train 3 seeds, then report
+```
+
+| Step | What | Notes |
+| --- | --- | --- |
+| 1 fetch | clone repos, write `data/raw/repos.lock.json` | `fetch_repo.py --from-lock` reproduces the exact corpus; `--pysmell-subjects all` checks out PySmell's subjects at their release tags |
+| 2 oracle | `auto_oracle.py --remap` (seconds) or `--oracle full` (re-run tools, ~1-2 h) | chunked parallel tool runs, per-repo cache in `data/labels/.oracle_cache/` (`--no-resume` to ignore); canonical taxonomy in `src/common/smells.py`; hygiene findings never become positives |
+| 3 graphs | `graph_converter.py --backend python --workers N` (default) or `--backend joern` | both emit the schema in `src/common/cpg_schema.py`; do not mix backends; tests/migrations skipped unless `--include-tests` |
+| 4 labels | `label_mapper.py --split-mode graph` (default) or `repo --test-repos scipy` | anchor labels by default (`--label-mode containment` for the old projection); train/val/test by file or repository; SmellyCodeDataset = expert test split; logs why label files match no graph |
+| 5 embed | TF-IDF/SVD fit on training files only | |
+| 6 baselines | prior, type prior, size rule, logistic regression, MLP | `reports/baselines.md` |
+| 7 train | `train.py` per seed; threshold from val; test + expert evaluated once | `src/gnn/weights/eval_results_seed*.json` |
+| 8 report | `evaluate_pipeline.py`, `generate_report_artifacts.py` | token counts exact only with the Qwen tokenizer (see `requirements-dev.txt`) |
+
+The first schema-v2 run moves the Phase-4 graphs to `data/_phase4_legacy/` and the Phase-4
+weights to `src/gnn/weights/phase4_legacy/`; the API keeps serving the Phase-4 checkpoint with
+its own embedder until a new `best_model.pth` exists.
+
+All tools share one path convention (`src/common/corpus.py`): a label or graph is keyed by its
+path relative to `data/raw`, lower-cased for matching.
+
+### Isolated experiment runs
+
+```bash
+# whole repositories held out: scipy (+ its PySmell releases) = test, ipython = val
+./run_pipeline.sh --from 4 --to 7 --run-name repo_holdout --seeds "42 43 44" \
+    --split-mode repo --test-repos scipy --val-repos ipython
+```
+
+`--run-name NAME` writes to `data/runs/NAME/`, `src/gnn/weights/runs/NAME/` and `reports/runs/NAME/`
+and never touches the served checkpoint (step 8 is skipped). Other tools:
+
+* `train.py --eval-only` re-scores existing checkpoints with the current metric code (no training).
+* `label_mapper.py --relabel-dir DIR --relabel-splits expert` re-labels already-built graphs in place.
+
+## 5. Current results (2026-11-21, 3 seeds, mean ± std)
+
+Two levels are reported. **Node** = every CPG node. **Entity** = per function/class
+(entity label = any node positive, score = max node probability, own threshold from val); this is
+the level a refactoring tool acts on. *Learnable* drops entities whose only smells are types with
+fewer than 200 training positives (mostly design smells such as Shotgun Surgery, Feature Envy).
+
+**Graph split** (files of the same repos in train and test; served checkpoint)
+
+| Model | Node test AUC / AP | Entity test AUC / AP | Expert entity (learnable) AUC / AP |
+| --- | --- | --- | --- |
+| prior | 0.500 / 0.047 | 0.500 / 0.326 | 0.500 / 0.507 |
+| size rule | 0.553 / 0.139 | 0.834 / 0.819 | **0.917 / 0.891** |
+| MLP (same features, no graph) | 0.797 / 0.287 | 0.915 / 0.878 | 0.728 / 0.761 |
+| **NodusGNN** | **0.947 / 0.631** | **0.952 / 0.924** (F1 0.831) | 0.814 / 0.793 |
+
+**Repo holdout** (scipy never seen in training; `reports/runs/repo_holdout/`)
+
+| Model | Node test AUC / AP | Entity test AUC / AP | Expert entity (learnable) AUC / AP |
+| --- | --- | --- | --- |
+| prior | 0.500 / 0.036 | 0.500 / 0.333 | 0.500 / 0.507 |
+| size rule | 0.560 / 0.148 | 0.915 / 0.909 | **0.917 / 0.891** |
+| MLP | 0.794 / 0.259 | 0.935 / 0.917 | 0.731 / 0.757 |
+| **NodusGNN** | **0.943 ± 0.003 / 0.501 ± 0.028** | **0.948 ± 0.008 / 0.918 ± 0.013** (F1 0.809) | 0.777 ± 0.022 / 0.760 ± 0.028 |
+
+Reading the tables:
+
+* The graph matters most at node level (localising the smelly statements: AP 0.50 vs 0.26 for the
+  MLP on an unseen repository). At function/class level a per-node MLP and even a size rule are
+  close behind, because most oracle smells (Long Method, Large Class, Complex Method) are size-driven.
+* The expert split (14 hand-labelled SmellyCodeDataset files, 310 entities, 77% positive) does not
+  transfer: the size rule beats the GNN there, and at the val threshold the GNN recalls only
+  9-12% of expert entities (22-26% of the learnable ones). Expert node-level AUC is not meaningful
+  (positives are only definition nodes).
+
+Full tables: `reports/baselines.md`, `reports/evaluation_report.md`,
+`src/gnn/weights/[runs/repo_holdout/]eval_results_seed*.json`.
+
+## 6. LLM context and scoped refactoring
+
+`/refactor-smell` takes `scope` = `auto` (default) | `entity` | `file`. In `auto`, a module with
+>= 120 lines whose flagged function/class is <= 60% of the file is refactored **entity-scoped**:
+the prompt holds only that top-level definition, a valid-Python outline of the rest of the module,
+the compact CPG context and the findings; the answer is spliced back (new imports hoisted) and the
+whole file is compile-checked. Otherwise the whole file is sent. The server always builds the CPG
+context itself (one line per node, edges grouped by relation, about 3.5x smaller than YAML); a
+client-supplied `compressed_graph_context` is ignored. `llm_metrics.scope` reports what was done.
+
+Prompt tokens (real Qwen tokenizer), 40 test-split corpus files spread over sizes:
+
+| File size (lines) | Whole-file prompt / raw | Scoped prompt / raw | Scoped output / whole-module output |
+| --- | --- | --- | --- |
+| < 120 | 1.93 | 1.93 (file scope) | 1.00 |
+| 120-300 | 2.13 | 1.69 | 0.82 |
+| 300-800 | 1.74 | 1.07 | 0.39 |
+| >= 800 | 1.37 | 0.69 | 0.31 |
+| all 40 | +44% | +12% | −34% |
+
+On the 7 small `samples/` the compact context is −81% vs the full CPG in the same format and the
+prompt −58% vs a full-CPG prompt, but still +89% vs a raw-source prompt. NODUS adds tokens on small
+files; it saves input tokens only on large files with scoping, and saves output tokens whenever
+scoping applies.
+
+Live check (real GNN + Qwen, `apply_to_file=false`): for `requests/sessions.py` (921 lines) and
+`requests/utils.py` (1,156 lines), `scope=auto` refactored `SessionRedirectMixin` / `super_len`
+in 46 s / 19 s (7.4k / 6.1k prompt tokens), and the spliced file compiled. `scope=file` was
+refused with 413 (12-13k prompt + 6k output > 16k context). Without scoping these files cannot
+be refactored locally at all.

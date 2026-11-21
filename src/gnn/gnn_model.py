@@ -3,13 +3,17 @@
 Nodus - Architecture-Aware Multi-Agent System for Repository-Level Refactoring
 Phase 2 / Step 3: GNN Flaw Detector (src/gnn/gnn_model.py)
 
-Node-level binary classifier (smelly vs clean) over Code Property Graphs.
+Node-level smell detector over Code Property Graphs with two heads sharing one trunk:
+  * binary head  - P(node lies inside a design smell)                 -> [N]
+  * type head    - multi-label P(smell type k | node), k in DESIGN_SMELL_TYPES -> [N, K]
+                   (enabled with num_smell_types > 0; trained on positive nodes only)
 
 Architecture (default: GATv2, 3 layers, hidden 128):
     x [N, F] --Linear--> h0 [N, H]
     for l in 1..L:
         h_l = h_{l-1} + Dropout(GELU(Norm(Conv_l(h_{l-1}, A, e))))     (pre-activation residual)
-    logits = MLP(concat(h_0, h_L))  -> [N]                              (jumping knowledge, 2 ends)
+    logits      = MLP(concat(h_0, h_L))  -> [N]       (jumping knowledge, 2 ends)
+    type_logits = MLP(concat(h_0, h_L))  -> [N, K]
 
 Edge handling:
   * CPG edges are directed (AST parent->child, CFG, DDG ...). Information must also
@@ -27,7 +31,9 @@ its activations/attention coefficients - trades ~30% compute for a large cut in
 activation memory on big graphs).
 """
 
-from typing import Optional
+import sys
+from pathlib import Path
+from typing import Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -35,7 +41,11 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 from torch_geometric.nn import GATv2Conv, GINEConv
 
-NUM_EDGE_TYPES = 10  # graph_converter.CPG_EDGE_TYPES values 0..9
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.common.cpg_schema import NUM_EDGE_TYPES  # noqa: E402,F401  (re-exported)
 
 
 def add_reverse_edges(edge_index: torch.Tensor, edge_type: torch.Tensor,
@@ -59,6 +69,7 @@ class NodusGNN(nn.Module):
         num_edge_types: int = NUM_EDGE_TYPES,
         bidirectional: bool = True,
         gradient_checkpointing: bool = False,
+        num_smell_types: int = 0,
     ):
         super().__init__()
         if not 2 <= num_layers <= 3:
@@ -71,7 +82,8 @@ class NodusGNN(nn.Module):
 
         self.config = dict(in_dim=in_dim, hidden_dim=hidden_dim, num_layers=num_layers, arch=arch,
                            heads=heads, dropout=dropout, edge_emb_dim=edge_emb_dim,
-                           num_edge_types=num_edge_types, bidirectional=bidirectional)
+                           num_edge_types=num_edge_types, bidirectional=bidirectional,
+                           num_smell_types=num_smell_types)
         self.arch = arch
         self.dropout = dropout
         self.num_edge_types = num_edge_types
@@ -112,6 +124,13 @@ class NodusGNN(nn.Module):
             nn.Dropout(dropout),
             nn.Linear(hidden_dim, 1),
         )
+        self.num_smell_types = num_smell_types
+        self.type_head = nn.Sequential(
+            nn.Linear(2 * hidden_dim, hidden_dim),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, num_smell_types),
+        ) if num_smell_types > 0 else None
         self.reset_parameters()
 
     def reset_parameters(self) -> None:
@@ -138,8 +157,8 @@ class NodusGNN(nn.Module):
         out = F.dropout(out, p=self.dropout, training=self.training)
         return h + out
 
-    def forward(self, x: torch.Tensor, edge_index: torch.Tensor,
-                edge_type: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def _trunk(self, x: torch.Tensor, edge_index: torch.Tensor,
+               edge_type: Optional[torch.Tensor]) -> torch.Tensor:
         if edge_type is None:
             edge_type = torch.zeros(edge_index.size(1), dtype=torch.long, device=edge_index.device)
         edge_type = edge_type.view(-1).long().clamp_(0, self.num_edge_types - 1)
@@ -154,8 +173,20 @@ class NodusGNN(nn.Module):
                 h = checkpoint(self._conv_block, i, h, edge_index, e, use_reentrant=False)
             else:
                 h = self._conv_block(i, h, edge_index, e)
+        return torch.cat([h0, h], dim=-1)                       # [N, 2H] jumping knowledge
 
-        return self.head(torch.cat([h0, h], dim=-1)).squeeze(-1)  # [N] raw logits
+    def forward(self, x: torch.Tensor, edge_index: torch.Tensor,
+                edge_type: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Binary smell logits [N] (backward-compatible entry point)."""
+        return self.head(self._trunk(x, edge_index, edge_type)).squeeze(-1)
+
+    def forward_all(self, x: torch.Tensor, edge_index: torch.Tensor,
+                    edge_type: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        """(binary logits [N], type logits [N, K] or None)."""
+        z = self._trunk(x, edge_index, edge_type)
+        logits = self.head(z).squeeze(-1)
+        types = self.type_head(z) if self.type_head is not None else None
+        return logits, types
 
     @torch.no_grad()
     def predict_proba(self, x, edge_index, edge_type=None) -> torch.Tensor:
@@ -164,6 +195,15 @@ class NodusGNN(nn.Module):
         p = torch.sigmoid(self.forward(x, edge_index, edge_type).float())
         self.train(was_training)
         return p
+
+    @torch.no_grad()
+    def predict_all(self, x, edge_index, edge_type=None) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        """(P(smelly) [N], P(type | node) [N, K] or None)."""
+        was_training = self.training
+        self.eval()
+        logits, types = self.forward_all(x, edge_index, edge_type)
+        self.train(was_training)
+        return torch.sigmoid(logits.float()), (torch.sigmoid(types.float()) if types is not None else None)
 
     def num_parameters(self) -> int:
         return sum(p.numel() for p in self.parameters() if p.requires_grad)

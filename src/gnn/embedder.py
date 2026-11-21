@@ -12,7 +12,10 @@ Pipeline (CPU only -> zero VRAM):
       -> TF-IDF (sublinear tf, L2 norm, sparse CSR)
       -> TruncatedSVD to `--dim` (default 128)   [Latent Semantic Analysis]
       -> L2 row normalisation
-    final x = [ structural (24, degree columns log1p-scaled) | semantic (dim) ]  float32
+    final x = [ structural (STRUCT_DIM, src/common/cpg_schema.py) | semantic (dim) ]  float32
+
+Node text is produced by ``node_texts()`` (type token + code), the *only* function used
+both here and by the API at inference time, so training and serving see identical input.
 
 Why TF-IDF + SVD rather than TF-IDF(max_features=128): truncating the vocabulary to
 128 terms throws away almost all identifiers; SVD keeps the dominant co-occurrence
@@ -50,10 +53,12 @@ logging.basicConfig(
 )
 logger = logging.getLogger("nodus.embedder")
 
-# Structural layout written by graph_converter.py: 19 one-hot types + 5 numeric
-NUM_NODE_TYPES = 19
-STRUCT_DIM = NUM_NODE_TYPES + 5
-DEGREE_COLS = [NUM_NODE_TYPES + 2, NUM_NODE_TYPES + 3, NUM_NODE_TYPES + 4]
+from src.common.cpg_schema import FEATURE_SCHEMA_VERSION, STRUCT_DIM, node_text  # noqa: E402
+
+# Legacy (feature schema v1, Phase 4) layout: 19 one-hot types + 5 raw numeric columns.
+_V1_NUM_NODE_TYPES = 19
+_V1_STRUCT_DIM = _V1_NUM_NODE_TYPES + 5
+_V1_DEGREE_COLS = [_V1_NUM_NODE_TYPES + 2, _V1_NUM_NODE_TYPES + 3, _V1_NUM_NODE_TYPES + 4]
 
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|==|!=|<=|>=|->|\*\*|//|[+\-*/%<>=!&|^~@.:,()\[\]{}]")
 _CAMEL_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
@@ -90,20 +95,22 @@ def _importable_tokenizer():
     return code_tokenizer
 
 
-def get_node_codes(data) -> List[str]:
+def node_texts(data) -> List[str]:
+    """Embedder input for every node: '__<type>__ <code>' (identical at train and inference)."""
     codes = getattr(data, "node_codes", None)
     if codes is None:
         codes = getattr(data, "CODE", None)
     if codes is None:
         raise AttributeError("Graph has neither 'node_codes' nor 'CODE' attribute.")
-    codes = [str(c) if c is not None else "" for c in codes]
     if len(codes) != int(data.num_nodes):
         raise ValueError(f"{len(codes)} code strings for {int(data.num_nodes)} nodes.")
-    # Prefix the node type so empty-code nodes (BLOCK, METHOD_RETURN...) still get a token
     types = getattr(data, "node_types", None)
-    if types is not None and len(types) == len(codes):
-        return [f"__{str(t).lower()}__ {c}" for t, c in zip(types, codes)]
-    return codes
+    if types is None or len(types) != len(codes):
+        types = ["unknown"] * len(codes)
+    return [node_text(t, c) for t, c in zip(types, codes)]
+
+
+get_node_codes = node_texts  # backward-compatible name
 
 
 class CodeEmbedder:
@@ -162,11 +169,14 @@ class CodeEmbedder:
         return obj
 
 
-def scale_structural(x: torch.Tensor) -> torch.Tensor:
-    """log1p on raw degree counts so hub nodes don't dominate the first GNN layer."""
+def scale_structural(x: torch.Tensor, feature_schema: int = FEATURE_SCHEMA_VERSION) -> torch.Tensor:
+    """
+    Schema v2 features are already scaled by cpg_schema.structural_features (identity here).
+    Schema v1 (Phase-4 graphs) stored raw degree counts: log1p them as before.
+    """
     x = x.to(torch.float32).clone()
-    if x.size(1) >= STRUCT_DIM:
-        x[:, DEGREE_COLS] = torch.log1p(x[:, DEGREE_COLS].clamp_min(0))
+    if feature_schema < 2 and x.size(1) == _V1_STRUCT_DIM:
+        x[:, _V1_DEGREE_COLS] = torch.log1p(x[:, _V1_DEGREE_COLS].clamp_min(0))
     return x
 
 
@@ -201,6 +211,7 @@ def main() -> None:
             data = torch.load(f, map_location="cpu", weights_only=False)
             codes = get_node_codes(data)
             if args.fit_on == "train" and getattr(data, "train_mask", None) is not None:
+                # only nodes of training files: val/test/expert text never shapes the vocabulary
                 idx = data.train_mask.nonzero(as_tuple=True)[0].tolist()
                 codes = [codes[i] for i in idx]
             corpus.extend(codes)
@@ -223,7 +234,8 @@ def main() -> None:
         try:
             data = torch.load(f, map_location="cpu", weights_only=False)
             sem = embedder.transform(get_node_codes(data))
-            struct = scale_structural(data.x) if getattr(data, "x", None) is not None \
+            schema = int(getattr(data, "feature_schema", 1))
+            struct = scale_structural(data.x, schema) if getattr(data, "x", None) is not None \
                 else torch.zeros((int(data.num_nodes), STRUCT_DIM))
             data.x = torch.cat([struct, sem], dim=1).contiguous()
             data.x_struct_dim = struct.size(1)
@@ -239,8 +251,11 @@ def main() -> None:
         finally:
             gc.collect()
 
-    meta = {"feature_dim": feat_dim, "struct_dim": STRUCT_DIM, "semantic_dim": args.dim,
-            "embedder_path": args.embedder_path, "fit_on": args.fit_on}
+    meta = {"feature_dim": feat_dim, "struct_dim": int(feat_dim - args.dim) if feat_dim else STRUCT_DIM,
+            "semantic_dim": args.dim, "embedder_path": args.embedder_path, "fit_on": args.fit_on,
+            "feature_schema": FEATURE_SCHEMA_VERSION,
+            "explained_variance": float(embedder.svd.explained_variance_ratio_.sum()),
+            "graphs_embedded": ok, "graphs_failed": failed}
     with open(out_dir / "embedding_meta.json", "w", encoding="utf-8") as fh:
         json.dump(meta, fh, indent=2)
 

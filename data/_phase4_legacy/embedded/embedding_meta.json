@@ -1,0 +1,7 @@
+{
+  "feature_dim": 152,
+  "struct_dim": 24,
+  "semantic_dim": 128,
+  "embedder_path": "src/gnn/weights/embedder.joblib",
+  "fit_on": "train"
+}
