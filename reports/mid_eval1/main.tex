@@ -121,7 +121,7 @@ Haider Farooq (23I-2542): \rule{4cm}{0.3pt}
 \addcontentsline{toc}{chapter}{Abstract}
 AI coding assistants treat source code as flat text, which leads to hallucinated dependencies and regressive changes when they are applied to repository-scale maintenance. Nodus is an architecture-aware framework that parses Python code into Code Property Graphs (CPGs), detects code smells at node level with a Graph Attention Network, compresses the graph into a compact context, and hands that context to a local language model to produce refactoring patches.
 
-This mid-term report documents the completed detection pipeline. A multi-tool ``Auto-Oracle'' (Radon, Pylint/Flake8, Smellcheck) produces deterministic smell labels that are projected onto CPG vertices through AST source-span interval mapping. The resulting corpus contains 4,510 CPG graphs and 7,072,655 nodes (51.5\% smelly, 48.5\% clean) drawn from SciPy, Django, NumPy, Requests, BeautifulSoup4, and a smelly-code dataset. The NodusGNN model, a three-layer GATv2 over 152-dimensional node features (24 structural and 128 LSA semantic) trained with sparse block-diagonal batching, reaches 95.33\% ROC-AUC and 94.79\% average precision on 1,414,426 validation nodes after 50 epochs, with F1 of 0.9053 and recall of 0.9762 at a 0.5 threshold. Peak GPU memory was 2.06~GiB on an 8~GB NVIDIA RTX 5060 Laptop GPU with no out-of-memory failures, and end-to-end per-file latency is 3.48--4.74 seconds including local patch generation. The Multi-Agent Debate module and autonomous TDD loop remain for the next phase.
+This mid-term report documents the completed detection pipeline. A multi-tool ``Auto-Oracle'' (Radon, Pylint/Flake8, Smellcheck) produces deterministic smell labels that are projected onto CPG vertices through AST source-span interval mapping. The resulting corpus contains 4,510 CPG graphs and 7,072,655 nodes (51.5\% smelly, 48.5\% clean) drawn from SciPy, Django, NumPy, Requests, BeautifulSoup4, and a smelly-code dataset. The NodusGNN model, a three-layer GATv2 over 152-dimensional node features (24 structural and 128 LSA semantic) trained with sparse block-diagonal batching, reaches 95.33\% ROC-AUC and 94.79\% average precision on 1,414,426 validation nodes after 50 epochs, with F1 of 0.9053 and recall of 0.9762 at a 0.5 threshold. Peak GPU memory was 2.06~GiB on an 8~GB NVIDIA RTX 5060 Laptop GPU with no out-of-memory failures, and end-to-end per-file latency is 3.48--4.74 seconds including local patch generation. The Multi-Agent Debate module and autonomous TDD loop remain for the next phase. \textbf{Erratum:} a post-submission audit found that these figures come from a leaking node-level split and containment labels. Corrected results (repository-holdout node ROC-AUC 0.943 / AP 0.501, function-level AP 0.918) are given in Appendix~\ref{app:errata}.
 
 % =====================================================================
 % ACKNOWLEDGMENTS
@@ -1037,12 +1037,95 @@ Web-based SaaS deployment with React and Node.js frontend, Docker evaluation env
 % CHAPTER 10
 % =====================================================================
 \chapter{Conclusion}
-This report presented the completed foundation of Nodus: an Auto-Oracle that converts multi-tool static-analysis output into node-level labels, a corpus of 4,510 CPGs with 7,072,655 nodes, and a three-layer GATv2 detector that achieves 95.33\% ROC-AUC, 94.79\% average precision, 0.9053 F1 and 0.9762 recall within 2.06~GiB of VRAM. The integrated pipeline prunes about 76.46\% of nodes and achieves 65.66\% CPG-context token reduction, producing a local patch in 3.48--4.74 seconds per file. The main remaining work is the Multi-Agent Debate framework, the autonomous TDD loop, and benchmark evaluation, which will test whether architecture-aware context yields safer refactorings than flat-text approaches.
+This report presented the completed foundation of Nodus: an Auto-Oracle that converts multi-tool static-analysis output into node-level labels, a corpus of 4,510 CPGs with 7,072,655 nodes, and a three-layer GATv2 detector that achieves 95.33\% ROC-AUC, 94.79\% average precision, 0.9053 F1 and 0.9762 recall within 2.06~GiB of VRAM. The integrated pipeline prunes about 76.46\% of nodes and achieves 65.66\% CPG-context token reduction, producing a local patch in 3.48--4.74 seconds per file. The main remaining work is the Multi-Agent Debate framework, the autonomous TDD loop, and benchmark evaluation, which will test whether architecture-aware context yields safer refactorings than flat-text approaches. The headline metrics in this chapter are superseded by the corrected, leak-free results in Appendix~\ref{app:errata}.
 
 % =====================================================================
 % APPENDICES
 % =====================================================================
 \appendix
+
+\chapter{Post-Evaluation Errata and Corrected Results}\label{app:errata}
+After the mid-term submission, the team audited the full pipeline against its own artifacts. The audit found methodological flaws that make the headline Phase-4 numbers in this report invalid as measures of generalisation. The flaws were fixed, the corpus was rebuilt, and all models were retrained and re-evaluated (2026-11-21). The chapters above are left as submitted. Where they conflict with this appendix, this appendix is authoritative.
+
+\section{What was wrong}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Leaking split, no test set.} The 80/20 split was drawn over \emph{nodes}. Nodes of the same file, and therefore the same function, appeared in both training and validation, and the threshold was tuned on the set the results were reported on. The 95.33\% ROC-AUC / 94.79\% AP therefore measure memorisation, not generalisation.
+\item \textbf{Containment labels.} A function- or class-level smell was copied to every node inside it, including the enclosing class and the FILE node. That produced the 51.5\% positive rate and made the task close to ``is this node inside a large definition''.
+\item \textbf{Graphs were not Joern CPGs.} The Joern GraphSON export returned no usable graphs, so the converter silently fell back to the Python AST with sibling edges labelled ``CFG''. No CFG, CDG or data-flow edges reached the model, contrary to Chapters 5--6.
+\item \textbf{Token metric.} The 65.66\% reduction compared the pruned context against a full serialised CPG. Measured against the raw source, the prompt was \emph{larger} (about 3.4$\times$ on the sample files).
+\item \textbf{Oracle defects.} Several tool codes were mapped to the wrong smell type, Flake8 C901 was never run, Pylint was capped at 500 files, and PySmell labels referred to line numbers of releases other than the checked-out code.
+\end{enumerate}
+
+\section{Corrected setup}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Graphs:} a Python-native CPG builder with nine relations (AST, CFG, CDG, REACHING\_DEF, ARGUMENT, CALL, REF, RECEIVER, CONDITION). The Joern export was also fixed, but Joern was not run on the full corpus. The corpus has 5,288 graphs (tests, migrations and 152 Python-2 files excluded).
+\item \textbf{Labels:} the full oracle re-run gives 92,598 findings in 34 smell types. Anchor labelling marks only the METHOD/TYPE\_DECL node for function/class smells, and only the affected statements for statement smells. The positive rate is 6.7\% on train and 4.7\% on test.
+\item \textbf{Splits:} by file (\emph{graph split}), and additionally by repository (\emph{repo holdout}: SciPy, including its PySmell releases, as test and IPython as validation). The 14 hand-labelled SmellyCodeDataset files form a separate \emph{expert} test set. Model selection and the threshold use validation only; test and expert sets are scored once.
+\item \textbf{Model:} NodusGNN (3$\times$GATv2 plus a smell-type head), 154-dimensional features, 197,475 parameters, bf16 mixed precision, about 23~s/epoch, 1.28~GiB peak VRAM, 3 seeds. The class weight is recomputed from the anchor labels ($w_{pos}\approx 13.9$).
+\item \textbf{Baselines:} class prior, smell-type prior, a size rule, logistic regression and an MLP on the same node features without the graph.
+\item \textbf{Two evaluation levels:} \emph{node}, where every CPG node is scored, and \emph{entity}, where each function/class is labelled positive if any of its nodes is positive and scored by its maximum node probability, with its own threshold chosen on validation.
+\end{itemize}
+
+\section{Corrected results}
+\begin{table}[H]
+\centering
+\caption{Held-out test results (AUC / AP), NodusGNN as mean over 3 seeds (std $\leq 0.03$)}\label{tab:errata-results}
+\begin{tabularx}{\textwidth}{l Y Y Y Y}
+\toprule
+\textbf{Model} & \textbf{Node, graph split} & \textbf{Node, repo holdout} & \textbf{Entity, graph split} & \textbf{Entity, repo holdout}\\
+\midrule
+Class prior & 0.500 / 0.047 & 0.500 / 0.036 & 0.500 / 0.326 & 0.500 / 0.333\\
+Size rule & 0.553 / 0.139 & 0.560 / 0.148 & 0.834 / 0.819 & 0.915 / 0.909\\
+MLP (no graph) & 0.797 / 0.287 & 0.794 / 0.259 & 0.915 / 0.878 & 0.935 / 0.917\\
+\textbf{NodusGNN} & \textbf{0.947 / 0.631} & \textbf{0.943 / 0.501} & \textbf{0.952 / 0.924} & \textbf{0.948 / 0.918}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+\item \textbf{Localisation is where the graph helps.} At node level the GNN roughly doubles the AP of the best non-graph model, also on a repository it never saw (0.501 vs 0.259). At function/class level, the MLP and even the size rule come within 0.01--0.03 of it on the unseen repository, because the dominant oracle smells (Long Method, Large Class, Complex Method) are largely size-driven.
+\item \textbf{The expert set does not transfer.} 59\% of the 131 expert labels are design smells (e.g.\ Shotgun Surgery, Divergent Change, Feature Envy) with fewer than 200 positive examples in the oracle training data. On the remaining learnable entities (142, 72 positive), the GNN reaches AUC 0.81 / AP 0.79 (graph split) and 0.78 / 0.76 (repo holdout), and the size rule scores higher (0.92 / 0.89). At the validation threshold, the GNN recalls only 22--26\% of these entities. We report this as a disagreement between oracle and human labels, not as a tuned result.
+\end{itemize}
+
+\section{Corrected context-compression and refactoring results}
+The compact context renders one line per node with edges grouped by relation, and is 81\% smaller than the full CPG in the same format. Refactoring is now entity-scoped for modules of 120 lines or more: the prompt contains only the flagged top-level function/class, an outline of the rest of the module and the compressed context, and the answer is spliced back and compile-checked. Prompt tokens relative to a raw-source prompt (real Qwen2.5-Coder tokenizer, 40 test-split files) are:
+
+\begin{table}[H]
+\centering
+\caption{Prompt size relative to raw source, by file size}\label{tab:errata-tokens}
+\begin{tabularx}{\textwidth}{l Y Y Y}
+\toprule
+\textbf{Lines} & \textbf{Whole-file prompt / raw} & \textbf{Scoped prompt / raw} & \textbf{Scoped output / whole-module output}\\
+\midrule
+$<$120 & 1.93 & 1.93 (no scoping) & 1.00\\
+120--300 & 2.13 & 1.69 & 0.82\\
+300--800 & 1.74 & 1.07 & 0.39\\
+$\geq$800 & 1.37 & 0.69 & 0.31\\
+All 40 files & 1.44 & 1.12 & 0.66\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\noindent So NODUS adds tokens on small files and saves input tokens only on large files with scoping. On \path{requests/sessions.py} (921 lines) and \path{requests/utils.py} (1,156 lines), whole-file refactoring exceeds the 16k context of the local model, while scoped refactoring produced compiling patches in 46~s and 19~s. The 3.48--4.74~s latency quoted in this report applies only to the small sample files. Whether the patches preserve behaviour has not been measured yet; that is the purpose of the planned TDD loop.
+
+\section{Superseded claims}
+\begin{table}[H]
+\centering
+\caption{Claims in this report and their replacements}\label{tab:errata-claims}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm} Y}
+\toprule
+\textbf{Original claim (location)} & \textbf{Replacement}\\
+\midrule
+95.33\% ROC-AUC, 94.79\% AP, F1 0.9053, recall 0.9762 (Abstract, Summary, Ch.~6--7, 10, TC-06, AC-2) & Invalid (leaking node split). Use Table~\ref{tab:errata-results}: repo-holdout node AUC 0.943 / AP 0.501, entity AUC 0.948 / AP 0.918, entity F1 0.809.\\
+4,510 graphs, 7,072,655 nodes, 51.5\% positive & 5,288 graphs, anchor labels, 4.7--7.1\% positive.\\
+``Joern CPGs (AST/CFG/CDG)'' (Ch.~1, 4--6, TC-01) & Python-native CPG with nine relations; the Phase-4 graphs were AST-only.\\
+152-dim features, 159,937 parameters, $w_{pos}\approx 0.941$, threshold 0.5 & 154-dim, 197,475 parameters, $w_{pos}\approx 13.9$, threshold from validation ($\approx 0.88$--$0.92$ node, $\approx 0.89$ entity).\\
+65.66\% token reduction, 76.46\% nodes pruned (M4, Ch.~5--7, TC-07) & 81\% vs full CPG; vs raw source, $+$12\% overall and 0.69$\times$ on files with $\geq$800 lines (Table~\ref{tab:errata-tokens}).\\
+``Strong generalisation to unseen repositories'' (Ch.~8) & Measured only now via repo holdout; holds at node level, but expert human labels do not transfer.\\
+Training curves and confusion matrix figures (Ch.~6--7) & Phase-4 run; superseded by \path{reports/evaluation_report.md}.\\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \chapter{Proposal Action Register}
 \begin{table}[H]

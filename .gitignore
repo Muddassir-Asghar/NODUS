@@ -116,3 +116,11 @@ data/runs/*/embedded/*
 src/gnn/weights/runs/*/*
 !src/gnn/weights/runs/*/eval_results_seed*.json
 !src/gnn/weights/runs/*/train_history_seed*.json
+
+# LaTeX build leftovers
+reports/mid_eval1/*.bbl
+reports/mid_eval1/*.blg
+reports/mid_eval1/*.aux
+reports/mid_eval1/*.log
+reports/mid_eval1/*.out
+reports/mid_eval1/*.toc
