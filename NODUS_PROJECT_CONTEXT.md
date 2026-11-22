@@ -94,9 +94,11 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
      CONDITION, REACHING_DEF (iterative bit-vector reaching definitions), ARGUMENT, RECEIVER,
      CALL (resolved to same-module definitions, `self.`/`cls.`, constructors) and REF edges.
      ~3 min for the whole 4.5k-file corpus.
-   - Joern 4.0.653 (`cpg_extractor.py`, GraphSON; `graph_converter.parse_graphson`). The Phase-4
-     extractor produced **zero** Joern graphs (Joern 4 has no `--format=json`, exits 0, so the
-     GraphSON fallback never ran; and it pre-created the output directory). Fixed and verified.
+   - Joern 4.0.653 (`cpg_extractor.py` + `joern_export.sc`; `graph_converter.parse_graphson` +
+     `normalize_joern_definitions`). The Phase-4 extractor produced **zero** Joern graphs (Joern 4
+     has no `--format=json`, exits 0, so the GraphSON fallback never ran). Now batched per repository
+     (one `joern-parse` + one export script per ~15k lines), compact per-file export, Joern's Python
+     definition model normalised to the labels' one; whole corpus in 20 min (§8).
    - The checkpoint records `graph_backend` + `feature_schema`; the API uses the same pipeline
      (Phase-4 checkpoint -> frozen `src/data_prep/legacy_v1.py` featurizer). Embedder/checkpoint
      pairing is verified by SHA-256.
@@ -162,7 +164,8 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 │   │   ├── auto_oracle.py     # Radon + Pylint + Flake8 C901 + Smellcheck; --remap fixes an existing CSV; --design-only / --drop-design
 │   │   ├── design_rules.py    # rule-based design smells (Feature Envy, Data Clumps, Middle Man, Shotgun Surgery, ...), literature thresholds
 │   │   ├── python_cpg.py      # Python-native CPG (AST/CFG/CDG/REACHING_DEF/ARGUMENT/RECEIVER/CALL/REF)
-│   │   ├── cpg_extractor.py   # Joern 4.0.653 GraphSON export (fixed), parallel workers, resume
+│   │   ├── cpg_extractor.py   # Joern 4.0.653, batched joern-parse + compact export, split-on-failure, resume
+│   │   ├── joern_export.sc    # Joern script: per-file nodes/edges of a batch CPG (~20x smaller than GraphSON)
 │   │   ├── graph_converter.py # python | joern backend -> PyG (schema v2), skipped files logged
 │   │   └── legacy_v1.py       # frozen Phase-4 featurizer so the old checkpoint keeps working
 │   ├── gnn/
@@ -177,6 +180,7 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 │   │       ├── train_history.json
 │   │       ├── runs/repo_holdout/  # repo-holdout checkpoints + eval_results_seed*.json (not served)
 │   │       ├── runs/design_rules/  # experiment: graph split + design-rule labels (not served, see §8)
+│   │       ├── runs/joern/         # experiment: Joern-backend graphs, graph split (not served, see §8)
 │   │       └── phase4_legacy/ # archived Phase-4 checkpoint (node-split, containment labels)
 │   ├── api/
 │   │   ├── compression.py     # k-hop subgraph extraction + leaf pruning + YAML/JSON + compact prompt context
@@ -203,7 +207,7 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 ├── samples/                   # 7 sample modules (main.py, user_manager.py, data_processor.py, routes.py, database.py, geometry_calculator.py, matrix_aggregator.py)
 ├── samples - Copy/            # Original backups created automatically by execute_file_write / revert flow
 ├── instructions/              # instructions_phase1.md .. instructions_phase4.md
-├── tests/                     # pytest suite (92 tests, CPU only; pytest.ini limits collection to tests/)
+├── tests/                     # pytest suite (100 tests, CPU only; pytest.ini limits collection to tests/)
 ├── run_nodus / run_nodus.bat / run_nodus.sh  # One-click launchers (bind 127.0.0.1)
 ├── run_pipeline.sh            # steps 1-8: fetch, oracle, graphs, labels, embed, baselines, train, report; --run-name
 ├── run_phase4_pipeline.sh     # deprecated alias -> run_pipeline.sh
@@ -226,13 +230,14 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 | **Entity-level evaluation + repo holdout (2026-11-21)** | ✅ Complete | Metrics are now reported at node level and at **function/class (entity) level** (entity score = max node probability, threshold from val). Expert labels re-anchored to the named METHOD/TYPE_DECL (240 of 310 expert entities positive). **Graph split, entity test: AUC 0.952 ± 0.001, AP 0.924 ± 0.001, F1 0.831** (MLP 0.915 / 0.878, size rule 0.834 / 0.819). **Repo holdout (scipy test, ipython val, 3 seeds): node AUC 0.943 ± 0.003 / AP 0.501 ± 0.028 (MLP 0.794 / 0.259); entity AUC 0.948 ± 0.008 / AP 0.918 ± 0.013, F1 0.809 (MLP 0.935 / 0.917, size rule 0.915 / 0.909).** Expert entities, learnable types only (142, 72 positive): GNN AUC 0.81 / AP 0.79 graph split, 0.78 / 0.76 repo holdout; **size rule 0.917 / 0.891 beats it**. Scoped refactoring (`/refactor-smell scope=auto`) + compact CPG context: on 40 corpus files, with the graph context capped at half the rewritten code, the prompt is −1% vs raw source (whole-file +36%), 1.56x below 120 lines, 0.45x at >= 800 lines, and the expected output is 34% smaller. |
 | **Patch verification + repair (2026-11-22)** | ✅ Complete | `src/api/verification.py`: every `/refactor-smell` answer is checked for public-interface compatibility, smell delta (oracle metric rules + design rules; a renamed target counts as unresolved) and, if `NODUS_TEST_CMD` is set on the server, before/after tests in a temp copy; failures are fed back for `repair_attempts` rounds; `require_verified` turns remaining problems into 422. Benchmark on `requests` (18 GNN-flagged targets, real Qwen, ~250 unit tests): 17 accepted (1 too large), **11 verified (9 first try + 2 repaired)**, 4 still failing (3 test regressions, 1 removed public methods) that would previously have been written silently; target smell fully resolved in 4 of 9 cases; median 48 s. |
 | **Design-smell rules (2026-11-22)** | ✅ Complete, not served | `design_rules.py` with fixed literature thresholds (Lanza–Marinescu Feature Envy, Data Clumps, Middle Man, Inappropriate Intimacy, Refused Bequest, Speculative Generality, Shotgun Surgery, Parallel Inheritance): 7,288 findings on the corpus, 0 on SmellyCodeDataset. Used in verification. As training labels (`--run-name design_rules`, 3 seeds): rule-labelled test entity AP 0.918 (Data Clumps type-AP 0.66, Shotgun Surgery 0.31, Feature Envy 0.14) but **expert entity AUC 0.56 / AP 0.82 vs served 0.60 / 0.83**, design-type expert APs unchanged; so not promoted and opt-in (`run_pipeline.sh --design-labels`). |
+| **Joern backend, full corpus (2026-11-22)** | ✅ Complete, not served | Batched extraction: 5,440 files / 1.6M lines in **20 min**, 0 failures, 2.7 GB (old estimate ~30 h, 30–50 GB). 5,287 graphs (one file pysrc2cpg cannot parse), identical splits, 0 missing anchor labels; graphs 1.85x larger. 3 seeds, graph split: node test AUC 0.936 / AP 0.559, entity 0.940 / 0.907, expert entity 0.581 / 0.811 vs Python backend 0.947 / 0.631, 0.952 / 0.924, 0.604 / 0.834; MLP on Joern graphs node AP 0.195. The graph advantage does not depend on the graph builder; the Python backend stays the default (better, 35 vs 44 min per seed). |
 | **FYP-1 Mid-Term Report & Audit** | ✅ Complete | `reports/mid_eval1/main.tex` compiles cleanly to 62-page `main.pdf` with 13 figures, plus full ground-truth audit in `eval.md`. |
 
 ---
 
 ## 9. Status of the Post-Mid-Eval Audit (2026-11-20, re-run 2026-11-21)
 
-### Fixed in code (verified: 92/92 tests, full pipeline steps 1-8 on the GPU, API serving the new checkpoint)
+### Fixed in code (verified: 100/100 tests, full pipeline steps 1-8 on the GPU, API serving the new checkpoint)
 | Issue | Fix |
 | --- | --- |
 | Training corpus had 0 Joern graphs (AST fallback only, AST + sibling "CFG") | Joern export fixed; Python-native CPG with 9 semantic relations is the default backend |
@@ -257,14 +262,16 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 | Prompt bigger than raw source; YAML context | compact context (−81% vs full CPG); entity-scoped refactoring with outline + splice; context budget (half the code); 40-file corpus token benchmark by size |
 | Patch quality unmeasured; no behaviour check | `verification.py` + repair loop + `require_verified`; `evaluate_refactoring.py` benchmark (§8) |
 | No design-smell labels at all | `design_rules.py` (verification + opt-in labels); training on them tested and rejected (§8) |
-| Stale expert positive rate in manifests after relabel | `label_mapper.py` updates per-graph / per-split `pos_nodes` |
+| Stale expert positive rate in manifests after relabel | `label_mapper.py` updates per-graph / per-split `pos_nodes` and records the relabel's own counts |
+| Joern backend never run on the corpus; GraphSON 35 KB per source line; external-stub orphans; Joern's synthetic class / function-type definitions would have broken anchor labels and entity counts | batched extractor + compact export; `normalize_joern_definitions` (exact AST spans from the source); full-corpus run done (§8) |
+| A named run with `--backend joern` would have reused `data/processed` (Python graphs kept as "already present") | per-run `processed/` dir; converter refuses to mix backends |
 
 ### Still open
 1. **Expert split does not transfer, and the size rule beats the GNN there.** 59% of the 131 expert rows are design smells with < 200 training positives (Shotgun Surgery, Divergent Change, Feature Envy, ...), which the oracle hardly produces. On the learnable remainder the GNN reaches entity AUC 0.78-0.81 / AP 0.76-0.79 vs size rule 0.92 / 0.89, and at the val threshold it recalls 22-26% (toy-sized expert code scores below a threshold tuned on real repositories). Report this as oracle-vs-human label disagreement. Rule-based design labels were tried (§8) and did not help, so a fix needs human-labelled design smells in training, not tuning or more rules.
 2. **What the graph buys is localisation.** At node level the GNN is far ahead of every baseline (repo-holdout AP 0.50 vs 0.26), but at function/class level the MLP (AP 0.917) and size rule (0.909) are within 0.01 of it on an unseen repository. Claim the GNN for statement-level localisation, not for "is this function smelly".
 3. **Token cost on small files:** below ~120 lines (no scoping) the prompt is about 1.9x the raw-source prompt; with the context budget the prompt is 1.56x raw below 120 lines, breaks even overall and is 0.45x at >= 800 lines. Patch quality is now measured (§8): 11 of 17 verified, but the model is conservative (target smell fully removed in 4 of 9) and the test run is a subprocess in a temp copy, not a Docker sandbox.
 4. `main.tex` narrative still describes Phase-4 graphs as "Joern CPGs (AST/CFG/CDG)" and uses Phase-4 numbers. Correcting that is your call; the final thesis must use the §8 re-run numbers.
-5. 152 Python-2 files are skipped (logged in `data/processed/manifest.json -> skipped`); kept out on purpose, because Radon/Pylint/Flake8 cannot parse them and their labels would be PySmell-only (122 are pysmell@ansible). Joern full-corpus extraction (`--backend joern`) was not run: measured ~60 s per file per worker, i.e. ~30 h CPU with 3 workers (3 GB heap each on 16 GB RAM) plus 30–50 GB temporary disk.
+5. 152 Python-2 files are skipped (logged in `data/processed/manifest.json -> skipped`); kept out on purpose, because Radon/Pylint/Flake8 cannot parse them and their labels would be PySmell-only (122 are pysmell@ansible). Joern full-corpus extraction is done (§8; 20 min with the batched extractor). Joern parses Python 2, but those files are skipped there too, so both backends use the same file set.
 6. Frontend (`src/api/static/`) unchanged: presets with hand-written refactorings, hard-coded 0.92/0.05 probabilities, smell names inferred from node labels. Wire it to `findings`, `flagged_smelly_nodes[].smell_probability`, `detector` and `warnings`.
 
 ---

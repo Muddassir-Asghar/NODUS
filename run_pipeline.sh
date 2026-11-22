@@ -16,10 +16,11 @@
 #   ./run_pipeline.sh --from 7 --seeds "42 43 44"  # training + report later
 #   ./run_pipeline.sh --from 4 --to 7 --run-name repo_holdout --split-mode repo \
 #        --test-repos scipy --val-repos ipython --seeds "42 43 44"
+#   ./run_pipeline.sh --from 3 --to 7 --backend joern --run-name joern --seeds "42 43 44"
 #
-# --run-name NAME keeps an experiment apart from the served model: labels, embeddings,
-# weights and baseline tables go to data/runs/NAME/, src/gnn/weights/runs/NAME/ and
-# reports/runs/NAME/; best_model.pth and reports/ are left untouched (step 8 is skipped).
+# --run-name NAME keeps an experiment apart from the served model: graphs (if built in step 3),
+# labels, embeddings, weights and baselines go to data/runs/NAME/, src/gnn/weights/runs/NAME/
+# and reports/runs/NAME/; best_model.pth and reports/ are left untouched (step 8 is skipped).
 # --design-labels adds the rule-based design smells (src/data_prep/design_rules.py) in step 2;
 # off by default (no expert-split gain, see README_RUN.md), and step 2 then removes them.
 #
@@ -35,7 +36,8 @@ ORACLE_MODE="remap"
 SPLIT_MODE="graph"
 TEST_REPOS=""; VAL_REPOS=""
 SEEDS="42"
-JOERN_WORKERS=2
+JOERN_WORKERS=4
+JOERN_HEAP=2500M
 EXTRA_TRAIN_ARGS=""
 RUN_NAME=""
 DESIGN_LABELS=0
@@ -51,10 +53,11 @@ while [[ $# -gt 0 ]]; do
     --val-repos) VAL_REPOS="$2"; shift 2 ;;
     --seeds) SEEDS="$2"; shift 2 ;;
     --joern-workers) JOERN_WORKERS="$2"; shift 2 ;;
+    --joern-heap) JOERN_HEAP="$2"; shift 2 ;;
     --train-args) EXTRA_TRAIN_ARGS="$2"; shift 2 ;;
     --run-name) RUN_NAME="$2"; shift 2 ;;
     --design-labels) DESIGN_LABELS=1; shift ;;
-    -h|--help) sed -n 2,29p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,30p "$0"; exit 0 ;;
     *) echo "Unknown option $1"; exit 2 ;;
   esac
 done
@@ -64,14 +67,18 @@ cd "$ROOT"
 [[ -f venv/bin/activate ]] && source venv/bin/activate
 PY="$(command -v python3 || command -v python)"
 WEIGHTS=src/gnn/weights
-LABELED=data/labeled; EMBEDDED=data/embedded; REPORTS=reports
+PROCESSED=data/processed; LABELED=data/labeled; EMBEDDED=data/embedded; REPORTS=reports
 SERVED_WEIGHTS=$WEIGHTS
 if [[ -n "$RUN_NAME" ]]; then
   [[ "$RUN_NAME" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad --run-name"; exit 2; }
   LABELED=data/runs/$RUN_NAME/labeled; EMBEDDED=data/runs/$RUN_NAME/embedded
   WEIGHTS=src/gnn/weights/runs/$RUN_NAME; REPORTS=reports/runs/$RUN_NAME
+  # a run that builds its own graphs (step 3) or already has them keeps them apart from data/processed
+  if [[ ( $FROM -le 3 && $TO -ge 3 ) || -f data/runs/$RUN_NAME/processed/manifest.json ]]; then
+    PROCESSED=data/runs/$RUN_NAME/processed
+  fi
   mkdir -p "$LABELED" "$EMBEDDED" "$WEIGHTS" "$REPORTS"
-  echo "Run '$RUN_NAME': $LABELED, $EMBEDDED, $WEIGHTS, $REPORTS"
+  echo "Run '$RUN_NAME': $PROCESSED, $LABELED, $EMBEDDED, $WEIGHTS, $REPORTS"
 fi
 step() { [[ $1 -ge $FROM && $1 -le $TO ]]; }
 log() { echo -e "\n\033[1;36m[$(date '+%H:%M:%S')] STEP $1: $2\033[0m"; }
@@ -116,14 +123,15 @@ if step 3; then
   archive_legacy
   if [[ "$BACKEND" == "joern" ]]; then
     export PATH="$HOME/bin/joern/joern-cli:$PATH"
-    "$PY" src/data_prep/cpg_extractor.py --workers "$JOERN_WORKERS"
+    # batched Joern CPGs, compact per-file export (resumable); staging on the Linux filesystem
+    "$PY" src/data_prep/cpg_extractor.py --workers "$JOERN_WORKERS" --heap "$JOERN_HEAP" --tmp-dir "${TMPDIR:-/tmp}"
   fi
-  "$PY" src/data_prep/graph_converter.py --backend "$BACKEND"
+  "$PY" src/data_prep/graph_converter.py --backend "$BACKEND" --processed-dir "$PROCESSED"
 fi
 
 if step 4; then
   log 4 "label projection + $SPLIT_MODE split"
-  ARGS=(--split-mode "$SPLIT_MODE" --out-dir "$LABELED")
+  ARGS=(--split-mode "$SPLIT_MODE" --processed-dir "$PROCESSED" --out-dir "$LABELED")
   [[ -n "$TEST_REPOS" ]] && ARGS+=(--test-repos $TEST_REPOS)
   [[ -n "$VAL_REPOS" ]] && ARGS+=(--val-repos $VAL_REPOS)
   ls -d data/raw/pysmell@* >/dev/null 2>&1 && ARGS+=(--use-pysmell)

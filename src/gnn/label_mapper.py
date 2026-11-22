@@ -592,12 +592,15 @@ class LabelMapper:
                       "unresolved", "anchor_missing"):
                 stats[k] += st.get(k, 0)
         logger.info(f"Relabelled {stats['graphs']} graphs of {list(splits)} in {graph_dir}: {dict(stats)}")
-        self._update_manifest(Path(graph_dir) / "manifest.json", pos_by_file, splits)
+        self._update_manifest(Path(graph_dir) / "manifest.json", pos_by_file, splits, stats)
         return stats
 
     @staticmethod
-    def _update_manifest(path: Path, pos_by_file: Dict[str, int], splits: Sequence[str]) -> None:
-        """Keeps manifest.json (per-graph and per-split positive counts) in step with relabelled graphs."""
+    def _update_manifest(path: Path, pos_by_file: Dict[str, int], splits: Sequence[str],
+                         stats: Optional[Counter] = None) -> None:
+        """Keeps manifest.json (per-graph and per-split positive counts) in step with relabelled
+        graphs. ``totals`` stays the record of the full labelling run; the relabel's own counts
+        (e.g. anchor_missing of the relabelled splits) are logged under ``relabelled``."""
         if not path.exists() or not pos_by_file:
             return
         m = json.loads(path.read_text(encoding="utf-8"))
@@ -607,7 +610,8 @@ class LabelMapper:
         for s in splits:
             if s in m.get("splits", {}):
                 m["splits"][s]["pos_nodes"] = sum(g.get("pos_nodes", 0) for g in m["graphs"] if g.get("split") == s)
-        m.setdefault("relabelled", []).append({"splits": list(splits), "graphs": len(pos_by_file)})
+        m.setdefault("relabelled", []).append({"splits": list(splits), "graphs": len(pos_by_file),
+                                               **({"stats": dict(stats)} if stats else {})})
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(m, indent=2), encoding="utf-8")
         os.replace(tmp, path)

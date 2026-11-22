@@ -1058,7 +1058,7 @@ After the mid-term submission, the team audited the full pipeline against its ow
 
 \section{Corrected setup}
 \begin{itemize}[leftmargin=*]
-\item \textbf{Graphs:} a Python-native CPG builder with nine relations (AST, CFG, CDG, REACHING\_DEF, ARGUMENT, CALL, REF, RECEIVER, CONDITION). The Joern export was also fixed, but Joern was not run on the full corpus. The corpus has 5,288 graphs (tests, migrations and 152 Python-2 files excluded).
+\item \textbf{Graphs:} a Python-native CPG builder with nine relations (AST, CFG, CDG, REACHING\_DEF, ARGUMENT, CALL, REF, RECEIVER, CONDITION). Joern was also run on the full corpus as a second backend (see ``Joern backend'' below). The corpus has 5,288 graphs (tests, migrations and 152 Python-2 files excluded).
 \item \textbf{Labels:} the full oracle re-run gives 92,598 findings in 34 smell types. Anchor labelling marks only the METHOD/TYPE\_DECL node for function/class smells, and only the affected statements for statement smells. The positive rate is 6.7\% on train and 4.7\% on test.
 \item \textbf{Splits:} by file (\emph{graph split}), and additionally by repository (\emph{repo holdout}: SciPy, including its PySmell releases, as test and IPython as validation). The 14 hand-labelled SmellyCodeDataset files form a separate \emph{expert} test set. Model selection and the threshold use validation only; test and expert sets are scored once.
 \item \textbf{Model:} NodusGNN (3$\times$GATv2 plus a smell-type head), 154-dimensional features, 197,475 parameters, bf16 mixed precision, about 23~s/epoch, 1.28~GiB peak VRAM, 3 seeds. The class weight is recomputed from the anchor labels ($w_{pos}\approx 13.9$).
@@ -1118,6 +1118,8 @@ All 40 files & 1.36 & 0.99 & 0.66\\
 
 \textbf{Design-smell rules.} Because the oracle tools hardly report design smells, rule-based detectors with fixed thresholds from the literature were added (Feature Envy after Lanza and Marinescu, Data Clumps, Middle Man, Inappropriate Intimacy, Refused Bequest, Speculative Generality, Shotgun Surgery, Parallel Inheritance; 7,288 findings on the corpus). Trained as additional labels (3 seeds, graph split), the GNN learns the rules on rule-labelled test data, but on the expert files its entity AUC is 0.56 against 0.60 for the model trained without them, so these labels are not used for the served model. The rules are used in patch verification instead. Closing the expert gap needs human-labelled design smells.
 
+\textbf{Joern backend.} The Joern extractor now parses each repository in batches and exports only each file's own nodes and relations. The whole corpus (5,440 files, 1.6 million lines) takes 20~minutes, with no failures. Joern's Python front end models definitions differently: it adds an empty type declaration for every function, synthetic \texttt{<meta>} and \texttt{<body>} definitions for every class, and stub methods without a source position. These are mapped onto the definition model the labels use, so every anchor label is found on the Joern graphs. Over 3 seeds on the same splits, NodusGNN reaches node-level test AUC 0.936 / AP 0.559 and function/class-level 0.940 / 0.907, against 0.947 / 0.631 and 0.952 / 0.924 with the Python-native graphs; an MLP on the Joern graphs reaches node-level AP 0.195. The advantage of the graph model therefore does not depend on the graph builder. The Python-native backend remains the default because it is slightly better and faster.
+
 \section{Superseded claims}
 \begin{table}[H]
 \centering
@@ -1128,7 +1130,7 @@ All 40 files & 1.36 & 0.99 & 0.66\\
 \midrule
 95.33\% ROC-AUC, 94.79\% AP, F1 0.9053, recall 0.9762 (Abstract, Summary, Ch.~6--7, 10, TC-06, AC-2) & Invalid (leaking node split). Use Table~\ref{tab:errata-results}: repo-holdout node AUC 0.943 / AP 0.501, entity AUC 0.948 / AP 0.918, entity F1 0.809.\\
 4,510 graphs, 7,072,655 nodes, 51.5\% positive & 5,288 graphs, anchor labels, 4.7--7.1\% positive.\\
-``Joern CPGs (AST/CFG/CDG)'' (Ch.~1, 4--6, TC-01) & Python-native CPG with nine relations; the Phase-4 graphs were AST-only.\\
+``Joern CPGs (AST/CFG/CDG)'' (Ch.~1, 4--6, TC-01) & Python-native CPG with nine relations; the Phase-4 graphs were AST-only. Joern CPGs now exist for the whole corpus as a second backend (node test AP 0.56 vs 0.63).\\
 152-dim features, 159,937 parameters, $w_{pos}\approx 0.941$, threshold 0.5 & 154-dim, 197,475 parameters, $w_{pos}\approx 13.9$, threshold from validation ($\approx 0.88$--$0.92$ node, $\approx 0.89$ entity).\\
 65.66\% token reduction, 76.46\% nodes pruned (M4, Ch.~5--7, TC-07) & 90--95\% vs full CPG; vs raw source, $-$1\% overall, 1.56$\times$ on files under 120 lines and 0.45$\times$ on files with $\geq$800 lines (Table~\ref{tab:errata-tokens}).\\
 ``Strong generalisation to unseen repositories'' (Ch.~8) & Measured only now via repo holdout; holds at node level, but expert human labels do not transfer.\\

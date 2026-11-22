@@ -67,7 +67,7 @@ Writes are atomic; the pristine original is backed up once.
 | --- | --- | --- |
 | 1 fetch | clone repos, write `data/raw/repos.lock.json` | `fetch_repo.py --from-lock` reproduces the exact corpus; `--pysmell-subjects all` checks out PySmell's subjects at their release tags |
 | 2 oracle | `auto_oracle.py --remap` (seconds) or `--oracle full` (re-run tools, ~1-2 h) | chunked parallel tool runs, per-repo cache in `data/labels/.oracle_cache/` (`--no-resume` to ignore); canonical taxonomy in `src/common/smells.py`; hygiene findings never become positives; `--design-labels` also adds the rule-based design smells (`src/data_prep/design_rules.py`), otherwise step 2 removes them |
-| 3 graphs | `graph_converter.py --backend python --workers N` (default) or `--backend joern` | both emit the schema in `src/common/cpg_schema.py`; do not mix backends; tests/migrations skipped unless `--include-tests` |
+| 3 graphs | `graph_converter.py --backend python --workers N` (default) or `--backend joern` | both emit the schema in `src/common/cpg_schema.py`; the converter refuses to add graphs to a directory of the other backend; tests/migrations skipped unless `--include-tests`; Joern: see below |
 | 4 labels | `label_mapper.py --split-mode graph` (default) or `repo --test-repos scipy` | anchor labels by default (`--label-mode containment` for the old projection); train/val/test by file or repository; SmellyCodeDataset = expert test split; logs why label files match no graph |
 | 5 embed | TF-IDF/SVD fit on training files only | |
 | 6 baselines | prior, type prior, size rule, logistic regression, MLP | `reports/baselines.md` |
@@ -80,6 +80,42 @@ its own embedder until a new `best_model.pth` exists.
 
 All tools share one path convention (`src/common/corpus.py`): a label or graph is keyed by its
 path relative to `data/raw`, lower-cased for matching.
+
+### Joern backend
+
+```bash
+./run_pipeline.sh --from 3 --to 7 --backend joern --run-name joern --seeds "42 43 44"
+```
+
+`cpg_extractor.py` groups the files of each repository into batches (`--batch-lines 15000`),
+runs one `joern-parse` per batch (pysrc2cpg + control-flow + data-flow layers) and one
+`joern --script src/data_prep/joern_export.sc`, which writes each file's own nodes and the
+relations between them to `data/cpg_json/<repo>/<slug>/export.json` (about 20x smaller than
+`joern-export --format=graphson`). A failing batch is split in half and retried; the run resumes
+where it stopped. `graph_converter.py --backend joern` then maps Joern's Python definition model
+onto the one the labels use (`normalize_joern_definitions`: one METHOD per function, one
+TYPE_DECL per class spanning its body; synthetic `<meta>` / `<fakeNew>` / `<metaClassAdapter>`
+definitions, function-type TYPE_DECLs and unpositioned stubs removed; decorated definitions start
+at their first decorator). On requests, tornado, BeautifulSoup4, PySmell and SmellyCodeDataset
+all 2,093 definitions get the same start line as with the Python backend. Joern also parses
+Python-2 files; they are skipped, as with the Python backend, and a file the Joern frontend cannot
+parse (only its FILE node is exported) is skipped too. Resources: 4 workers x 2.5 GB heap
+(`--joern-workers`, `--joern-heap`), staging in `$TMPDIR` on the Linux filesystem.
+
+Full corpus (2026-11-22): 5,440 files / 1.6M lines extracted in **20 min**, 0 failures, 2.7 GB of
+exports; 5,287 graphs (the Python backend's 5,288 minus `pysmell@nltk/nltk/app/wordnet_app.py`, which
+pysrc2cpg cannot parse); identical splits; every anchor label found (`anchor_missing` 0).
+Joern graphs have 1.85x more nodes (median) than the Python-native ones.
+
+| Graph split, 3 seeds | Node test AUC / AP | Entity test AUC / AP | Expert entity AUC / AP | min / seed |
+| --- | --- | --- | --- | --- |
+| NodusGNN, **Python backend** (served) | **0.947 / 0.631** | **0.952 / 0.924** | **0.604 / 0.834** | 35 |
+| NodusGNN, Joern backend | 0.936 / 0.559 | 0.940 / 0.907 | 0.581 / 0.811 | 44 |
+| MLP on Joern graphs | 0.742 / 0.195 | 0.894 / 0.859 | 0.469 / 0.786 | - |
+
+The graph's advantage over the non-graph baselines holds on Joern's CPG as well, so it does not
+depend on our own graph builder; the Python-native backend is slightly better and faster and stays the
+default. Tables: `reports/runs/joern/`, `src/gnn/weights/runs/joern/`.
 
 ### Isolated experiment runs
 

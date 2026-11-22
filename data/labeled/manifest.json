@@ -47708,6 +47708,22 @@
         "expert"
       ],
       "graphs": 14
+    },
+    {
+      "splits": [
+        "expert"
+      ],
+      "graphs": 14,
+      "stats": {
+        "graphs": 14,
+        "num_nodes": 4382,
+        "pos_nodes": 240,
+        "expert_labels": 260,
+        "line_labels": 0,
+        "name_labels": 0,
+        "unresolved": 0,
+        "anchor_missing": 0
+      }
     }
   ]
 }

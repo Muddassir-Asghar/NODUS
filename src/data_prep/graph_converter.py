@@ -31,7 +31,7 @@ import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Any, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import networkx as nx
 import torch
@@ -123,12 +123,15 @@ def parse_graphson(data: Any) -> nx.DiGraph:
             end = int(end) if end not in (None, "", []) else None
         except (TypeError, ValueError):
             end = None
+        # Joern uses -1 / 0 for "no position" (synthetic nodes): inherit from the AST parent below
+        line = line if line is not None and line >= 1 else None
+        end = end if end is not None and line is not None and end >= line else None
         code = get("CODE", "") or ""
         if isinstance(code, list):
             code = " ".join(map(str, code))
         name = get("NAME", "") or ""
         G.add_node(nid, label=canonical_node_label(label), code=str(code)[:400],
-                   name=str(name)[:80], line_number=line, end_line=end)
+                   name=str(name)[:80], line_number=line, end_line=end, positioned=line is not None)
 
     for e in edges:
         u, w = str(_gs(e.get("outV", e.get("out")))), str(_gs(e.get("inV", e.get("in"))))
@@ -153,12 +156,116 @@ def parse_graphson(data: Any) -> nx.DiGraph:
     return G
 
 
+def def_spans(source: str) -> Optional[Dict[str, List[int]]]:
+    """{def/class keyword line: [start, end]} for every function and class, with the span the
+    Python backend and the label mapper use (start = first decorator, end = ``end_lineno``).
+    None if the source is not valid Python 3 (the Python backend skips such files; so does the
+    Joern import)."""
+    import ast
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    out: Dict[str, List[int]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            start = min([node.lineno] + [d.lineno for d in node.decorator_list])
+            out[str(node.lineno)] = [start, int(node.end_lineno or node.lineno)]
+    return out
+
+
+def normalize_joern_definitions(G: nx.DiGraph, spans: Optional[Dict[str, List[int]]] = None) -> nx.DiGraph:
+    """
+    Maps Joern's Python definition model (pysrc2cpg) onto the one the Python backend and the
+    labels use: one METHOD per function, one TYPE_DECL per class spanning the class body.
+
+    pysrc2cpg additionally emits, per function, an empty TYPE_DECL of the same name and line
+    (the function object's type); per class, a synthetic ``X<meta>`` TYPE_DECL holding
+    ``<metaClassCallHandler>``, ``<fakeNew>`` and ``f<metaClassAdapter>`` definitions, and a
+    ``<body>`` METHOD (+ TYPE_DECL) that holds the class body while the class TYPE_DECL itself
+    spans one line. Left in, a class smell would mark five definition nodes and every function
+    would be counted as two entities. Here: the ``<meta>`` subtrees and the function-type /
+    ``<body>`` TYPE_DECLs are removed, each ``<body>`` METHOD is folded into its class
+    (children re-attached, class end line extended), and ``<lambdaN>`` becomes ``<lambda>``.
+    Definitions without a source position of their own (stubs Joern synthesises, e.g. a
+    default ``__init__`` or a stand-in for an imported name) are removed with their subtree.
+    Finally every definition gets the source span of the Python AST (``spans``, from
+    ``def_spans``: decorators included, ``end_lineno`` as end), which the anchor labels match
+    exactly; without spans, it ends at the last line of its own subtree.
+    """
+    parent: dict = {}
+    children: dict = {}
+    for u, v, d in G.edges(data=True):
+        if "AST" in edge_relations(d):
+            parent[v] = u
+            children.setdefault(u, []).append(v)
+
+    def subtree(n):
+        out, stack = [], [n]
+        while stack:
+            x = stack.pop()
+            out.append(x)
+            stack.extend(children.get(x, ()))
+        return out
+
+    drop = set()
+    for n, a in G.nodes(data=True):
+        if a["label"] == "TYPE_DECL" and str(a["name"]).endswith("<meta>"):
+            drop.update(subtree(n))
+        elif a["label"] in ("METHOD", "TYPE_DECL") and not a.get("positioned", True) \
+                and a["name"] not in ("<module>", "<body>"):
+            drop.update(subtree(n))
+    for n, a in G.nodes(data=True):
+        if n in drop or a["label"] != "TYPE_DECL" or any(c not in drop for c in children.get(n, ())):
+            continue
+        name = str(a["name"])
+        siblings = children.get(parent.get(n), ())
+        if name == "<body>" or name.startswith("<lambda") or any(
+                G.nodes[s]["label"] == "METHOD" and G.nodes[s]["name"] == name
+                and G.nodes[s]["line_number"] == a["line_number"] for s in siblings):
+            drop.add(n)
+    for n, a in list(G.nodes(data=True)):
+        if n in drop or a["label"] != "METHOD":
+            continue
+        name = str(a["name"])
+        if name.startswith("<lambda"):
+            a["name"] = "<lambda>"
+        elif name == "<body>" and parent.get(n) in G and G.nodes[parent[n]]["label"] == "TYPE_DECL":
+            cls = G.nodes[parent[n]]
+            cls["end_line"] = max(int(cls.get("end_line") or 0), int(a.get("end_line") or 0))
+            for c in children.get(n, ()):
+                add_cpg_edge(G, parent[n], c, "AST")
+            drop.add(n)
+    G.remove_nodes_from(drop)
+
+    # pysrc2cpg's LINE_NUMBER_END of a definition reaches the line of the next definition,
+    # which would put that definition's first-line nodes into this entity: use the last line
+    # of the definition's own subtree instead.
+    children = {}
+    for u, v, d in G.edges(data=True):
+        if "AST" in edge_relations(d):
+            children.setdefault(u, []).append(v)
+    for n, a in G.nodes(data=True):
+        if a["label"] in ("METHOD", "TYPE_DECL") and a["name"] != "<module>":
+            last = max(G.nodes[x]["line_number"] or 0 for x in subtree(n))
+            a["end_line"] = max(int(a["line_number"] or 1), last)
+            if spans and str(a["line_number"]) in spans:
+                a["line_number"], a["end_line"] = (int(v) for v in spans[str(a["line_number"])])
+    for _, a in G.nodes(data=True):
+        a.pop("positioned", None)
+    return G
+
+
 def load_joern_target(target_dir: Path) -> Tuple[nx.DiGraph, Optional[str]]:
     """Loads one cpg_extractor output directory -> (graph, source path relative to data/raw)."""
     meta_path = target_dir / META_FILE
-    source_rel = None
+    source_rel, spans = None, None
     if meta_path.exists():
-        source_rel = json.loads(meta_path.read_text(encoding="utf-8")).get("source")
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        source_rel, spans = meta.get("source"), meta.get("def_spans")
+    if spans is None and source_rel and (PROJECT_ROOT / "data" / "raw" / source_rel).is_file():
+        spans = def_spans(
+            (PROJECT_ROOT / "data" / "raw" / source_rel).read_text(encoding="utf-8", errors="replace"))
     G = nx.DiGraph()
     for f in sorted(target_dir.rglob("*")):
         if f.is_file() and f.name != META_FILE and f.stat().st_size > 0:
@@ -168,7 +275,10 @@ def load_joern_target(target_dir: Path) -> Tuple[nx.DiGraph, Optional[str]]:
                 except json.JSONDecodeError:
                     continue
             G = nx.compose(G, parse_graphson(data))
-    return G, source_rel
+    if not any(a.get("label") == "METHOD" and a.get("name") == "<module>" for _, a in G.nodes(data=True)):
+        # pysrc2cpg failed on the file but still emitted its FILE node (seen once in the corpus)
+        raise ValueError("Joern frontend produced no code for this file (parse failure)")
+    return normalize_joern_definitions(G, spans), source_rel
 
 
 # ---------------------------------------------------------------------------
@@ -205,6 +315,32 @@ def _convert_python_file(job: Tuple[str, str, str, Optional[int]]) -> Tuple[str,
         os.replace(tmp, out_pt)                     # never leave a truncated .pt behind
         return "ok", rel, _graph_entry(out_pt.stem, rel, out_pt, data, "python")
     except (SyntaxError, ValueError, RecursionError, MemoryError, OSError) as e:
+        return "skip", rel, f"{type(e).__name__}: {e}"[:300]
+
+
+def _require_python3(target_dir: Path) -> None:
+    """Same file set as the Python backend: Joern also parses Python-2 sources, but the oracle
+    cannot label them (README_RUN.md), so they are skipped here too."""
+    meta = json.loads((target_dir / META_FILE).read_text(encoding="utf-8"))
+    if meta.get("python3_parsable") is False:
+        raise SyntaxError("not valid Python 3 (skipped, as by the Python backend)")
+
+
+def _convert_joern_target(job: Tuple[str, str, str, Optional[int]]) -> Tuple[str, str, Any]:
+    """Worker (separate process): import + save one Joern export directory."""
+    rel, target_str, out_str, _ = job
+    out_pt = Path(out_str)
+    try:
+        _require_python3(Path(target_str))
+        G, _ = load_joern_target(Path(target_str))
+        data = CPGGraphConverter.convert_to_pyg_data(G, out_pt.stem, rel, "joern")
+        if data is None:
+            raise ValueError("empty graph")
+        tmp = out_pt.with_suffix(".pt.tmp")
+        torch.save(data, tmp)
+        os.replace(tmp, out_pt)
+        return "ok", rel, _graph_entry(out_pt.stem, rel, out_pt, data, "joern")
+    except (SyntaxError, ValueError, RecursionError, MemoryError, OSError, json.JSONDecodeError) as e:
         return "skip", rel, f"{type(e).__name__}: {e}"[:300]
 
 
@@ -302,6 +438,16 @@ class CPGGraphConverter:
     def process_all(self, cpg_json_dir: Path, processed_dir: Path,
                     max_graphs: Optional[int] = None, overwrite: bool = False) -> dict:
         processed_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = processed_dir / "manifest.json"
+        if manifest_path.exists() and not overwrite:
+            try:
+                old_backend = json.loads(manifest_path.read_text(encoding="utf-8")).get("backend")
+            except (json.JSONDecodeError, AttributeError):
+                old_backend = None
+            if old_backend and old_backend != self.backend:
+                # existing .pt files would be kept as "already present": a silent mix of backends
+                raise SystemExit(f"{processed_dir} holds '{old_backend}' graphs; use another --processed-dir "
+                                 f"(run_pipeline.sh --run-name) or --overwrite for the '{self.backend}' backend.")
         stats: Counter = Counter()
         graphs: List[dict] = []
         skipped: List[dict] = []
@@ -316,7 +462,7 @@ class CPGGraphConverter:
             if out_pt.exists() and not overwrite:
                 stats["already_present"] += 1
                 continue
-            if self.backend == "python" and self.workers > 1:
+            if self.workers > 1:
                 pending.append((rel, str(payload), str(out_pt), self.max_file_kb))
                 continue
             try:
@@ -329,6 +475,7 @@ class CPGGraphConverter:
                     source = py.read_text(encoding="utf-8", errors="replace")
                     G = build_python_cpg(source, py.name)
                 else:
+                    _require_python3(payload)
                     G, _ = load_joern_target(payload)
                 data = self.convert_to_pyg_data(G, gid, rel, self.backend)
                 if data is None:
@@ -352,11 +499,15 @@ class CPGGraphConverter:
         if pending:
             logger.info(f"Building {len(pending)} graphs with {self.workers} worker processes ...")
             ctx = multiprocessing.get_context("spawn")      # torch + fork is unsafe
+            worker = _convert_python_file if self.backend == "python" else _convert_joern_target
+            targets = {job[0]: job[1] for job in pending}
             with ProcessPoolExecutor(max_workers=self.workers, mp_context=ctx) as pool:
-                for status, rel, payload in pool.map(_convert_python_file, pending, chunksize=8):
+                for status, rel, payload in pool.map(worker, pending, chunksize=8):
                     if status == "ok":
                         graphs.append(payload)
                         stats["converted"] += 1
+                        if self.backend == "joern" and self.stream_cleanup:
+                            shutil.rmtree(targets[rel], ignore_errors=True)
                         if stats["converted"] % 500 == 0:
                             logger.info(f"Converted {stats['converted']} graphs ...")
                     else:
@@ -392,14 +543,17 @@ def main() -> None:
     p.add_argument("--max-graphs", type=int, default=None)
     p.add_argument("--max-file-kb", type=int, default=None, help="skip source files larger than this")
     p.add_argument("--overwrite", action="store_true", help="rebuild graphs that already exist")
-    p.add_argument("--keep-json", action="store_true", help="joern backend: keep exports after conversion")
+    p.add_argument("--delete-json", action="store_true",
+                   help="joern backend: delete each export after conversion (default: keep, so graphs can be "
+                        "rebuilt without re-running Joern)")
+    p.add_argument("--keep-json", action="store_true", help=argparse.SUPPRESS)   # old flag; keeping is the default
     p.add_argument("--include-tests", action="store_true",
                    help="also build graphs for test / migration files (needed by label_mapper --keep-tests)")
     p.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2),
                    help="python backend: parallel worker processes")
     args = p.parse_args()
 
-    conv = CPGGraphConverter(raw_dir=Path(args.raw_dir).resolve(), stream_cleanup=not args.keep_json,
+    conv = CPGGraphConverter(raw_dir=Path(args.raw_dir).resolve(), stream_cleanup=args.delete_json,
                              backend=args.backend, max_file_kb=args.max_file_kb,
                              include_tests=args.include_tests, workers=args.workers)
     stats = conv.process_all(Path(args.cpg_dir).resolve(), Path(args.processed_dir).resolve(),

@@ -1,0 +1,510 @@
+{
+  "seed": 44,
+  "best_epoch": 65,
+  "epochs_run": 85,
+  "train_minutes": 46.088090070088704,
+  "peak_vram_gib": 3.258213996887207,
+  "oom_events": 0,
+  "selection_metric": "ap",
+  "threshold_from_val": 0.859663724899292,
+  "entity_threshold_from_val": 0.9252299070358276,
+  "learnable_min_support": 200,
+  "learnable_types": [
+    "Large Class",
+    "Long Method",
+    "Complex Method",
+    "Long Parameter List",
+    "Low Cohesion",
+    "Message Chains",
+    "Duplicate Code",
+    "Dead Code",
+    "Lazy Class",
+    "Data Class",
+    "Temporary Field",
+    "Deep Inheritance",
+    "Switch Statements",
+    "Complex Conditional",
+    "Global State",
+    "Long Lambda Function",
+    "Complex Container Comprehension",
+    "Long Ternary Conditional Expression",
+    "Multiply Nested Container",
+    "Long Message Chain"
+  ],
+  "graph_backend": "joern",
+  "split_info": {
+    "split_mode": "graph",
+    "val_ratio": 0.15,
+    "test_ratio": 0.15,
+    "test_repos": [],
+    "val_repos": [],
+    "seed": 42,
+    "splits": {
+      "val": {
+        "graphs": 753,
+        "nodes": 882723,
+        "pos_nodes": 67334
+      },
+      "train": {
+        "graphs": 3696,
+        "nodes": 4692210,
+        "pos_nodes": 303328
+      },
+      "test": {
+        "graphs": 824,
+        "nodes": 976906,
+        "pos_nodes": 46312
+      },
+      "expert": {
+        "graphs": 14,
+        "nodes": 8420,
+        "pos_nodes": 240
+      }
+    }
+  },
+  "val": {
+    "n": 882723.0,
+    "pos": 67334.0,
+    "threshold": 0.859663724899292,
+    "precision": 0.6603162617799526,
+    "recall": 0.675349749012386,
+    "f1": 0.6677484012599026,
+    "tp": 45474,
+    "fp": 23393,
+    "fn": 21860,
+    "tn": 791996,
+    "roc_auc": 0.938778189996157,
+    "ap": 0.7365933248719287,
+    "best_f1": 0.6677484012599026,
+    "best_threshold": 0.859663724899292,
+    "loss": 0.8948468420815735,
+    "types": {
+      "macro_ap": 0.4993637081406232,
+      "per_type": {
+        "Large Class": {
+          "ap": 0.886333744490884,
+          "support": 194
+        },
+        "Long Method": {
+          "ap": 0.9969468926484688,
+          "support": 1480
+        },
+        "Complex Method": {
+          "ap": 0.7734133587517924,
+          "support": 422
+        },
+        "Long Parameter List": {
+          "ap": 0.9049598706523567,
+          "support": 715
+        },
+        "Feature Envy": {
+          "ap": 0.0680495869985757,
+          "support": 8
+        },
+        "Inappropriate Intimacy": {
+          "ap": 0.11506628122699088,
+          "support": 28
+        },
+        "Low Cohesion": {
+          "ap": 0.5114620207261177,
+          "support": 73
+        },
+        "Message Chains": {
+          "ap": 0.770916915447874,
+          "support": 5393
+        },
+        "Middle Man": {
+          "ap": 0.0013605442176870747,
+          "support": 1
+        },
+        "Duplicate Code": {
+          "ap": 0.8671484363803479,
+          "support": 1995
+        },
+        "Dead Code": {
+          "ap": 0.035817313496154156,
+          "support": 57
+        },
+        "Lazy Class": {
+          "ap": 0.6208475659774607,
+          "support": 338
+        },
+        "Data Class": {
+          "ap": 0.26180333174652076,
+          "support": 114
+        },
+        "Temporary Field": {
+          "ap": 0.7211007750760103,
+          "support": 167
+        },
+        "Deep Inheritance": {
+          "ap": 0.33088923869243864,
+          "support": 164
+        },
+        "Switch Statements": {
+          "ap": 0.9262501139162801,
+          "support": 6273
+        },
+        "Shotgun Surgery": {
+          "ap": 0.035947440295773236,
+          "support": 2
+        },
+        "Complex Conditional": {
+          "ap": 0.8133004437611308,
+          "support": 13856
+        },
+        "Global State": {
+          "ap": 0.9977559662536355,
+          "support": 26478
+        },
+        "Long Lambda Function": {
+          "ap": 0.6294318147412015,
+          "support": 2050
+        },
+        "Complex Container Comprehension": {
+          "ap": 0.724552269407791,
+          "support": 8344
+        },
+        "Long Ternary Conditional Expression": {
+          "ap": 0.05423104084063139,
+          "support": 1121
+        },
+        "Multiply Nested Container": {
+          "ap": 0.5035761483529998,
+          "support": 4386
+        },
+        "Long Scope Chaining": {
+          "ap": 0.12962962962962962,
+          "support": 2
+        },
+        "Long Base Class List": {
+          "ap": 0.1312668506198559,
+          "support": 25
+        },
+        "Long Message Chain": {
+          "ap": 0.17139881730759374,
+          "support": 2221
+        }
+      }
+    },
+    "entity": {
+      "n": 9290.0,
+      "pos": 3074.0,
+      "threshold": 0.9252299070358276,
+      "precision": 0.7838996020814203,
+      "recall": 0.8331164606376057,
+      "f1": 0.8077590285443936,
+      "tp": 2561,
+      "fp": 706,
+      "fn": 513,
+      "tn": 5510,
+      "roc_auc": 0.9366476861190589,
+      "ap": 0.8953790728087464,
+      "best_f1": 0.8077590285443935,
+      "best_threshold": 0.9252299070358276
+    },
+    "entity_learnable": {
+      "n": 9267.0,
+      "pos": 3051.0,
+      "threshold": 0.9252299070358276,
+      "precision": 0.7829695665539502,
+      "recall": 0.8348082595870207,
+      "f1": 0.8080583756345178,
+      "tp": 2547,
+      "fp": 706,
+      "fn": 504,
+      "tn": 5510,
+      "roc_auc": 0.9374083048493078,
+      "ap": 0.8960256922179035,
+      "best_f1": 0.8080583756345178,
+      "best_threshold": 0.9252299070358276,
+      "excluded_unlearnable_positives": 23
+    }
+  },
+  "test": {
+    "n": 976906.0,
+    "pos": 46312.0,
+    "threshold": 0.859663724899292,
+    "precision": 0.5173641561721682,
+    "recall": 0.6369191570219381,
+    "f1": 0.5709501964655557,
+    "tp": 29497,
+    "fp": 27517,
+    "fn": 16815,
+    "tn": 903077,
+    "roc_auc": 0.9357690554347092,
+    "ap": 0.5801999785872269,
+    "best_f1": 0.5718463886063073,
+    "best_threshold": 0.917302668094635,
+    "loss": 0.6578208224674951,
+    "types": {
+      "macro_ap": 0.4954882049606251,
+      "per_type": {
+        "Large Class": {
+          "ap": 0.8649745766011875,
+          "support": 206
+        },
+        "Long Method": {
+          "ap": 0.9968382540417963,
+          "support": 1882
+        },
+        "Complex Method": {
+          "ap": 0.7002504994032005,
+          "support": 457
+        },
+        "Long Parameter List": {
+          "ap": 0.9160868726429768,
+          "support": 843
+        },
+        "Feature Envy": {
+          "ap": 0.13165249942676563,
+          "support": 11
+        },
+        "Inappropriate Intimacy": {
+          "ap": 0.04920017349100467,
+          "support": 22
+        },
+        "Low Cohesion": {
+          "ap": 0.4364171397574996,
+          "support": 93
+        },
+        "Message Chains": {
+          "ap": 0.6711759151349322,
+          "support": 1392
+        },
+        "Middle Man": {
+          "ap": 0.0665891472868217,
+          "support": 3
+        },
+        "Duplicate Code": {
+          "ap": 0.8915047466955729,
+          "support": 2375
+        },
+        "Dead Code": {
+          "ap": 0.0033427525883373563,
+          "support": 8
+        },
+        "Lazy Class": {
+          "ap": 0.5994629756711869,
+          "support": 253
+        },
+        "Data Class": {
+          "ap": 0.2620686975923927,
+          "support": 143
+        },
+        "Temporary Field": {
+          "ap": 0.7536065451802795,
+          "support": 226
+        },
+        "Deep Inheritance": {
+          "ap": 0.3662672969245073,
+          "support": 105
+        },
+        "Switch Statements": {
+          "ap": 0.9430931238367921,
+          "support": 8016
+        },
+        "Complex Conditional": {
+          "ap": 0.8653189441364808,
+          "support": 11998
+        },
+        "Global State": {
+          "ap": 0.9947362179794849,
+          "support": 13302
+        },
+        "Long Lambda Function": {
+          "ap": 0.601476114169498,
+          "support": 1708
+        },
+        "Complex Container Comprehension": {
+          "ap": 0.8399177331558023,
+          "support": 5376
+        },
+        "Long Ternary Conditional Expression": {
+          "ap": 0.19767866595269198,
+          "support": 518
+        },
+        "Multiply Nested Container": {
+          "ap": 0.003452121894380814,
+          "support": 36
+        },
+        "Long Scope Chaining": {
+          "ap": 0.11811923293434315,
+          "support": 15
+        },
+        "Long Base Class List": {
+          "ap": 0.09810515961059117,
+          "support": 28
+        },
+        "Long Message Chain": {
+          "ap": 0.0158697179071011,
+          "support": 236
+        }
+      }
+    },
+    "entity": {
+      "n": 10649.0,
+      "pos": 3480.0,
+      "threshold": 0.9252299070358276,
+      "precision": 0.8037957019257606,
+      "recall": 0.8275862068965517,
+      "f1": 0.815517485487753,
+      "tp": 2880,
+      "fp": 703,
+      "fn": 600,
+      "tn": 6466,
+      "roc_auc": 0.941522788089844,
+      "ap": 0.9081914776587315,
+      "best_f1": 0.815517485487753,
+      "best_threshold": 0.9252299070358276
+    },
+    "entity_learnable": {
+      "n": 10613.0,
+      "pos": 3444.0,
+      "threshold": 0.9252299070358276,
+      "precision": 0.8030260577192491,
+      "recall": 0.832171893147503,
+      "f1": 0.8173392271495794,
+      "tp": 2866,
+      "fp": 703,
+      "fn": 578,
+      "tn": 6466,
+      "roc_auc": 0.9438716695269298,
+      "ap": 0.9102966145611616,
+      "best_f1": 0.8173392271495794,
+      "best_threshold": 0.9252299070358276,
+      "excluded_unlearnable_positives": 36
+    }
+  },
+  "expert": {
+    "n": 8420.0,
+    "pos": 240.0,
+    "threshold": 0.859663724899292,
+    "precision": 0.3888888888888889,
+    "recall": 0.11666666666666667,
+    "f1": 0.1794871794871795,
+    "tp": 28,
+    "fp": 44,
+    "fn": 212,
+    "tn": 8136,
+    "roc_auc": 0.8985936226568868,
+    "ap": 0.16355266468172613,
+    "best_f1": 0.2510775862068966,
+    "best_threshold": 0.011687257327139378,
+    "loss": 1.223757825837849,
+    "types": {
+      "macro_ap": 0.18170991318423912,
+      "per_type": {
+        "Large Class": {
+          "ap": 0.9999999999999999,
+          "support": 10
+        },
+        "Long Method": {
+          "ap": 0.5165617780439805,
+          "support": 10
+        },
+        "Long Parameter List": {
+          "ap": 0.24296182575692937,
+          "support": 10
+        },
+        "Data Clumps": {
+          "ap": 0.026366397835442604,
+          "support": 10
+        },
+        "Primitive Obsession": {
+          "ap": 0.04555049139548556,
+          "support": 16
+        },
+        "Feature Envy": {
+          "ap": 0.050116669045240474,
+          "support": 4
+        },
+        "Inappropriate Intimacy": {
+          "ap": 0.08584498660851929,
+          "support": 10
+        },
+        "Message Chains": {
+          "ap": 0.2685706861110034,
+          "support": 10
+        },
+        "Middle Man": {
+          "ap": 0.16047324902836324,
+          "support": 10
+        },
+        "Duplicate Code": {
+          "ap": 0.033810501990686234,
+          "support": 8
+        },
+        "Dead Code": {
+          "ap": 0.18078157108730825,
+          "support": 20
+        },
+        "Data Class": {
+          "ap": 0.12878787878787878,
+          "support": 2
+        },
+        "Speculative Generality": {
+          "ap": 0.05955902902543219,
+          "support": 10
+        },
+        "Temporary Field": {
+          "ap": 0.10957757880813959,
+          "support": 10
+        },
+        "Refused Bequest": {
+          "ap": 0.03740876515895615,
+          "support": 8
+        },
+        "Switch Statements": {
+          "ap": 0.03913709641389991,
+          "support": 12
+        },
+        "Shotgun Surgery": {
+          "ap": 0.12555846110044871,
+          "support": 50
+        },
+        "Divergent Change": {
+          "ap": 0.20913578931232235,
+          "support": 30
+        },
+        "Parallel Inheritance Hierarchies": {
+          "ap": 0.13228559499050663,
+          "support": 20
+        }
+      }
+    },
+    "entity": {
+      "n": 310.0,
+      "pos": 240.0,
+      "threshold": 0.9252299070358276,
+      "precision": 0.7368421052631579,
+      "recall": 0.11666666666666667,
+      "f1": 0.2014388489208633,
+      "tp": 28,
+      "fp": 10,
+      "fn": 212,
+      "tn": 60,
+      "roc_auc": 0.5845535714285715,
+      "ap": 0.8053880383540079,
+      "best_f1": 0.8766114180478821,
+      "best_threshold": 0.03676946833729744
+    },
+    "entity_learnable": {
+      "n": 162.0,
+      "pos": 92.0,
+      "threshold": 0.9252299070358276,
+      "precision": 0.6428571428571429,
+      "recall": 0.1956521739130435,
+      "f1": 0.3,
+      "tp": 18,
+      "fp": 10,
+      "fn": 74,
+      "tn": 60,
+      "roc_auc": 0.6503105590062113,
+      "ap": 0.6887214378306596,
+      "best_f1": 0.7407407407407408,
+      "best_threshold": 0.04023794084787369,
+      "excluded_unlearnable_positives": 148
+    }
+  }
+}
