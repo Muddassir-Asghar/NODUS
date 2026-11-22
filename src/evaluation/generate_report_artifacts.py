@@ -295,7 +295,26 @@ def generate_report_markdown(history: List[Dict[str, Any]], manifest: Any) -> No
     print(f"Saved: {REPORTS_DIR / 'evaluation_report.md'}")
 
 
+def use_run(name: str) -> None:
+    """Point every input/output at an isolated run (run_pipeline.sh --run-name NAME). The
+    prompt-token summary is shared: it measures the served API, not a training run."""
+    global REPORTS_DIR, FIGURES_DIR, WEIGHTS_DIR, HISTORY_PATH, MANIFEST_PATH, BASELINES_PATH
+    REPORTS_DIR = PROJECT_ROOT / "reports" / "runs" / name
+    FIGURES_DIR = REPORTS_DIR / "figures"
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    WEIGHTS_DIR = PROJECT_ROOT / "src" / "gnn" / "weights" / "runs" / name
+    HISTORY_PATH = WEIGHTS_DIR / "train_history.json"
+    MANIFEST_PATH = PROJECT_ROOT / "data" / "runs" / name / "labeled" / "manifest.json"
+    BASELINES_PATH = REPORTS_DIR / "baselines.json"
+
+
 def main() -> None:
+    import argparse
+    p = argparse.ArgumentParser(description="Figures + evaluation_report.md from training artifacts")
+    p.add_argument("--run-name", default=None, help="report on data/runs/NAME + weights/runs/NAME")
+    args = p.parse_args()
+    if args.run_name:
+        use_run(args.run_name)
     history = _load_json(HISTORY_PATH)
     manifest = _load_json(MANIFEST_PATH)
     if not history or manifest is None:

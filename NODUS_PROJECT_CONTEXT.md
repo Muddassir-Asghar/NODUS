@@ -159,7 +159,8 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 │   │   └── entities.py        # node -> innermost function/class, entity-level aggregation
 │   ├── data_prep/
 │   │   ├── fetch_repo.py      # git clone / ZIP, repos.lock.json, PySmell subjects at release tags
-│   │   ├── auto_oracle.py     # Radon + Pylint + Flake8 C901 + Smellcheck; --remap fixes an existing CSV
+│   │   ├── auto_oracle.py     # Radon + Pylint + Flake8 C901 + Smellcheck; --remap fixes an existing CSV; --design-only / --drop-design
+│   │   ├── design_rules.py    # rule-based design smells (Feature Envy, Data Clumps, Middle Man, Shotgun Surgery, ...), literature thresholds
 │   │   ├── python_cpg.py      # Python-native CPG (AST/CFG/CDG/REACHING_DEF/ARGUMENT/RECEIVER/CALL/REF)
 │   │   ├── cpg_extractor.py   # Joern 4.0.653 GraphSON export (fixed), parallel workers, resume
 │   │   ├── graph_converter.py # python | joern backend -> PyG (schema v2), skipped files logged
@@ -175,29 +176,34 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 │   │       ├── embedder.joblib# TF-IDF + SVD fitted on training files only
 │   │       ├── train_history.json
 │   │       ├── runs/repo_holdout/  # repo-holdout checkpoints + eval_results_seed*.json (not served)
+│   │       ├── runs/design_rules/  # experiment: graph split + design-rule labels (not served, see §8)
 │   │       └── phase4_legacy/ # archived Phase-4 checkpoint (node-split, containment labels)
 │   ├── api/
 │   │   ├── compression.py     # k-hop subgraph extraction + leaf pruning + YAML/JSON + compact prompt context
 │   │   ├── scoping.py         # entity-scoped refactoring: choose_scope, module outline, splice
+│   │   ├── verification.py    # patch verification: interface, smell delta, optional before/after tests, repair feedback
 │   │   ├── ollama_client.py   # Async Ollama client (qwen2.5-coder:7b-instruct-q4_K_M), file / entity prompts
 │   │   ├── main_api.py        # FastAPI app serving UI + /analyze-and-refactor, /refactor-smell, /apply-refactor, /revert-file, /health
 │   │   └── static/            # Interactive Cytoscape.js Web Studio (index.html, css/dashboard.css, js/dashboard.js, figures/)
 │   └── evaluation/
 │       ├── baselines.py                     # prior / type prior / size rule / logreg / MLP on the GNN splits (CPU)
 │       ├── evaluate_pipeline.py             # 3-way prompt-token accounting via the API pipeline, confusion matrix, plots
-│       ├── generate_report_artifacts.py     # Loss/metrics/corpus plots + evaluation_report.md
+│       ├── generate_report_artifacts.py     # Loss/metrics/corpus plots + evaluation_report.md (--run-name)
+│       ├── evaluate_refactoring.py          # end-to-end refactoring benchmark on requests (GNN + Qwen + its unit tests)
+│       ├── plot_corrected_results.py        # corrected-results AP figure (graph split vs repo holdout)
 │       ├── generate_architecture_diagrams.py# Proposal, Use Case, System Arch, Domain, Sequence, Auto-Oracle PNGs
 │       └── check_latex_issues.py            # Overfull/underfull/warning analyzer on main.log
 ├── reports/
 │   ├── evaluation_report.md   # Auto-generated Phase 4 experimental summary
 │   ├── evaluation_summary.json# Measured token pruning & Epoch 50 confusion matrix JSON
 │   ├── figures/               # Generated PNG plots & diagrams
-│   ├── runs/repo_holdout/     # baselines.{md,json} of the repo-holdout run
+│   ├── runs/<name>/           # baselines.{md,json} (+ evaluation_report.md, figures/) of isolated runs
+│   ├── refactoring_benchmark.{md,json}  # patch verification benchmark (§8)
 │   └── mid_eval1/             # FYP-1 Mid-Term LaTeX report (main.tex, main.pdf [62 pp.], F26_162_i232577_i232542.pdf, 13 PNGs)
 ├── samples/                   # 7 sample modules (main.py, user_manager.py, data_processor.py, routes.py, database.py, geometry_calculator.py, matrix_aggregator.py)
 ├── samples - Copy/            # Original backups created automatically by execute_file_write / revert flow
 ├── instructions/              # instructions_phase1.md .. instructions_phase4.md
-├── tests/                     # pytest suite (75 tests, CPU only; pytest.ini limits collection to tests/)
+├── tests/                     # pytest suite (92 tests, CPU only; pytest.ini limits collection to tests/)
 ├── run_nodus / run_nodus.bat / run_nodus.sh  # One-click launchers (bind 127.0.0.1)
 ├── run_pipeline.sh            # steps 1-8: fetch, oracle, graphs, labels, embed, baselines, train, report; --run-name
 ├── run_phase4_pipeline.sh     # deprecated alias -> run_pipeline.sh
@@ -217,14 +223,16 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 | **Phase 4 Embeddings & 50-Epoch GNN** | ✅ Complete | `embedder.py` (`fit_on="train"`) fitted 50,000-term TF-IDF + 128-dim SVD (`75.76%` variance) $\rightarrow$ **152-dim features**. `train.py` trained `NodusGNN` (3x GATv2, `159,937` params) for **50 epochs** (~31.3s/epoch, 26m 15s total, **2.06 GiB peak VRAM**, 0 OOMs). **Epoch 50 (`best_model.pth`)**: **ROC-AUC = `0.9533`**, **AP = `0.9479`**, **F1@0.5 = `0.9053`** (`best_f1 = 0.9054`), **Recall@0.5 = `0.9762`**, **Precision@0.5 = `0.8440`**, **Val Loss = `0.2367`**, **Calibrated Threshold = `0.5104`**. Confusion Matrix (1,414,426 val nodes): **TP = 710,590 (50.2%)**, **FP = 131,366 (9.3%)**, **FN = 17,314 (1.2%)**, **TN = 555,156 (39.2%)**. |
 | **Phase 3 API, Compression & Web Studio** | ✅ Complete & Enhanced | FastAPI backend loads `best_model.pth` on CUDA (`threshold=0.5104`) + `embedder.joblib`. Supports `/analyze-and-refactor` (with graceful `ast.parse` fallback on broken syntax), real-time `/refactor-smell` via Ollama `qwen2.5-coder:7b-instruct-q4_K_M`, `/apply-refactor`, `/revert-file`, and `/health`. End-to-end per-file latency: **3.48–4.74 s** (CPG ~0.4s, GNN ~0.02s, compression ~0.08s, Ollama ~3.5s). Live `evaluate_pipeline.py` compression across 7 files in `samples/`: **76.46% node pruning** (`752 -> 177`) and **65.66% token reduction** (`22,681 -> 7,789`). |
 | **Post-audit re-run (2026-11-21, schema v2)** | ✅ Complete | Full oracle: **92,598 findings** (Smellcheck 79,339, Pylint 6,268, AST 4,432, Radon 1,608, Flake8 951). Python-native CPGs: **5,288 graphs** (152 Python-2 files skipped; tests/migrations excluded). **Anchor labels** (function/class smells mark only the METHOD/TYPE_DECL node): positive rate train 6.7% / val 7.1% / test 4.7% / expert 32.5%; 14 of 4,656 labelled files (0.3%) match no graph. NodusGNN 197,475 params, 154-dim features, 34 smell types, bf16 AMP, ~23 s/epoch, 1.28 GiB peak VRAM, 3 seeds (best epochs 57/74/79). **Test (mean ± std over 3 seeds): ROC-AUC 0.947 ± 0.002, AP 0.631 ± 0.002, F1 0.620 ± 0.007, macro type-AP 0.480.** Best non-graph baseline (MLP on the same features): AUC 0.797, AP 0.287. **Expert split (14 SmellyCodeDataset files): AUC 0.604 ± 0.020, AP 0.410 vs prior 0.325**; recall at the val threshold is only 2% (see §9). Token benchmark (real Qwen tokenizer, 7 samples): structural context −75.8% vs full CPG, prompt −66.5% vs full-CPG prompt, but +244% vs a raw-source prompt on these small files. |
-| **Entity-level evaluation + repo holdout (2026-11-21)** | ✅ Complete | Metrics are now reported at node level and at **function/class (entity) level** (entity score = max node probability, threshold from val). Expert labels re-anchored to the named METHOD/TYPE_DECL (240 of 310 expert entities positive). **Graph split, entity test: AUC 0.952 ± 0.001, AP 0.924 ± 0.001, F1 0.831** (MLP 0.915 / 0.878, size rule 0.834 / 0.819). **Repo holdout (scipy test, ipython val, 3 seeds): node AUC 0.943 ± 0.003 / AP 0.501 ± 0.028 (MLP 0.794 / 0.259); entity AUC 0.948 ± 0.008 / AP 0.918 ± 0.013, F1 0.809 (MLP 0.935 / 0.917, size rule 0.915 / 0.909).** Expert entities, learnable types only (142, 72 positive): GNN AUC 0.81 / AP 0.79 graph split, 0.78 / 0.76 repo holdout; **size rule 0.917 / 0.891 beats it**. Scoped refactoring (`/refactor-smell scope=auto`) + compact CPG context: on 40 corpus files the prompt is +12% vs raw source (whole-file +44%), below raw from 300 lines up (0.69x at >= 800 lines), and the expected output is 34% smaller. |
+| **Entity-level evaluation + repo holdout (2026-11-21)** | ✅ Complete | Metrics are now reported at node level and at **function/class (entity) level** (entity score = max node probability, threshold from val). Expert labels re-anchored to the named METHOD/TYPE_DECL (240 of 310 expert entities positive). **Graph split, entity test: AUC 0.952 ± 0.001, AP 0.924 ± 0.001, F1 0.831** (MLP 0.915 / 0.878, size rule 0.834 / 0.819). **Repo holdout (scipy test, ipython val, 3 seeds): node AUC 0.943 ± 0.003 / AP 0.501 ± 0.028 (MLP 0.794 / 0.259); entity AUC 0.948 ± 0.008 / AP 0.918 ± 0.013, F1 0.809 (MLP 0.935 / 0.917, size rule 0.915 / 0.909).** Expert entities, learnable types only (142, 72 positive): GNN AUC 0.81 / AP 0.79 graph split, 0.78 / 0.76 repo holdout; **size rule 0.917 / 0.891 beats it**. Scoped refactoring (`/refactor-smell scope=auto`) + compact CPG context: on 40 corpus files, with the graph context capped at half the rewritten code, the prompt is −1% vs raw source (whole-file +36%), 1.56x below 120 lines, 0.45x at >= 800 lines, and the expected output is 34% smaller. |
+| **Patch verification + repair (2026-11-22)** | ✅ Complete | `src/api/verification.py`: every `/refactor-smell` answer is checked for public-interface compatibility, smell delta (oracle metric rules + design rules; a renamed target counts as unresolved) and, if `NODUS_TEST_CMD` is set on the server, before/after tests in a temp copy; failures are fed back for `repair_attempts` rounds; `require_verified` turns remaining problems into 422. Benchmark on `requests` (18 GNN-flagged targets, real Qwen, ~250 unit tests): 17 accepted (1 too large), **11 verified (9 first try + 2 repaired)**, 4 still failing (3 test regressions, 1 removed public methods) that would previously have been written silently; target smell fully resolved in 4 of 9 cases; median 48 s. |
+| **Design-smell rules (2026-11-22)** | ✅ Complete, not served | `design_rules.py` with fixed literature thresholds (Lanza–Marinescu Feature Envy, Data Clumps, Middle Man, Inappropriate Intimacy, Refused Bequest, Speculative Generality, Shotgun Surgery, Parallel Inheritance): 7,288 findings on the corpus, 0 on SmellyCodeDataset. Used in verification. As training labels (`--run-name design_rules`, 3 seeds): rule-labelled test entity AP 0.918 (Data Clumps type-AP 0.66, Shotgun Surgery 0.31, Feature Envy 0.14) but **expert entity AUC 0.56 / AP 0.82 vs served 0.60 / 0.83**, design-type expert APs unchanged; so not promoted and opt-in (`run_pipeline.sh --design-labels`). |
 | **FYP-1 Mid-Term Report & Audit** | ✅ Complete | `reports/mid_eval1/main.tex` compiles cleanly to 62-page `main.pdf` with 13 figures, plus full ground-truth audit in `eval.md`. |
 
 ---
 
 ## 9. Status of the Post-Mid-Eval Audit (2026-11-20, re-run 2026-11-21)
 
-### Fixed in code (verified: 75/75 tests, full pipeline steps 1-8 on the GPU, API serving the new checkpoint)
+### Fixed in code (verified: 92/92 tests, full pipeline steps 1-8 on the GPU, API serving the new checkpoint)
 | Issue | Fix |
 | --- | --- |
 | Training corpus had 0 Joern graphs (AST fallback only, AST + sibling "CFG") | Joern export fixed; Python-native CPG with 9 semantic relations is the default backend |
@@ -246,22 +254,25 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 
 | Node-level metrics only; expert labels spread over whole class bodies (node metrics degenerate) | entity-level metrics (`src/common/entities.py`) in `train.py` + `baselines.py`; expert labels anchored to the named entity; `--relabel-dir` |
 | No repository holdout | `--run-name repo_holdout` run done (scipy test, ipython val); see §8 |
-| Prompt bigger than raw source; YAML context | compact context (−81% vs full CPG); entity-scoped refactoring with outline + splice; 40-file corpus token benchmark by size |
+| Prompt bigger than raw source; YAML context | compact context (−81% vs full CPG); entity-scoped refactoring with outline + splice; context budget (half the code); 40-file corpus token benchmark by size |
+| Patch quality unmeasured; no behaviour check | `verification.py` + repair loop + `require_verified`; `evaluate_refactoring.py` benchmark (§8) |
+| No design-smell labels at all | `design_rules.py` (verification + opt-in labels); training on them tested and rejected (§8) |
+| Stale expert positive rate in manifests after relabel | `label_mapper.py` updates per-graph / per-split `pos_nodes` |
 
 ### Still open
-1. **Expert split does not transfer, and the size rule beats the GNN there.** 59% of the 131 expert rows are design smells with < 200 training positives (Shotgun Surgery, Divergent Change, Feature Envy, ...), which the oracle hardly produces. On the learnable remainder the GNN reaches entity AUC 0.78-0.81 / AP 0.76-0.79 vs size rule 0.92 / 0.89, and at the val threshold it recalls 22-26% (toy-sized expert code scores below a threshold tuned on real repositories). Report this as oracle-vs-human label disagreement; a fix needs human-labelled design smells in training, not tuning.
+1. **Expert split does not transfer, and the size rule beats the GNN there.** 59% of the 131 expert rows are design smells with < 200 training positives (Shotgun Surgery, Divergent Change, Feature Envy, ...), which the oracle hardly produces. On the learnable remainder the GNN reaches entity AUC 0.78-0.81 / AP 0.76-0.79 vs size rule 0.92 / 0.89, and at the val threshold it recalls 22-26% (toy-sized expert code scores below a threshold tuned on real repositories). Report this as oracle-vs-human label disagreement. Rule-based design labels were tried (§8) and did not help, so a fix needs human-labelled design smells in training, not tuning or more rules.
 2. **What the graph buys is localisation.** At node level the GNN is far ahead of every baseline (repo-holdout AP 0.50 vs 0.26), but at function/class level the MLP (AP 0.917) and size rule (0.909) are within 0.01 of it on an unseen repository. Claim the GNN for statement-level localisation, not for "is this function smelly".
-3. **Token cost on small files:** below ~120 lines (no scoping) the prompt is about 1.9x the raw-source prompt; savings over raw source appear only from about 300 lines with scoping. Live check: on requests/sessions.py (921 lines) and utils.py (1,156 lines) scoped refactoring produced compiling patches in 46 s / 19 s, while whole-file mode exceeds the 16k local context (413). Patch *quality* (behaviour preserved, smell removed) is not measured yet; that needs the planned test-based verification loop.
+3. **Token cost on small files:** below ~120 lines (no scoping) the prompt is about 1.9x the raw-source prompt; with the context budget the prompt is 1.56x raw below 120 lines, breaks even overall and is 0.45x at >= 800 lines. Patch quality is now measured (§8): 11 of 17 verified, but the model is conservative (target smell fully removed in 4 of 9) and the test run is a subprocess in a temp copy, not a Docker sandbox.
 4. `main.tex` narrative still describes Phase-4 graphs as "Joern CPGs (AST/CFG/CDG)" and uses Phase-4 numbers. Correcting that is your call; the final thesis must use the §8 re-run numbers.
-5. 152 Python-2 files are skipped (logged in `data/processed/manifest.json -> skipped`). Joern full-corpus extraction (`--backend joern`) was not run.
+5. 152 Python-2 files are skipped (logged in `data/processed/manifest.json -> skipped`); kept out on purpose, because Radon/Pylint/Flake8 cannot parse them and their labels would be PySmell-only (122 are pysmell@ansible). Joern full-corpus extraction (`--backend joern`) was not run: measured ~60 s per file per worker, i.e. ~30 h CPU with 3 workers (3 GB heap each on 16 GB RAM) plus 30–50 GB temporary disk.
 6. Frontend (`src/api/static/`) unchanged: presets with hand-written refactorings, hard-coded 0.92/0.05 probabilities, smell names inferred from node labels. Wire it to `findings`, `flagged_smelly_nodes[].smell_probability`, `detector` and `warnings`.
 
 ---
 
 ## 10. Immediate Next Steps & Remaining Roadmap (Iterations 3–4)
 
-- **Step 1 — Finish measurement:** graph-split, repo-holdout and large-file token runs done (§8). Remaining: live patch-quality comparison of scoped vs whole-file refactoring, then commit with the lock file and manifests.
+- **Step 1 — Finish measurement:** done (§8): graph split, repo holdout, token benchmark, patch-verification benchmark, design-rule experiment.
 - **Step 2 — Frontend:** consume the new response fields (see §9 item 6).
 - **Step 3 — Multi-Agent Debate (Iteration 3):** Architect (API model), Programmer (local Qwen), Validator; max 3 rounds; input = compressed CPG + `findings`.
-- **Step 4 — TDD verification loop (Iteration 3):** Docker sandbox running characterization tests before a patch is accepted (the API already refuses invalid or truncated patches).
+- **Step 4 — TDD verification loop (Iteration 3):** verification + repair loop exist (`verification.py`); remaining: run the tests in a Docker sandbox and generate characterization tests when a project has none.
 - **Step 5 — Benchmarks & SaaS (Iteration 4):** RefactorBench / BugsInPy / SWE-bench Python subsets, ablations (with/without CPG+GNN context, with/without MAD), React/Docker deployment.

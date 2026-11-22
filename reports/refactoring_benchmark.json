@@ -1,0 +1,577 @@
+{
+  "summary": {
+    "auto": {
+      "attempts": 18,
+      "accepted": 17,
+      "refused_413_context": 1,
+      "rejected_422": 0,
+      "unchanged": 2,
+      "interface_preserved": 13,
+      "with_target_smells": 9,
+      "mean_resolution_rate": 0.675,
+      "fully_resolved": 4,
+      "introduced_smells": 2,
+      "tests_pass": 12,
+      "tests_regression": 3,
+      "verified": 11,
+      "verified_first_attempt": 9,
+      "repaired": 2,
+      "changed": 15,
+      "median_seconds": 48.0,
+      "median_prompt_tokens": 3578
+    }
+  },
+  "rows": [
+    {
+      "module": "src/requests/utils.py",
+      "lines": 1156,
+      "target": "super_len",
+      "target_lines": 69,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 79.2,
+      "scope": "entity",
+      "prompt_tokens": 3710,
+      "eval_tokens": 398,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 2,
+      "resolved": [
+        "Complex Method @ super_len",
+        "Long Method @ super_len"
+      ],
+      "introduced": [],
+      "resolution_rate": 1.0,
+      "behaviour": "regression",
+      "test_tail": " = super_len(<_io.StringIO object at 0x774df28dd840>)\n\ntests/test_utils.py:70: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_utils.py::TestSuperLen::test_super_len_correctly_calculates_len_of_partially_read_file\n!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!\n1 failed, 2 passed, 1 skipped in 1.98s\n",
+      "verified": false,
+      "attempts": 2,
+      "first_attempt_verified": false,
+      "first_attempt_problems": [
+        "tests regressed"
+      ]
+    },
+    {
+      "module": "src/requests/utils.py",
+      "lines": 1156,
+      "target": "should_bypass_proxies",
+      "target_lines": 61,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 48.0,
+      "scope": "entity",
+      "prompt_tokens": 3471,
+      "eval_tokens": 428,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 2,
+      "resolved": [
+        "Complex Method @ should_bypass_proxies",
+        "Long Method @ should_bypass_proxies"
+      ],
+      "introduced": [],
+      "resolution_rate": 1.0,
+      "behaviour": "regression",
+      "test_tail": " ^^^^^^^^^\nE       NameError: name 'get_proxy' is not defined\n\nsrc/requests/utils.py:836: NameError\n=========================== short test summary info ============================\nFAILED tests/test_utils.py::TestGetEnvironProxies::test_bypass[no_proxy-http://192.168.0.1:5000/]\n!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!\n1 failed, 30 passed, 1 skipped in 1.85s\n",
+      "verified": false,
+      "attempts": 2,
+      "first_attempt_verified": false,
+      "first_attempt_problems": [
+        "tests regressed"
+      ]
+    },
+    {
+      "module": "src/requests/utils.py",
+      "lines": 1156,
+      "target": "get_netrc_auth",
+      "target_lines": 50,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 49.0,
+      "scope": "entity",
+      "prompt_tokens": 3578,
+      "eval_tokens": 497,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 1,
+      "resolved": [
+        "Complex Method @ get_netrc_auth"
+      ],
+      "introduced": [],
+      "resolution_rate": 1.0,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 2,
+      "first_attempt_verified": false,
+      "first_attempt_problems": [
+        "tests regressed"
+      ]
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "lines": 749,
+      "target": "HTTPAdapter",
+      "target_lines": 591,
+      "requested_scope": "auto",
+      "status": 413,
+      "seconds": 0.2,
+      "error": "Coder Agent (Ollama) failed: Input too large for the local model context (10695 prompt + 6144 output tokens > 16384). Refactor a smaller module or class."
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "lines": 749,
+      "target": "_urllib3_request_context",
+      "target_lines": 35,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 24.1,
+      "scope": "entity",
+      "prompt_tokens": 2752,
+      "eval_tokens": 534,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 0,
+      "resolved": [],
+      "introduced": [],
+      "resolution_rate": null,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 1,
+      "first_attempt_verified": true,
+      "first_attempt_problems": []
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "lines": 749,
+      "target": "BaseAdapter",
+      "target_lines": 34,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 23.3,
+      "scope": "entity",
+      "prompt_tokens": 2722,
+      "eval_tokens": 470,
+      "unchanged": true,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 3,
+      "resolved": [],
+      "introduced": [],
+      "resolution_rate": 0.0,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 1,
+      "first_attempt_verified": true,
+      "first_attempt_problems": []
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "lines": 626,
+      "target": "merge_cookies",
+      "target_lines": 22,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 22.2,
+      "scope": "entity",
+      "prompt_tokens": 3101,
+      "eval_tokens": 429,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 0,
+      "resolved": [],
+      "introduced": [],
+      "resolution_rate": null,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 1,
+      "first_attempt_verified": true,
+      "first_attempt_problems": []
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "lines": 626,
+      "target": "create_cookie",
+      "target_lines": 35,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 26.8,
+      "scope": "entity",
+      "prompt_tokens": 2948,
+      "eval_tokens": 640,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 0,
+      "resolved": [],
+      "introduced": [],
+      "resolution_rate": null,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 1,
+      "first_attempt_verified": true,
+      "first_attempt_problems": []
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "lines": 626,
+      "target": "RequestsCookieJar",
+      "target_lines": 286,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 69.0,
+      "scope": "entity",
+      "prompt_tokens": 6674,
+      "eval_tokens": 2224,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 7,
+      "resolved": [],
+      "introduced": [],
+      "resolution_rate": 0.0,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 1,
+      "first_attempt_verified": true,
+      "first_attempt_problems": []
+    },
+    {
+      "module": "src/requests/models.py",
+      "lines": 1185,
+      "target": "RequestEncodingMixin",
+      "target_lines": 144,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 37.8,
+      "scope": "entity",
+      "prompt_tokens": 4773,
+      "eval_tokens": 845,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 2,
+      "resolved": [
+        "Long Method @ RequestEncodingMixin._encode_files"
+      ],
+      "introduced": [],
+      "resolution_rate": 0.5,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 1,
+      "first_attempt_verified": true,
+      "first_attempt_problems": []
+    },
+    {
+      "module": "src/requests/models.py",
+      "lines": 1185,
+      "target": "PreparedRequest",
+      "target_lines": 352,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 82.1,
+      "scope": "entity",
+      "prompt_tokens": 8388,
+      "eval_tokens": 3037,
+      "unchanged": true,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 8,
+      "resolved": [],
+      "introduced": [],
+      "resolution_rate": 0.0,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 1,
+      "first_attempt_verified": true,
+      "first_attempt_problems": []
+    },
+    {
+      "module": "src/requests/models.py",
+      "lines": 1185,
+      "target": "Response",
+      "target_lines": 453,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 193.2,
+      "scope": "entity",
+      "prompt_tokens": 7530,
+      "eval_tokens": 3737,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 3,
+      "resolved": [
+        "Long Method @ Response.iter_content"
+      ],
+      "introduced": [],
+      "resolution_rate": 0.333,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 2,
+      "first_attempt_verified": false,
+      "first_attempt_problems": [
+        "public names removed: Response.iter_lines"
+      ]
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "lines": 921,
+      "target": "SessionRedirectMixin",
+      "target_lines": 266,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 115.6,
+      "scope": "entity",
+      "prompt_tokens": 6915,
+      "eval_tokens": 1995,
+      "unchanged": false,
+      "interface_preserved": false,
+      "interface": {
+        "removed": [
+          "SessionRedirectMixin.rebuild_auth",
+          "SessionRedirectMixin.rebuild_method",
+          "SessionRedirectMixin.rebuild_proxies",
+          "SessionRedirectMixin.resolve_redirects"
+        ],
+        "changed": []
+      },
+      "smells_before": 6,
+      "resolved": [
+        "Data Clumps @ SessionRedirectMixin.resolve_redirects",
+        "Feature Envy @ SessionRedirectMixin.rebuild_auth",
+        "Long Method @ SessionRedirectMixin.resolve_redirects",
+        "Long Parameter List @ SessionRedirectMixin.resolve_redirects"
+      ],
+      "introduced": [
+        "Data Clumps @ SessionRedirectMixin._send_with_redirects",
+        "Feature Envy @ SessionRedirectMixin._rebuild_auth",
+        "Long Method @ SessionRedirectMixin._send_with_redirects",
+        "Long Parameter List @ SessionRedirectMixin._send_with_redirects"
+      ],
+      "resolution_rate": 0.667,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": false,
+      "attempts": 2,
+      "first_attempt_verified": false,
+      "first_attempt_problems": [
+        "public names removed: SessionRedirectMixin.rebuild_auth, SessionRedirectMixin.rebuild_method, SessionRedirectMixin.rebuild_proxies, SessionRedirectMixin.resolve_redirects",
+        "new smells: Data Clumps @ SessionRedirectMixin._send_with_redirects, Feature Envy @ SessionRedirectMixin._rebuild_auth, Long Method @ SessionRedirectMixin._send_with_redirects, Long Parameter List @ SessionRedirectMixin._send_with_redirects"
+      ]
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "lines": 921,
+      "target": "Session",
+      "target_lines": 511,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 63.1,
+      "scope": "entity",
+      "prompt_tokens": 8891,
+      "eval_tokens": 2280,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 7,
+      "resolved": [
+        "Large Class @ Session",
+        "Long Method @ Session.__init__",
+        "Long Method @ Session.request",
+        "Long Method @ Session.send"
+      ],
+      "introduced": [],
+      "resolution_rate": 0.571,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 1,
+      "first_attempt_verified": true,
+      "first_attempt_problems": []
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "lines": 921,
+      "target": "merge_setting",
+      "target_lines": 30,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 34.4,
+      "scope": "entity",
+      "prompt_tokens": 2982,
+      "eval_tokens": 351,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 0,
+      "resolved": [],
+      "introduced": [],
+      "resolution_rate": null,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 1,
+      "first_attempt_verified": true,
+      "first_attempt_problems": []
+    },
+    {
+      "module": "src/requests/auth.py",
+      "lines": 355,
+      "target": "HTTPDigestAuth",
+      "target_lines": 231,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 159.9,
+      "scope": "file",
+      "prompt_tokens": 6509,
+      "eval_tokens": 3090,
+      "unchanged": false,
+      "interface_preserved": false,
+      "interface": {
+        "removed": [
+          "HTTPBasicAuth",
+          "HTTPBasicAuth.__init__",
+          "HTTPDigestAuth",
+          "HTTPDigestAuth.__init__",
+          "HTTPDigestAuth.build_digest_header",
+          "HTTPDigestAuth.handle_401",
+          "HTTPDigestAuth.handle_redirect",
+          "HTTPDigestAuth.init_per_thread_state",
+          "HTTPProxyAuth"
+        ],
+        "changed": []
+      },
+      "smells_before": 3,
+      "resolved": [
+        "Complex Method @ HTTPDigestAuth.build_digest_header",
+        "Feature Envy @ HTTPDigestAuth.handle_401",
+        "Long Method @ HTTPDigestAuth.build_digest_header"
+      ],
+      "introduced": [
+        "Complex Method @ DigestAuth.build_digest_header",
+        "Feature Envy @ DigestAuth.handle_401",
+        "Long Method @ DigestAuth.build_digest_header"
+      ],
+      "resolution_rate": 1.0,
+      "behaviour": "regression",
+      "test_tail": " in <module>\n    from . import sessions\nsrc/requests/sessions.py:21: in <module>\n    from .adapters import HTTPAdapter\nsrc/requests/adapters.py:51: in <module>\n    from .models import Response\nsrc/requests/models.py:40: in <module>\n    from .auth import HTTPBasicAuth\nE   ImportError: cannot import name 'HTTPBasicAuth' from 'requests.auth' (/tmp/nodus_verify__s6m1tlo/requests/src/requests/auth.py)\n",
+      "verified": false,
+      "attempts": 2,
+      "first_attempt_verified": false,
+      "first_attempt_problems": [
+        "public names removed: HTTPBasicAuth, HTTPBasicAuth.__init__, HTTPDigestAuth, HTTPDigestAuth.__init__, HTTPDigestAuth.build_digest_header, HTTPDigestAuth.handle_401, HTTPDigestAuth.handle_redirect, HTTPDigestAuth.init_per_thread_state, HTTPProxyAuth",
+        "new smells: Complex Method @ DigestAuth.build_digest_header, Feature Envy @ DigestAuth.handle_401, Long Method @ DigestAuth.build_digest_header",
+        "tests regressed"
+      ]
+    },
+    {
+      "module": "src/requests/auth.py",
+      "lines": 355,
+      "target": "_basic_auth_str",
+      "target_lines": 42,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 18.0,
+      "scope": "entity",
+      "prompt_tokens": 2293,
+      "eval_tokens": 229,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 0,
+      "resolved": [],
+      "introduced": [],
+      "resolution_rate": null,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 1,
+      "first_attempt_verified": true,
+      "first_attempt_problems": []
+    },
+    {
+      "module": "src/requests/auth.py",
+      "lines": 355,
+      "target": "HTTPBasicAuth",
+      "target_lines": 29,
+      "requested_scope": "auto",
+      "status": 200,
+      "seconds": 19.7,
+      "scope": "entity",
+      "prompt_tokens": 1959,
+      "eval_tokens": 494,
+      "unchanged": false,
+      "interface_preserved": true,
+      "interface": {
+        "removed": [],
+        "changed": []
+      },
+      "smells_before": 0,
+      "resolved": [],
+      "introduced": [],
+      "resolution_rate": null,
+      "behaviour": "pass",
+      "test_tail": "",
+      "verified": true,
+      "attempts": 1,
+      "first_attempt_verified": true,
+      "first_attempt_problems": []
+    }
+  ]
+}

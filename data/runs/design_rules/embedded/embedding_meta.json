@@ -1,0 +1,11 @@
+{
+  "feature_dim": 154,
+  "struct_dim": 26,
+  "semantic_dim": 128,
+  "embedder_path": "src/gnn/weights/runs/design_rules/embedder.joblib",
+  "fit_on": "train",
+  "feature_schema": 2,
+  "explained_variance": 0.4139822721481323,
+  "graphs_embedded": 5288,
+  "graphs_failed": 0
+}

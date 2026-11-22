@@ -291,7 +291,39 @@ def compress_cpg(
 
 
 def render_prompt_context(schema: Dict[str, Any], min_probability: float = 0.3,
-                          max_code_chars: int = 70) -> str:
+                          max_code_chars: int = 70, max_chars: Optional[int] = None) -> str:
+    """See ``_render_prompt_context``. With ``max_chars`` the rendering is shrunk to fit: flagged
+    nodes first, then nodes by descending smell probability, and only edges between kept nodes;
+    so the graph context never costs more than a set share of the code it describes."""
+    text = _render_prompt_context(schema, min_probability, max_code_chars)
+    if max_chars is None or len(text) <= max_chars:
+        return text
+    nodes = schema.get("retained_nodes", [])
+    order = sorted(range(len(nodes)), key=lambda i: (not nodes[i].get("is_flagged_smell"),
+                                                     -(nodes[i].get("smell_probability") or 0.0),
+                                                     nodes[i].get("line") or 0))
+    lo, hi, best = 1, len(order), None
+    while lo <= hi:                                   # largest node subset that fits the budget
+        mid = (lo + hi) // 2
+        keep = sorted(order[:mid])
+        kept_ids = {nodes[i]["id"] for i in keep}
+        sub = dict(schema)
+        sub["retained_nodes"] = [nodes[i] for i in keep]
+        sub["dependency_graph_edges"] = [e for e in schema.get("dependency_graph_edges", [])
+                                         if e["source"] in kept_ids and e["target"] in kept_ids]
+        sub["summary"] = {**schema.get("summary", {}), "nodes_retained": len(keep)}
+        cand = _render_prompt_context(sub, min_probability, max_code_chars)
+        if len(cand) <= max_chars:
+            best, lo = cand, mid + 1
+        else:
+            hi = mid - 1
+    if best is None:                                  # even one node is too much: header + flagged only
+        best = "\n".join(text.split("\nNODES", 1)[0].splitlines()[:13])
+    return best
+
+
+def _render_prompt_context(schema: Dict[str, Any], min_probability: float = 0.3,
+                           max_code_chars: int = 70) -> str:
     """Compact, line-oriented rendering of a ``compress_cpg`` schema for the LLM prompt.
 
     The YAML/JSON schema (API response, dashboard) spends ~7 lines per node and 3 per edge and

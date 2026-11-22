@@ -36,6 +36,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.common.corpus import corpus_key, iter_python_files  # noqa: E402
+from src.data_prep import design_rules  # noqa: E402
 from src.common.smells import (  # noqa: E402
     PYLINT_ENABLED, PYLINT_SYMBOL_MAP, SMELLCHECK_CODE_MAP, classify_oracle_record, spec,
 )
@@ -402,6 +403,48 @@ class AutoOracle:
         records += self.run_smellcheck(repo_dir, files)
         return records
 
+    def run_design_rules(self, repo_dir: Path, files: Optional[List[Path]] = None) -> List[SmellRecord]:
+        """Rule-based design smells (src/data_prep/design_rules.py); repository-scoped, pure AST."""
+        trees = {}
+        for py in files if files is not None else self._files(repo_dir):
+            try:
+                trees[self._normalize_rel_path(py)] = ast.parse(
+                    py.read_text(encoding="utf-8", errors="replace"), filename=str(py))
+            except (SyntaxError, ValueError, RecursionError):
+                continue
+        recs = [SmellRecord(dataset="AutoOracle_Design", source_file=f.file_path, file_path=f.file_path,
+                            class_name=f.class_name, method_name=f.method_name, line_number=f.line_number,
+                            smell_category=spec(f.smell_type).category, smell_type=f.smell_type,
+                            description=f.description)
+                for f in design_rules.detect(trees)]
+        counts = defaultdict(int)
+        for r in recs:
+            counts[r.smell_type] += 1
+        logger.info(f"[Design rules] {repo_dir.name}: {len(trees)} modules, {len(recs)} findings {dict(counts)}")
+        return recs
+
+    def merge_design_rules(self, csv_path: Path, target_repos: Optional[List[str]] = None,
+                           drop: bool = False) -> None:
+        """Replaces (or, with ``drop``, only removes) the AutoOracle_Design rows of an existing
+        unified CSV (no tool re-run)."""
+        df = pd.read_csv(csv_path, dtype=str, low_memory=False).fillna("")
+        before = len(df)
+        df = df[df["dataset"] != "AutoOracle_Design"]
+        recs: List[SmellRecord] = []
+        if not drop:
+            repo_dirs = [self.raw_dir / r for r in target_repos] if target_repos else \
+                sorted(d for d in self.raw_dir.iterdir() if d.is_dir() and not d.name.startswith("."))
+            for repo_dir in repo_dirs:
+                recs += self.run_design_rules(repo_dir)
+        new = pd.DataFrame([asdict(r) for r in recs], columns=list(SmellRecord.__dataclass_fields__)).astype(str)
+        new = annotate_taxonomy(new)
+        df = pd.concat([df, new], ignore_index=True).fillna("")
+        df.to_csv(csv_path, index=False)
+        logger.info(f"Design rules merged into {csv_path}: {before} -> {len(df)} rows "
+                    f"({len(new)} design findings)")
+        if len(new):
+            logger.info("=== Design findings by type ===\n" + new["smell_type"].value_counts().to_string())
+
     def _cache_file(self, repo_dir: Path) -> Path:
         return self.cache_dir / f"{repo_dir.name}.csv"
 
@@ -410,6 +453,7 @@ class AutoOracle:
         target_repos: Optional[List[str]] = None,
         out_csv: Optional[Path] = None,
         resume: bool = True,
+        design: bool = False,
     ) -> Path:
         """
         Runs every tool on every selected repository and writes the unified CSV. Results are
@@ -458,6 +502,14 @@ class AutoOracle:
             frames.append(df_repo.astype(str))
             logger.info(f"=== Finished {repo_dir.name} in {info['seconds']}s | {len(df_repo)} findings | "
                         f"{info['tool_stats']} ===")
+
+        # design rules (opt-in: they did not improve the expert split, see README_RUN.md §5) are
+        # cheap and versioned with the code, so they are never cached
+        for repo_dir in (repo_dirs if design else []):
+            design = self.run_design_rules(repo_dir)
+            if design:
+                frames.append(pd.DataFrame([asdict(r) for r in design],
+                                           columns=list(SmellRecord.__dataclass_fields__)).astype(str))
 
         cols = ["file_path", "line_number", "smell_type", "dataset", "source_file",
                 "class_name", "method_name", "smell_category", "description"]
@@ -587,10 +639,23 @@ def main():
         action="store_true",
         help="Do not run tools; re-derive canonical smell types of an existing --output-csv in place.",
     )
+    parser.add_argument("--design-only", action="store_true",
+                        help="Do not run tools; (re)compute the rule-based design smells and merge them "
+                             "into an existing --output-csv.")
+    parser.add_argument("--design-rules", action="store_true",
+                        help="full run: also add the rule-based design smells (off by default)")
+    parser.add_argument("--drop-design", action="store_true",
+                        help="Do not run tools; remove the rule-based design smells from --output-csv.")
     args = parser.parse_args()
 
     if args.remap:
         remap_csv(Path(args.output_csv).resolve())
+        return
+    if args.design_only or args.drop_design:
+        AutoOracle(raw_dir=Path(args.raw_dir).resolve(), labels_dir=Path(args.labels_dir).resolve(),
+                   cc_threshold=args.cc_threshold, timeout=args.timeout, workers=args.workers,
+                   include_tests=args.include_tests).merge_design_rules(Path(args.output_csv).resolve(),
+                                                                         args.repos, drop=args.drop_design)
         return
 
     raw_path = Path(args.raw_dir).resolve()
@@ -610,6 +675,7 @@ def main():
         target_repos=args.repos,
         out_csv=out_csv,
         resume=not args.no_resume,
+        design=args.design_rules,
     )
 
 

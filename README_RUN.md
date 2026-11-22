@@ -66,7 +66,7 @@ Writes are atomic; the pristine original is backed up once.
 | Step | What | Notes |
 | --- | --- | --- |
 | 1 fetch | clone repos, write `data/raw/repos.lock.json` | `fetch_repo.py --from-lock` reproduces the exact corpus; `--pysmell-subjects all` checks out PySmell's subjects at their release tags |
-| 2 oracle | `auto_oracle.py --remap` (seconds) or `--oracle full` (re-run tools, ~1-2 h) | chunked parallel tool runs, per-repo cache in `data/labels/.oracle_cache/` (`--no-resume` to ignore); canonical taxonomy in `src/common/smells.py`; hygiene findings never become positives |
+| 2 oracle | `auto_oracle.py --remap` (seconds) or `--oracle full` (re-run tools, ~1-2 h) | chunked parallel tool runs, per-repo cache in `data/labels/.oracle_cache/` (`--no-resume` to ignore); canonical taxonomy in `src/common/smells.py`; hygiene findings never become positives; `--design-labels` also adds the rule-based design smells (`src/data_prep/design_rules.py`), otherwise step 2 removes them |
 | 3 graphs | `graph_converter.py --backend python --workers N` (default) or `--backend joern` | both emit the schema in `src/common/cpg_schema.py`; do not mix backends; tests/migrations skipped unless `--include-tests` |
 | 4 labels | `label_mapper.py --split-mode graph` (default) or `repo --test-repos scipy` | anchor labels by default (`--label-mode containment` for the old projection); train/val/test by file or repository; SmellyCodeDataset = expert test split; logs why label files match no graph |
 | 5 embed | TF-IDF/SVD fit on training files only | |
@@ -129,6 +129,12 @@ Reading the tables:
   transfer: the size rule beats the GNN there, and at the val threshold the GNN recalls only
   9-12% of expert entities (22-26% of the learnable ones). Expert node-level AUC is not meaningful
   (positives are only definition nodes).
+* Rule-based design-smell labels do not fix this. `--run-name design_rules --design-labels`
+  (graph split, 7,288 rule findings: Data Clumps, Shotgun Surgery, Feature Envy, ...; fixed
+  literature thresholds) learns the rules on rule-labelled test data (type AP Data Clumps 0.66,
+  Shotgun Surgery 0.31, Feature Envy 0.14), but the expert entity AUC / AP is 0.56 / 0.82 against
+  0.60 / 0.83 for the served model, and design-type APs on the expert files stay at 0.02-0.16.
+  The checkpoint is not served; the rules are used for patch verification (§7) instead.
 
 Full tables: `reports/baselines.md`, `reports/evaluation_report.md`,
 `src/gnn/weights/[runs/repo_holdout/]eval_results_seed*.json`.
@@ -142,21 +148,49 @@ the compact CPG context and the findings; the answer is spliced back (new import
 whole file is compile-checked. Otherwise the whole file is sent. The server always builds the CPG
 context itself (one line per node, edges grouped by relation, about 3.5x smaller than YAML); a
 client-supplied `compressed_graph_context` is ignored. `llm_metrics.scope` reports what was done.
+The graph context is capped at half the size of the code being rewritten (`CONTEXT_SHARE` in
+`main_api.py`): flagged nodes first, then by smell probability, edges only between kept nodes.
 
 Prompt tokens (real Qwen tokenizer), 40 test-split corpus files spread over sizes:
 
 | File size (lines) | Whole-file prompt / raw | Scoped prompt / raw | Scoped output / whole-module output |
 | --- | --- | --- | --- |
-| < 120 | 1.93 | 1.93 (file scope) | 1.00 |
-| 120-300 | 2.13 | 1.69 | 0.82 |
-| 300-800 | 1.74 | 1.07 | 0.39 |
-| >= 800 | 1.37 | 0.69 | 0.31 |
-| all 40 | +44% | +12% | −34% |
+| < 120 | 1.56 | 1.56 (file scope) | 1.00 |
+| 120-300 | 1.76 | 1.50 | 0.82 |
+| 300-800 | 1.74 | 0.97 | 0.39 |
+| >= 800 | 1.37 | 0.45 | 0.31 |
+| all 40 | +36% | **−1%** | −34% |
 
-On the 7 small `samples/` the compact context is −81% vs the full CPG in the same format and the
-prompt −58% vs a full-CPG prompt, but still +89% vs a raw-source prompt. NODUS adds tokens on small
-files; it saves input tokens only on large files with scoping, and saves output tokens whenever
-scoping applies.
+NODUS still adds tokens on small files (the graph context and findings cost about half the raw
+prompt), breaks even overall with scoping, and saves input and output tokens on large files.
+
+## 7. Patch verification and repair
+
+Every `/refactor-smell` answer is verified (`src/api/verification.py`) and the result is returned
+as `verification`:
+
+* **interface**: public functions/classes/methods must survive with call-compatible signatures;
+* **smells**: the oracle's metric rules and the design rules run before and after; resolved /
+  remaining / introduced smells (a renamed target counts as unresolved);
+* **tests** (optional): start the server with `NODUS_TEST_CMD="python -m pytest -q -x"` (and
+  `NODUS_TEST_ROOT` if the tests live outside the workspace root). The command runs in a temporary
+  copy, once with the original and once with the patch; pass -> fail is a regression. The command
+  is read only from the server environment, never from a request.
+
+When verification fails, the model is re-prompted with the problems (removed names, failing test
+output), `repair_attempts` times (default 1); the candidate with the fewest problems is returned.
+`require_verified=true` turns any remaining problem into a 422 with nothing written.
+
+End-to-end benchmark (`python src/evaluation/evaluate_refactoring.py`, real GNN + Qwen on
+`data/raw/requests`, behaviour = its ~250 offline unit tests; `reports/refactoring_benchmark.md`):
+
+| Flagged targets | Accepted | Unchanged | Verified (1st try + repaired) | Still failing (flagged / refused) | Target smell fully resolved | Median latency |
+| --- | --- | --- | --- | --- | --- | --- |
+| 18 | 17 (1 too large: 413) | 2 | **11** (9 + 2) | 4: 3 test regressions (one renamed the public auth classes), 1 removed public methods | 4 of 9 | 48 s |
+
+6 first attempts failed verification; the repair round fixed 2. Without verification all 6 would
+have been applied silently. The model is also conservative: many verified patches leave the
+target's metric smells in place.
 
 Live check (real GNN + Qwen, `apply_to_file=false`): for `requests/sessions.py` (921 lines) and
 `requests/utils.py` (1,156 lines), `scope=auto` refactored `SessionRedirectMixin` / `super_len`

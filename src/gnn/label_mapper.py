@@ -575,6 +575,7 @@ class LabelMapper:
         attribute is kept). Used after a labelling fix that only touches evaluation splits, e.g.
         the expert anchoring, so existing checkpoints can be re-scored without retraining."""
         stats: Counter = Counter()
+        pos_by_file: Dict[str, int] = {}
         for pt in sorted(Path(graph_dir).glob("*.pt")):
             data = torch.load(pt, map_location="cpu", weights_only=False)
             split = str(getattr(data, "split", ""))
@@ -585,12 +586,33 @@ class LabelMapper:
             tmp = pt.with_suffix(".pt.tmp")
             torch.save(data, tmp)
             os.replace(tmp, pt)
+            pos_by_file[pt.name] = int(st.get("pos_nodes", 0))
             stats["graphs"] += 1
             for k in ("num_nodes", "pos_nodes", "expert_labels", "line_labels", "name_labels",
                       "unresolved", "anchor_missing"):
                 stats[k] += st.get(k, 0)
         logger.info(f"Relabelled {stats['graphs']} graphs of {list(splits)} in {graph_dir}: {dict(stats)}")
+        self._update_manifest(Path(graph_dir) / "manifest.json", pos_by_file, splits)
         return stats
+
+    @staticmethod
+    def _update_manifest(path: Path, pos_by_file: Dict[str, int], splits: Sequence[str]) -> None:
+        """Keeps manifest.json (per-graph and per-split positive counts) in step with relabelled graphs."""
+        if not path.exists() or not pos_by_file:
+            return
+        m = json.loads(path.read_text(encoding="utf-8"))
+        for g in m.get("graphs", []):
+            if g.get("file") in pos_by_file:
+                g["pos_nodes"] = pos_by_file[g["file"]]
+        for s in splits:
+            if s in m.get("splits", {}):
+                m["splits"][s]["pos_nodes"] = sum(g.get("pos_nodes", 0) for g in m["graphs"] if g.get("split") == s)
+        m.setdefault("relabelled", []).append({"splits": list(splits), "graphs": len(pos_by_file)})
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(m, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+        logger.info(f"Updated {path}: " + ", ".join(f"{s} pos_nodes={m['splits'][s]['pos_nodes']}"
+                                                   for s in splits if s in m.get("splits", {})))
 
 
 def main() -> None:

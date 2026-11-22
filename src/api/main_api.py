@@ -58,6 +58,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.api.compression import compress_cpg, render_prompt_context  # noqa: E402
 from src.api.ollama_client import OllamaClient  # noqa: E402
 from src.api.scoping import RefactorScope, choose_scope, splice  # noqa: E402
+from src.api.verification import repair_feedback, verify_patch  # noqa: E402
 from src.common.cpg_schema import NODE_TYPE_TO_IDX, edge_relations, node_text  # noqa: E402
 from src.data_prep.graph_converter import CPGGraphConverter, load_joern_target  # noqa: E402
 from src.data_prep.legacy_v1 import build_legacy_graph, legacy_tensors  # noqa: E402
@@ -82,6 +83,8 @@ DEFAULT_ROOT = WORKSPACE_ROOTS[0]
 ALLOWED_ORIGINS: List[str] = [o.strip() for o in os.environ.get(
     "NODUS_CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(",") if o.strip()]
 MAX_SOURCE_CHARS = 400_000
+CONTEXT_SHARE = 0.5         # graph context <= this share of the rewritten code (chars)
+CONTEXT_MIN_CHARS = 600
 MIN_TYPE_SUPPORT = 20      # min. positive training nodes before a smell type may be reported
 
 
@@ -252,6 +255,10 @@ class RefactorSmellRequest(BaseModel):
                                    "back; file: rewrite the whole module; auto: entity unless the module is small")
     apply_to_file: bool = True
     backup: bool = True
+    require_verified: bool = Field(False, description="reject (422, nothing written) a patch that removes or "
+                                                      "breaks public names, introduces smells or fails tests")
+    repair_attempts: int = Field(1, ge=0, le=3, description="re-prompts with the verifier's findings "
+                                                            "(removed names, failing tests) when a patch fails")
 
 
 class RefactorSmellResponse(BaseModel):
@@ -265,6 +272,7 @@ class RefactorSmellResponse(BaseModel):
     bytes_written: Optional[int] = None
     applied_to_disk: bool = False
     llm_metrics: Optional[Dict[str, Any]] = None
+    verification: Optional[Dict[str, Any]] = None
     warnings: List[str] = []
     execution_time_seconds: float
     error_message: Optional[str] = None
@@ -576,6 +584,7 @@ class Analysis:
     context: str
     compact_context: str
     warnings: List[str]
+    source: str = ""
 
 
 def analyse(code: str, file_name: str, k_hop: int, fmt: str, threshold: Optional[float]) -> Analysis:
@@ -591,7 +600,7 @@ def analyse(code: str, file_name: str, k_hop: int, fmt: str, threshold: Optional
     _, compact = compress_cpg(bundle.G, flagged_ids, k_hop=1, output_format="yaml", max_budget=15,
                               node_scores=scores, node_smell_types=types)
     return Analysis(bundle, probs, type_probs, detector, thr, flagged_nodes, findings, text,
-                    schema, context, compact, warnings + state.warnings)
+                    schema, context, compact, warnings + state.warnings, code)
 
 
 def llm_context(an: Analysis, scope: Optional[RefactorScope], k_hop: int) -> Tuple[str, str]:
@@ -615,7 +624,12 @@ def llm_context(an: Analysis, scope: Optional[RefactorScope], k_hop: int) -> Tup
                            node_scores=scores, node_smell_types=types)
     small, _ = compress_cpg(G, seeds, k_hop=1, output_format="yaml", max_budget=15,
                             node_scores=scores, node_smell_types=types)
-    return render_prompt_context(full), render_prompt_context(small)
+    # the graph context may cost at most CONTEXT_SHARE of the code being rewritten (it used to
+    # dominate the prompt of small files: ~1.9x the raw-source prompt below 120 lines)
+    code_chars = len(scope.target) if scope is not None and scope.mode == "entity" else \
+        len(an.source)
+    budget = max(CONTEXT_MIN_CHARS, int(CONTEXT_SHARE * code_chars))
+    return render_prompt_context(full, max_chars=budget), render_prompt_context(small, max_chars=budget)
 
 
 # ============================================================================
@@ -737,31 +751,69 @@ async def refactor_smell(req: RefactorSmellRequest):
     # target); a client-supplied compressed_graph_context is only an echo of /analyze output
     context, context_small = await run_in_threadpool(llm_context, an, scope, req.k_hop)
 
-    res = await state.ollama_client.generate_refactoring(code, context, smell_details,
-                                                         fallback_graph_str=context_small, scope=scope)
-    if not res.get("success"):
-        code_ = 413 if res.get("too_long") else 503
-        raise HTTPException(code_, f"Coder Agent (Ollama) failed: {res.get('error')}")
-    if res.get("truncated"):
-        raise HTTPException(422, "The model's answer was cut off at the generation limit; nothing was written. "
-                                 "Try a smaller file or class.")
-    snippet, patch, explanation = extract_refactored_code_and_explanation(res.get("refactored_patch", ""), code)
-    if not snippet:
-        raise HTTPException(422, "The model did not return a Python code block; nothing was written.")
-    scope_notes: List[str] = []
-    if scope.mode == "entity":
-        err = validate_python(snippet)
-        if err:
-            raise HTTPException(422, f"The model returned invalid Python ({err}); nothing was written.")
-        new_code, scope_notes = splice(code, scope, snippet)
-    else:
+    test_root, test_rel = None, None
+    if req.file_path and os.environ.get("NODUS_TEST_CMD"):
+        tgt, _, root = resolve_workspace_path(req.file_path)
+        test_root = Path(os.environ.get("NODUS_TEST_ROOT") or (PROJECT_ROOT / root)).resolve()
+        if test_root in tgt.parents:
+            test_rel = str(tgt.relative_to(test_root))
+    target_name = scope.name if scope.mode == "entity" else None
+
+    # generate -> verify -> (repair with the verifier's feedback) ; the first attempt's failures
+    # are fatal (422/413/503), a failed repair attempt just keeps the best earlier candidate
+    best = None                   # (n_problems, attempt, new_code, patch, explanation, notes, verif, res)
+    history: List[Dict[str, Any]] = []
+    details = smell_details
+    for attempt in range(1 + req.repair_attempts):
+        res = await state.ollama_client.generate_refactoring(code, context, details,
+                                                             fallback_graph_str=context_small, scope=scope)
+        fail = None
+        if not res.get("success"):
+            fail = (413 if res.get("too_long") else 503, f"Coder Agent (Ollama) failed: {res.get('error')}")
+        elif res.get("truncated"):
+            fail = (422, "The model's answer was cut off at the generation limit; nothing was written. "
+                         "Try a smaller file or class.")
+        snippet = patch = explanation = ""
+        if fail is None:
+            snippet, patch, explanation = extract_refactored_code_and_explanation(
+                res.get("refactored_patch", ""), code)
+            if not snippet:
+                fail = (422, "The model did not return a Python code block; nothing was written.")
+        notes: List[str] = []
         new_code = snippet
-    err = validate_python(new_code)
-    if err:
-        raise HTTPException(422, f"The model returned invalid Python ({err}); nothing was written.")
-    warnings = an.warnings + scope_notes + public_api_warnings(code, new_code)
+        if fail is None and scope.mode == "entity":
+            err = validate_python(snippet)
+            if err:
+                fail = (422, f"The model returned invalid Python ({err}); nothing was written.")
+            else:
+                new_code, notes = splice(code, scope, snippet)
+        if fail is None:
+            err = validate_python(new_code)
+            if err:
+                fail = (422, f"The model returned invalid Python ({err}); nothing was written.")
+        if fail is not None:
+            history.append({"attempt": attempt + 1, "error": fail[1][:200]})
+            if best is None and attempt == 0:
+                raise HTTPException(*fail)
+            break
+        verif = await run_in_threadpool(verify_patch, code, new_code, target_name, test_root, test_rel)
+        history.append({"attempt": attempt + 1, "verified": verif["verified"], "problems": verif["problems"],
+                        "behaviour": verif["behaviour"]})
+        if best is None or len(verif["problems"]) < best[0]:
+            best = (len(verif["problems"]), attempt + 1, new_code, patch, explanation, notes, verif, res)
+        if verif["verified"]:
+            break
+        details = smell_details + "\n\n" + repair_feedback(verif)
+
+    _, chosen, new_code, patch, explanation, scope_notes, verification, res = best
+    verification = {**verification, "attempts": history, "chosen_attempt": chosen}
+    warnings = an.warnings + scope_notes
     if new_code.strip() == code.strip():
         warnings.append("The model returned the code unchanged.")
+    warnings += [f"Verification: {p}" for p in verification["problems"]]
+    if req.require_verified and not verification["verified"]:
+        raise HTTPException(422, {"message": "The patch failed verification; nothing was written.",
+                                  "verification": verification})
 
     written = None
     if req.apply_to_file and req.file_path:
@@ -778,7 +830,7 @@ async def refactor_smell(req: RefactorSmellRequest):
         bytes_written=written["bytes_written"] if written else None, applied_to_disk=written is not None,
         llm_metrics={**{k: res.get(k) for k in ("model", "prompt_tokens", "eval_tokens", "duration_seconds",
                                                 "num_ctx")}, "scope": scope.as_dict()},
-        warnings=warnings, execution_time_seconds=round(time.time() - start, 3))
+        verification=verification, warnings=warnings, execution_time_seconds=round(time.time() - start, 3))
 
 
 @app.post("/apply-refactor", response_model=ApplyRefactorResponse)

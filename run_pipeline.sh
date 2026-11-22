@@ -20,6 +20,8 @@
 # --run-name NAME keeps an experiment apart from the served model: labels, embeddings,
 # weights and baseline tables go to data/runs/NAME/, src/gnn/weights/runs/NAME/ and
 # reports/runs/NAME/; best_model.pth and reports/ are left untouched (step 8 is skipped).
+# --design-labels adds the rule-based design smells (src/data_prep/design_rules.py) in step 2;
+# off by default (no expert-split gain, see README_RUN.md), and step 2 then removes them.
 #
 # Phase-4 artifacts are never mixed with new ones: on the first schema-v2 run the old
 # data/{processed,labeled,embedded} move to data/_phase4_legacy/ and the old weights to
@@ -36,6 +38,7 @@ SEEDS="42"
 JOERN_WORKERS=2
 EXTRA_TRAIN_ARGS=""
 RUN_NAME=""
+DESIGN_LABELS=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -50,7 +53,8 @@ while [[ $# -gt 0 ]]; do
     --joern-workers) JOERN_WORKERS="$2"; shift 2 ;;
     --train-args) EXTRA_TRAIN_ARGS="$2"; shift 2 ;;
     --run-name) RUN_NAME="$2"; shift 2 ;;
-    -h|--help) sed -n 2,30p "$0"; exit 0 ;;
+    --design-labels) DESIGN_LABELS=1; shift ;;
+    -h|--help) sed -n 2,29p "$0"; exit 0 ;;
     *) echo "Unknown option $1"; exit 2 ;;
   esac
 done
@@ -98,9 +102,12 @@ fi
 if step 2; then
   log 2 "Auto-Oracle ($ORACLE_MODE)"
   if [[ "$ORACLE_MODE" == "full" ]]; then
-    "$PY" src/data_prep/auto_oracle.py
+    if (( DESIGN_LABELS )); then "$PY" src/data_prep/auto_oracle.py --design-rules
+    else "$PY" src/data_prep/auto_oracle.py; fi
   else
     "$PY" src/data_prep/auto_oracle.py --remap
+    if (( DESIGN_LABELS )); then "$PY" src/data_prep/auto_oracle.py --design-only
+    else "$PY" src/data_prep/auto_oracle.py --drop-design; fi
   fi
 fi
 

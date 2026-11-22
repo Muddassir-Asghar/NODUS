@@ -122,3 +122,43 @@ def test_refactor_endpoint_rejects_broken_snippet(monkeypatch):
         "source_code": BIG, "file_path": "samples/s.py", "scope": "entity", "apply_to_file": False,
         "custom_threshold": 0.0})
     assert r.status_code == 422
+
+
+class _SequenceLLM(_FakeLLM):
+    """Returns the answers in order and records the findings text of every call."""
+    def __init__(self, answers):
+        super().__init__(answers[0])
+        self.answers, self.details = list(answers), []
+
+    async def generate_refactoring(self, source_code, graph, details, fallback_graph_str=None, scope=None):
+        self.details.append(details)
+        self.answer = self.answers[min(len(self.details), len(self.answers)) - 1]
+        return await super().generate_refactoring(source_code, graph, details, fallback_graph_str, scope)
+
+
+def _helper_request(G, **extra):
+    helper_id = next(n for n, a in G.nodes(data=True) if a.get("label") == "METHOD" and a.get("name") == "helper")
+    return {"source_code": BIG, "file_path": "samples/s.py", "scope": "entity", "affected_nodes": [helper_id],
+            "apply_to_file": False, **extra}
+
+
+def test_repair_loop_feeds_verifier_problems_back(monkeypatch):
+    renamed = "```python\ndef helper_v2(x):\n    return (x + 1) * 2\n```"
+    fixed = "```python\ndef helper(x):\n    return (x + 1) * 2\n```"
+    fake = _SequenceLLM([renamed, fixed])
+    monkeypatch.setattr(main_api.state, "ollama_client", fake)
+    G = main_api.build_graph(BIG, "s.py").G
+    r = TestClient(main_api.app).post("/refactor-smell", json=_helper_request(G))
+    assert r.status_code == 200, r.text
+    v = r.json()["verification"]
+    assert len(fake.details) == 2 and "PREVIOUS ATTEMPT REJECTED" in fake.details[1]
+    assert "helper" in fake.details[1] and v["verified"] and v["chosen_attempt"] == 2
+    assert not v["attempts"][0]["verified"]
+
+
+def test_require_verified_rejects_when_repair_fails(monkeypatch):
+    renamed = "```python\ndef helper_v2(x):\n    return (x + 1) * 2\n```"
+    monkeypatch.setattr(main_api.state, "ollama_client", _SequenceLLM([renamed]))
+    G = main_api.build_graph(BIG, "s.py").G
+    r = TestClient(main_api.app).post("/refactor-smell", json=_helper_request(G, require_verified=True))
+    assert r.status_code == 422 and "verification" in r.text
