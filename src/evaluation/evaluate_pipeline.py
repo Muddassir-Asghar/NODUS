@@ -15,7 +15,7 @@ import math
 import os
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 import matplotlib
 matplotlib.use("Agg")
@@ -31,7 +31,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.api.compression import compress_cpg
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("nodus.evaluation")
@@ -375,7 +374,7 @@ def plot_gantt_chart():
     for idx, (task_name, start, end, completed) in enumerate(reversed(tasks)):
         color = "#2563eb" if completed else "#94a3b8"
         hatch = "" if completed else "//"
-        bar = ax.barh(idx, end - start, left=start, color=color, edgecolor="#1e293b",
+        ax.barh(idx, end - start, left=start, color=color, edgecolor="#1e293b",
                       height=0.55, hatch=hatch, alpha=0.9)
         status_text = "Done" if completed else "Planned"
         ax.text(end + 0.15, idx, f"{status_text} (W{start}-W{end})",

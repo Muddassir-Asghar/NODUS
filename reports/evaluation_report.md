@@ -1,10 +1,10 @@
 # Nodus - Experimental Report
 
-_Generated 2026-11-21 from on-disk artifacts by `src/evaluation/generate_report_artifacts.py`._
+_Generated 2026-11-22 from on-disk artifacts by `src/evaluation/generate_report_artifacts.py`._
 
 ## 1. Corpus
 
-* Graphs: **5,288**, nodes: **3,805,932**, design-smell nodes: **246,827 (6.5%)**
+* Graphs: **5,288**, nodes: **3,805,932**, design-smell nodes: **245,641 (6.5%)**
 * Split mode: **graph** - no file contributes nodes to more than one split
 
 | Split | Graphs | Nodes | Positive rate |
@@ -12,7 +12,7 @@ _Generated 2026-11-21 from on-disk artifacts by `src/evaluation/generate_report_
 | val | 753 | 500,339 | 7.09% |
 | train | 3,697 | 2,730,355 | 6.72% |
 | test | 824 | 570,856 | 4.66% |
-| expert | 14 | 4,382 | 32.54% |
+| expert | 14 | 4,382 | 5.48% |
 
 | Smell type | Positive nodes |
 |---|---|
@@ -41,7 +41,7 @@ Thresholds (node level and function/class level) calibrated on validation and ap
 | test | node | 570,856 | 0.9474 ± 0.0016 | 0.6306 ± 0.0016 | 0.5837 ± 0.0038 | 0.6603 ± 0.0073 | 0.6196 ± 0.0053 |
 | test | function/class | 10,640 | 0.9521 ± 0.0010 | 0.9241 ± 0.0008 | 0.8213 ± 0.0104 | 0.8413 ± 0.0058 | 0.8311 ± 0.0026 |
 | test | function/class, learnable types | 10,603 | 0.9540 ± 0.0011 | 0.9259 ± 0.0010 | 0.8205 ± 0.0103 | 0.8460 ± 0.0063 | 0.8330 ± 0.0024 |
-| expert | node | 4,382 | 0.9415 ± 0.0068 | 0.3749 ± 0.0017 | 0.6669 ± 0.0162 | 0.1222 ± 0.0020 | 0.2066 ± 0.0034 |
+| expert | node | 4,382 | 0.9415 ± 0.0069 | 0.3749 ± 0.0017 | 0.6669 ± 0.0162 | 0.1222 ± 0.0020 | 0.2066 ± 0.0034 |
 | expert | function/class | 310 | 0.6037 ± 0.0034 | 0.8338 ± 0.0020 | 0.8829 ± 0.0743 | 0.1194 ± 0.0039 | 0.2103 ± 0.0075 |
 | expert | function/class, learnable types | 142 | 0.8141 ± 0.0057 | 0.7927 ± 0.0023 | 0.8338 ± 0.1001 | 0.2593 ± 0.0131 | 0.3947 ± 0.0239 |
 | val | node | 500,339 | 0.9592 ± 0.0006 | 0.7566 ± 0.0032 | 0.6934 ± 0.0017 | 0.6914 ± 0.0069 | 0.6924 ± 0.0034 |

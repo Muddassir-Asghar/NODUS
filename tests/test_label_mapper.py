@@ -98,7 +98,7 @@ def test_pysmell_paths_map_to_checkout_root():
     from src.gnn.label_mapper import pysmell_rel
     assert pysmell_rel("Django", "django/django/db/models/base.py") == "pysmell@django/django/db/models/base.py"
     assert pysmell_rel("matplotlib", "matplotlib/lib/matplotlib/axes.py") == "pysmell@matplotlib/lib/matplotlib/axes.py"
-    assert pysmell_rel("numpy", "numpy\setup.py") == "pysmell@numpy/setup.py"
+    assert pysmell_rel("numpy", r"numpy\setup.py") == "pysmell@numpy/setup.py"
 
 
 def test_old_release_shares_split_with_current_checkout(tmp_path):

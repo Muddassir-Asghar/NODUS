@@ -143,8 +143,8 @@ fewer than 200 training positives (mostly design smells such as Shotgun Surgery,
 | Model | Node test AUC / AP | Entity test AUC / AP | Expert entity (learnable) AUC / AP |
 | --- | --- | --- | --- |
 | prior | 0.500 / 0.047 | 0.500 / 0.326 | 0.500 / 0.507 |
-| size rule | 0.553 / 0.139 | 0.834 / 0.819 | **0.917 / 0.891** |
-| MLP (same features, no graph) | 0.797 / 0.287 | 0.915 / 0.878 | 0.728 / 0.761 |
+| size rule | 0.553 / 0.139 | 0.834 / 0.818 | **0.916 / 0.890** |
+| MLP (same features, no graph) | 0.797 / 0.287 | 0.915 / 0.877 | 0.728 / 0.761 |
 | **NodusGNN** | **0.947 / 0.631** | **0.952 / 0.924** (F1 0.831) | 0.814 / 0.793 |
 
 **Repo holdout** (scipy never seen in training; `reports/runs/repo_holdout/`)
@@ -152,9 +152,9 @@ fewer than 200 training positives (mostly design smells such as Shotgun Surgery,
 | Model | Node test AUC / AP | Entity test AUC / AP | Expert entity (learnable) AUC / AP |
 | --- | --- | --- | --- |
 | prior | 0.500 / 0.036 | 0.500 / 0.333 | 0.500 / 0.507 |
-| size rule | 0.560 / 0.148 | 0.915 / 0.909 | **0.917 / 0.891** |
+| size rule | 0.560 / 0.148 | 0.915 / 0.909 | **0.916 / 0.890** |
 | MLP | 0.794 / 0.259 | 0.935 / 0.917 | 0.731 / 0.757 |
-| **NodusGNN** | **0.943 ± 0.003 / 0.501 ± 0.028** | **0.948 ± 0.008 / 0.918 ± 0.013** (F1 0.809) | 0.777 ± 0.022 / 0.760 ± 0.028 |
+| **NodusGNN** | **0.943 ± 0.003 / 0.501 ± 0.028** | **0.947 ± 0.008 / 0.918 ± 0.013** (F1 0.809) | 0.777 ± 0.022 / 0.760 ± 0.027 |
 
 Reading the tables:
 

@@ -428,7 +428,7 @@ class Trainer:
                     del logits, type_logits, loss_sum
                 del batch
             except torch.cuda.OutOfMemoryError:
-                batch = None
+                batch = None  # noqa: F841 - drop the reference so its GPU memory can be freed
                 self._handle_oom(sampler, f"train batch {b_idx}")
                 window_nodes = window_batches = 0
                 continue
@@ -479,7 +479,7 @@ class Trainer:
                         pts.append(torch.sigmoid(type_logits[pos].float()).cpu())
                 del batch, logits, type_logits
             except torch.cuda.OutOfMemoryError:
-                batch = None
+                batch = None  # noqa: F841 - drop the reference so its GPU memory can be freed
                 self._handle_oom(sampler, f"eval batch {b_idx}")
         free_cuda(self.device)
         if not probs:
