@@ -39,7 +39,7 @@ Modern generative AI coding assistants (GitHub Copilot, Cursor, ChatGPT, Claude 
    - Because Java benchmarks (`MLCQ`, `RefactoringMiner`) target Java ecosystems, Nodus strictly targets **Python repositories**.
    - **MLCQ is NOT used.**
 2. **UI Strategy: Operational FastAPI + Cytoscape.js Studio (Now) -> React/Docker SaaS (Iteration 4).**
-   - Early proposal scoping built a Next.js/React Flow POC-Lite UI mockup; for Phase 3–4 execution, the operational dashboard was implemented directly in **`src/api/static/`** (`index.html`, `dashboard.css`, `dashboard.js`) served by FastAPI using **Cytoscape.js 3.28.1 + Dagre + `cytoscape-node-html-label`**.
+   - Early proposal scoping built a Next.js/React Flow POC-Lite UI mockup; for Phase 3–4 execution, the operational dashboard was implemented directly in **`src/api/static/`** served by FastAPI. It was rebuilt on 2026-11-27 for non-technical users (plain ES modules, Cytoscape.js 3.28.1 + Dagre for graphs; see README_RUN.md §3).
    - **Light Mode Design System:** Clean white/off-white surfaces (`#f8fafc` / `#ffffff`), crisp orange accent (`#f97316`), blue normal nodes, crimson/rose smelly nodes, emerald green refactored nodes, and interactive smell-to-node cross-highlighting.
    - **Interactive Workflow (Implemented):** Opens on a **Welcome / Code Ingestion Landing Page** (paste Python code, upload `.py` files, or select presets) $\rightarrow$ transitions into the 3-column studio (File Explorer + Code Editor Drawer | Cytoscape CPG Canvas + YAML Overlay | Architectural Smells Panel) $\rightarrow$ runs **real-time on-demand Qwen-2.5-Coder refactoring** when clicking `Auto-Refactor (AI)` $\rightarrow$ writes directly to disk with automatic backups in `samples - Copy/` and one-click `Revert`.
    - Full React/Node multi-tenant SaaS, Docker containers, and GitHub OAuth/PR creation remain planned for Iteration 4.
@@ -188,7 +188,8 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 │   │   ├── verification.py    # patch verification: interface, smell delta, optional before/after tests, repair feedback
 │   │   ├── ollama_client.py   # Async Ollama client (qwen2.5-coder:7b-instruct-q4_K_M), file / entity prompts
 │   │   ├── main_api.py        # FastAPI app serving UI + /analyze-and-refactor, /refactor-smell, /apply-refactor, /revert-file, /health
-│   │   └── static/            # Interactive Cytoscape.js Web Studio (index.html, css/dashboard.css, js/dashboard.js, figures/)
+│   │   ├── projects.py        # dashboard projects: upload / zip / GitHub ingestion, plain-language analytics, graphs, compare
+│   │   └── static/            # dashboard: index.html, css/app.css, js/{app,api,state,ui,fix}.js, js/views/{start,overview,code,graphs,compare,report}.js
 │   └── evaluation/
 │       ├── baselines.py                     # prior / type prior / size rule / logreg / MLP on the GNN splits (CPU)
 │       ├── evaluate_pipeline.py             # 3-way prompt-token accounting via the API pipeline, confusion matrix, plots
@@ -207,7 +208,7 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 ├── samples/                   # 7 sample modules (main.py, user_manager.py, data_processor.py, routes.py, database.py, geometry_calculator.py, matrix_aggregator.py)
 ├── samples - Copy/            # Original backups created automatically by execute_file_write / revert flow
 ├── instructions/              # instructions_phase1.md .. instructions_phase4.md
-├── tests/                     # pytest suite (100 tests, CPU only; pytest.ini limits collection to tests/)
+├── tests/                     # pytest suite (111 tests, CPU only; pytest.ini limits collection to tests/)
 ├── run_nodus / run_nodus.bat / run_nodus.sh  # One-click launchers (bind 127.0.0.1)
 ├── run_pipeline.sh            # steps 1-8: fetch, oracle, graphs, labels, embed, baselines, train, report; --run-name
 ├── run_phase4_pipeline.sh     # deprecated alias -> run_pipeline.sh
@@ -237,7 +238,7 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 
 ## 9. Status of the Post-Mid-Eval Audit (2026-11-20, re-run 2026-11-21)
 
-### Fixed in code (verified: 100/100 tests, full pipeline steps 1-8 on the GPU, API serving the new checkpoint)
+### Fixed in code (verified: 111/111 tests, full pipeline steps 1-8 on the GPU, API serving the new checkpoint)
 | Issue | Fix |
 | --- | --- |
 | Training corpus had 0 Joern graphs (AST fallback only, AST + sibling "CFG") | Joern export fixed; Python-native CPG with 9 semantic relations is the default backend |
@@ -272,14 +273,14 @@ with `design` flag + projection `scope`, explicit Smellcheck/Pylint code tables)
 3. **Token cost on small files:** below ~120 lines (no scoping) the prompt is about 1.9x the raw-source prompt; with the context budget the prompt is 1.56x raw below 120 lines, breaks even overall and is 0.45x at >= 800 lines. Patch quality is now measured (§8): 11 of 17 verified, but the model is conservative (target smell fully removed in 4 of 9) and the test run is a subprocess in a temp copy, not a Docker sandbox.
 4. `main.tex` narrative still describes Phase-4 graphs as "Joern CPGs (AST/CFG/CDG)" and uses Phase-4 numbers. Correcting that is your call; the final thesis must use the §8 re-run numbers.
 5. 152 Python-2 files are skipped (logged in `data/processed/manifest.json -> skipped`); kept out on purpose, because Radon/Pylint/Flake8 cannot parse them and their labels would be PySmell-only (122 are pysmell@ansible). Joern full-corpus extraction is done (§8; 20 min with the batched extractor). Joern parses Python 2, but those files are skipped there too, so both backends use the same file set.
-6. Frontend (`src/api/static/`) unchanged: presets with hand-written refactorings, hard-coded 0.92/0.05 probabilities, smell names inferred from node labels. Wire it to `findings`, `flagged_smelly_nodes[].smell_probability`, `detector` and `warnings`.
+6. Frontend rebuilt (2026-11-27): projects from a file, a zip or a public GitHub repository; plain-language health score, problem categories (hard to follow, design, repeated, unused), code view with highlighted problems, four switchable graphs, side-by-side compare with the analytics of both versions, AI fixes through the verified `/refactor-smell`, printable report. Verified with 11 API tests and a headless-Chrome walkthrough (23 steps + real upload / GitHub / AI-fix flows, no JavaScript errors). Private GitHub repositories are not supported yet.
 
 ---
 
 ## 10. Immediate Next Steps & Remaining Roadmap (Iterations 3–4)
 
 - **Step 1 — Finish measurement:** done (§8): graph split, repo holdout, token benchmark, patch-verification benchmark, design-rule experiment.
-- **Step 2 — Frontend:** consume the new response fields (see §9 item 6).
+- **Step 2 — Frontend:** done (§9 item 6). Possible next steps: private GitHub repositories (token), pull-request style export of accepted fixes.
 - **Step 3 — Multi-Agent Debate (Iteration 3):** Architect (API model), Programmer (local Qwen), Validator; max 3 rounds; input = compressed CPG + `findings`.
 - **Step 4 — TDD verification loop (Iteration 3):** verification + repair loop exist (`verification.py`); remaining: run the tests in a Docker sandbox and generate characterization tests when a project has none.
 - **Step 5 — Benchmarks & SaaS (Iteration 4):** RefactorBench / BugsInPy / SWE-bench Python subsets, ablations (with/without CPG+GNN context, with/without MAD), React/Docker deployment.

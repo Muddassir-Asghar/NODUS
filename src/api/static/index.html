@@ -3,580 +3,67 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Nodus POC — Architecture-Aware Multi-Agent Refactoring System</title>
-  <meta name="description" content="Nodus Architecture-Aware Multi-Agent System - Code Property Graph (CPG) Canvas & Autonomous Refactoring Studio">
-  
-  <!-- Modern Google Fonts -->
+  <title>Nodus Code Health</title>
+  <meta name="description" content="Upload Python code or connect a GitHub repository to see its health, problems explained in plain language, graphs, and AI-suggested fixes.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23fb923c'/%3E%3Cstop offset='1' stop-color='%23ea580c'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M16 7l9 5-9 5-9-5 9-5zm-9 9l9 5 9-5M7 20l9 5 9-5' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  
-  <!-- FontAwesome Icons -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-  
-  <!-- Cytoscape Graph Engine + Dagre Layout + HTML Label Plugin -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/cytoscape-dagre@2.5.0/cytoscape-dagre.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/cytoscape-node-html-label@1.2.2/dist/cytoscape-node-html-label.min.js"></script>
-  
-  <!-- Dashboard Custom Stylesheet -->
-  <link rel="stylesheet" href="/static/css/dashboard.css">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script>
+    // apply the saved theme before first paint (no flash); storage may be unavailable
+    try { const t = localStorage.getItem("nodus-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/cytoscape-dagre@2.5.0/cytoscape-dagre.min.js" defer></script>
+  <script type="module" src="/static/js/app.js"></script>
 </head>
-<body class="light-theme">
-  <!-- Top Navigation Header -->
-  <header class="app-header">
-    <div class="header-left">
-      <div class="brand-container">
-        <div class="brand-icon">
-          <i class="fa-solid fa-layer-group"></i>
-        </div>
-        <div class="brand-meta">
-          <div class="brand-title-row">
-            <span class="brand-name">Nodus</span>
-            <span class="badge-poc">POC</span>
-          </div>
-          <span class="brand-sub">Architecture-Aware Multi-Agent System</span>
-        </div>
-      </div>
-
-      <!-- Active Breadcrumb Selector -->
-      <div class="breadcrumb-selector" id="repo-breadcrumb" title="Current Repository Target">
-        <i class="fa-solid fa-code-fork fork-icon"></i>
-        <span class="repo-name" id="current-repo-label">django/django</span>
-        <span class="breadcrumb-divider">&gt;</span>
-        <span class="file-name" id="current-file-label">src/main.py</span>
-      </div>
-    </div>
-
-    <div class="header-right">
-      <div class="telemetry-pill-swarm" id="pill-swarm-status">
-        <span class="status-dot green"></span>
-        <span class="pill-text">Multi-Agent Swarm Online</span>
-      </div>
-
-      <button class="btn btn-header btn-primary" id="btn-header-new-upload" title="Upload or Paste New Code">
-        <i class="fa-solid fa-cloud-arrow-up"></i> Upload / Paste Code
-      </button>
-
-      <button class="btn btn-header btn-outline" id="btn-connect-github">
-        <i class="fa-solid fa-link"></i> Connect GitHub
-      </button>
-
-      <button class="btn btn-header btn-outline" id="btn-switch-repo">
-        <i class="fa-solid fa-repeat"></i> Switch Repo
-      </button>
-
-      <button class="btn btn-header btn-eval" id="btn-eval-modal" title="View Academic Evaluation Figures & Report">
-        <i class="fa-solid fa-chart-line"></i> Evaluation Report
-      </button>
-    </div>
+<body>
+  <a class="skip-link" href="#view">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#/start" aria-label="Nodus home">
+      <span class="brand-icon" aria-hidden="true" data-icon="layers"></span>
+      <span class="brand-text">
+        <span class="brand-name">Nodus</span>
+        <span class="brand-sub">Code health</span>
+      </span>
+    </a>
+    <button class="project-chip" id="project-chip" type="button" hidden>
+      <span data-icon="folder"></span><span class="project-chip-name"></span>
+      <span class="grade-dot" aria-hidden="true"></span>
+    </button>
+    <div class="topbar-spacer"></div>
+    <span class="status-pill" id="status-pill" role="status"><span class="dot"></span><span class="txt">Connecting…</span></span>
+    <button class="icon-btn" id="help-btn" type="button" aria-label="What do these terms mean?" title="What do these terms mean?"><span data-icon="help"></span></button>
+    <button class="icon-btn" id="theme-btn" type="button" aria-label="Switch light or dark mode" title="Switch light or dark mode"><span data-icon="moon"></span></button>
   </header>
 
-  <!-- ========================================================================= -->
-  <!-- WELCOME / CODE INGESTION LANDING PAGE (Initial View on Startup)          -->
-  <!-- ========================================================================= -->
-  <section class="landing-page" id="landing-page">
-    <div class="landing-container">
-      <!-- Hero Banner -->
-      <div class="landing-hero">
-        <div class="landing-badge">
-          <i class="fa-solid fa-diagram-project"></i> Architecture-Aware Multi-Agent System
-        </div>
-        <h1 class="landing-title">Code Property Graph (CPG) & Flaw Detection Studio</h1>
-        <p class="landing-subtitle">
-          Paste your Python code or upload a file below to construct the structural CPG, detect architectural code smells with GNN, and execute real-time AI refactoring.
-        </p>
+  <div class="shell">
+    <nav class="sidebar" aria-label="Main">
+      <a class="nav-item" href="#/start" data-view="start"><span data-icon="home"></span><span>Start</span></a>
+      <a class="nav-item" href="#/overview" data-view="overview" data-needs-project><span data-icon="gauge"></span><span>Overview</span></a>
+      <a class="nav-item" href="#/code" data-view="code" data-needs-project><span data-icon="code"></span><span>Code</span></a>
+      <a class="nav-item" href="#/graphs" data-view="graphs" data-needs-project><span data-icon="graph"></span><span>Graphs</span></a>
+      <a class="nav-item" href="#/compare" data-view="compare" data-needs-project><span data-icon="columns"></span><span>Compare</span></a>
+      <a class="nav-item" href="#/report" data-view="report" data-needs-project><span data-icon="report"></span><span>Report</span></a>
+      <div class="sidebar-foot">
+        <div class="ai-mini" id="ai-mini" hidden></div>
       </div>
-
-      <!-- Main Ingestion Card -->
-      <div class="landing-card">
-        <!-- Input Mode Tabs -->
-        <div class="landing-tabs">
-          <button type="button" class="landing-tab active" id="tab-paste-code">
-            <i class="fa-solid fa-code"></i> Paste Python Code
-          </button>
-          <button type="button" class="landing-tab" id="tab-upload-file">
-            <i class="fa-solid fa-cloud-arrow-up"></i> Upload File (.py)
-          </button>
-        </div>
-
-        <!-- Tab 1: Paste Code Body -->
-        <div class="tab-pane active" id="pane-paste-code">
-          <div class="input-meta-row">
-            <div class="filename-input-group">
-              <label for="landing-filename-input"><i class="fa-regular fa-file-code"></i> Filename:</label>
-              <input type="text" id="landing-filename-input" value="main.py" placeholder="e.g. user_manager.py">
-            </div>
-            <div class="sample-snippets-pills">
-              <span class="pill-label">Insert Sample:</span>
-              <button type="button" class="btn-sample-pill" id="btn-sample-god-class">God Class</button>
-              <button type="button" class="btn-sample-pill" id="btn-sample-long-param">Long Parameters</button>
-              <button type="button" class="btn-sample-pill" id="btn-sample-feature-envy">Feature Envy</button>
-              <button type="button" class="btn-sample-pill btn-clear-pill" id="btn-clear-code">Clear</button>
-            </div>
-          </div>
-
-          <div class="code-editor-container">
-            <textarea id="landing-code-textarea" class="landing-code-input" spellcheck="false" placeholder="# Paste your Python code here...
-class OrderProcessor:
-    def process_order(self, order_id, user_id, items, shipping_addr, billing_addr, discount, coupon, currency, tax_rate):
-        # Long Parameter List & God Class Smell
-        pass"></textarea>
-          </div>
-        </div>
-
-        <!-- Tab 2: Upload File Body -->
-        <div class="tab-pane" id="pane-upload-file" style="display: none;">
-          <div class="dropzone-area" id="landing-dropzone">
-            <input type="file" id="landing-file-input" accept=".py,.pyw,.txt" style="display: none;">
-            <div class="dropzone-content" id="dropzone-content">
-              <div class="dropzone-icon">
-                <i class="fa-solid fa-cloud-arrow-up"></i>
-              </div>
-              <h3>Drag & drop your Python file here</h3>
-              <p>Supports <code>.py</code> scripts and packages</p>
-              <button type="button" class="btn btn-secondary btn-browse" id="btn-browse-file">
-                <i class="fa-regular fa-folder-open"></i> Browse Files
-              </button>
-            </div>
-            <div class="dropzone-file-preview" id="dropzone-file-preview" style="display: none;">
-              <div class="file-preview-card">
-                <i class="fa-brands fa-python text-blue"></i>
-                <div class="file-preview-info">
-                  <span class="preview-filename" id="preview-filename">module.py</span>
-                  <span class="preview-filesize" id="preview-filesize">0 KB</span>
-                </div>
-                <button type="button" class="btn-remove-file" id="btn-remove-uploaded-file" title="Remove File">&times;</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Action Row -->
-        <div class="landing-actions-row">
-          <div class="landing-telemetry-hint">
-            <i class="fa-solid fa-circle-check text-green"></i> Joern CPG & Nodus GNN active (Local RTX 5060 8GB Envelope)
-          </div>
-          <button type="button" class="btn btn-primary btn-analyze-launch" id="btn-launch-analysis">
-            <i class="fa-solid fa-wand-magic-sparkles"></i> Analyze with Nodus (Extract CPG & Flaws)
-          </button>
-        </div>
-      </div>
-
-      <!-- Quick Benchmark Presets Row -->
-      <div class="landing-benchmarks">
-        <div class="benchmarks-title">
-          <span>Or Explore Pre-Configured Benchmark Repositories:</span>
-        </div>
-        <div class="benchmarks-grid">
-          <div class="benchmark-card" data-preset="main-demo">
-            <div class="bench-icon"><i class="fa-brands fa-python"></i></div>
-            <div class="bench-info">
-              <strong>user_manager.py</strong>
-              <span>God Class & High Coupling (4 smells)</span>
-            </div>
-            <i class="fa-solid fa-chevron-right bench-arrow"></i>
-          </div>
-          <div class="benchmark-card" data-preset="order-service">
-            <div class="bench-icon"><i class="fa-brands fa-python"></i></div>
-            <div class="bench-info">
-              <strong>order_service.py</strong>
-              <span>Feature Envy & Multiple Responsibilities</span>
-            </div>
-            <i class="fa-solid fa-chevron-right bench-arrow"></i>
-          </div>
-          <div class="benchmark-card" data-preset="payment-gateway">
-            <div class="bench-icon"><i class="fa-brands fa-python"></i></div>
-            <div class="bench-info">
-              <strong>payment_gateway.py</strong>
-              <span>Long Parameter List & Hardcoded Credentials</span>
-            </div>
-            <i class="fa-solid fa-chevron-right bench-arrow"></i>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Main 3-Column Studio Grid -->
-  <main class="studio-layout" id="studio-layout" style="display: none;">
-    
-    <!-- LEFT PANEL: Repository Explorer -->
-    <aside class="panel-explorer">
-      <div class="panel-header">
-        <div class="panel-header-title">
-          <i class="fa-regular fa-folder"></i>
-          <span>EXPLORER</span>
-        </div>
-        <div class="panel-header-badges">
-          <span class="badge-tag">Python CPG</span>
-          <span class="badge-tag">AST v2</span>
-        </div>
-      </div>
-
-      <div class="explorer-path">
-        <span>repository / cpg_target</span>
-      </div>
-
-      <!-- File Navigation Tree -->
-      <nav class="file-tree" id="file-tree-container">
-        <!-- src folder -->
-        <div class="tree-group open">
-          <div class="tree-folder">
-            <i class="fa-solid fa-chevron-down tree-arrow"></i>
-            <i class="fa-regular fa-folder-open folder-icon"></i>
-            <span>src</span>
-          </div>
-          <div class="tree-children">
-            <div class="tree-item active" data-file="src/main.py" data-preset="main-demo">
-              <i class="fa-brands fa-python file-icon"></i>
-              <span class="item-name">main.py</span>
-              <span class="badge-smell-count count-red"><i class="fa-solid fa-circle-exclamation"></i> 3</span>
-            </div>
-            <div class="tree-item" data-file="src/user_manager.py" data-preset="god-class">
-              <i class="fa-brands fa-python file-icon"></i>
-              <span class="item-name">user_manager.py</span>
-              <span class="badge-smell-count count-red"><i class="fa-solid fa-circle-exclamation"></i> 4</span>
-            </div>
-            <div class="tree-item" data-file="src/data_processor.py" data-preset="long-params">
-              <i class="fa-brands fa-python file-icon"></i>
-              <span class="item-name">data_processor.py</span>
-              <span class="badge-smell-count count-red"><i class="fa-solid fa-circle-exclamation"></i> 3</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- api folder -->
-        <div class="tree-group open">
-          <div class="tree-folder">
-            <i class="fa-solid fa-chevron-down tree-arrow"></i>
-            <i class="fa-regular fa-folder-open folder-icon"></i>
-            <span>api</span>
-          </div>
-          <div class="tree-children">
-            <div class="tree-item" data-file="api/routes.py" data-preset="routes-demo">
-              <i class="fa-brands fa-python file-icon"></i>
-              <span class="item-name">routes.py</span>
-              <span class="badge-smell-count count-orange"><i class="fa-solid fa-circle-exclamation"></i> 1</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- models folder -->
-        <div class="tree-group open">
-          <div class="tree-folder">
-            <i class="fa-solid fa-chevron-down tree-arrow"></i>
-            <i class="fa-regular fa-folder-open folder-icon"></i>
-            <span>models</span>
-          </div>
-          <div class="tree-children">
-            <div class="tree-item" data-file="models/database.py" data-preset="database-demo">
-              <i class="fa-brands fa-python file-icon"></i>
-              <span class="item-name">database.py</span>
-              <span class="badge-smell-count count-orange"><i class="fa-solid fa-circle-exclamation"></i> 1</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- utils folder -->
-        <div class="tree-group open">
-          <div class="tree-folder">
-            <i class="fa-solid fa-chevron-down tree-arrow"></i>
-            <i class="fa-regular fa-folder-open folder-icon"></i>
-            <span>utils</span>
-          </div>
-          <div class="tree-children">
-            <div class="tree-item" data-file="utils/geometry_calculator.py" data-preset="clean-sample">
-              <i class="fa-brands fa-python file-icon"></i>
-              <span class="item-name">geometry_calculator.py</span>
-              <span class="badge-smell-count count-green"><i class="fa-solid fa-check"></i> Clean</span>
-            </div>
-          </div>
-        </div>
-      </nav>
-
-      <!-- Collapsible Live Source Editor Drawer -->
-      <div class="explorer-editor-drawer" id="explorer-editor-drawer">
-        <div class="drawer-header" id="btn-toggle-editor-drawer">
-          <span><i class="fa-solid fa-code"></i> Python Source Editor</span>
-          <i class="fa-solid fa-chevron-up drawer-toggle-icon" id="icon-drawer-arrow"></i>
-        </div>
-        <div class="drawer-content" id="drawer-content-body">
-          <div class="editor-mode-toggle-bar">
-            <button class="editor-mode-btn active" id="btn-mode-original" title="View original code with architectural smells">
-              <i class="fa-solid fa-code"></i> Original (Smelly)
-            </button>
-            <button class="editor-mode-btn mode-clean" id="btn-mode-refactored" title="View AI refactored implementation">
-              <i class="fa-solid fa-wand-magic-sparkles"></i> Refactored (Clean)
-            </button>
-            <button class="editor-mode-btn mode-save-disk" id="btn-save-editor-to-disk" title="Write editor code directly into file on disk">
-              <i class="fa-solid fa-floppy-disk"></i> Apply to File
-            </button>
-          </div>
-          <textarea id="source-code-editor" spellcheck="false" placeholder="Python source code..."></textarea>
-          
-          <div class="drawer-actions">
-            <div class="drawer-settings-row">
-              <label>Threshold: <strong id="val-threshold">0.51</strong></label>
-              <input type="range" id="slider-threshold" min="0.10" max="0.99" step="0.01" value="0.51">
-            </div>
-            <div class="drawer-settings-row">
-              <label>k-Hop: <strong id="val-khop">2</strong></label>
-              <input type="range" id="slider-khop" min="1" max="4" step="1" value="2">
-            </div>
-            <div class="drawer-toggle-row">
-              <label class="toggle-switch">
-                <input type="checkbox" id="toggle-invoke-llm">
-                <span class="switch-slider"></span>
-                <span class="switch-label">Pre-Generate Patches (Optional)</span>
-              </label>
-            </div>
-            <button class="btn btn-primary btn-block" id="btn-run-pipeline">
-              <i class="fa-solid fa-play"></i> Run Full Nodus Pipeline
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div class="explorer-footer">
-        <div class="footer-row">
-          <span class="footer-label">Active Project</span>
-          <span class="footer-val">Python 3.11</span>
-        </div>
-        <div class="footer-row">
-          <span class="footer-label">CPG Extraction</span>
-          <span class="footer-val val-green">Synchronized</span>
-        </div>
-      </div>
-    </aside>
-
-    <!-- CENTER PANEL: Code Property Graph (CPG) Canvas -->
-    <section class="panel-canvas">
-      <div class="canvas-header">
-        <div class="canvas-title-group">
-          <i class="fa-solid fa-chart-line canvas-icon"></i>
-          <span class="canvas-title">Code Property Graph (CPG) Canvas</span>
-          <span class="badge-tag-canvas">Interactive Pan &amp; Zoom</span>
-        </div>
-
-        <!-- Center Graph HUD Legend -->
-        <div class="canvas-legend">
-          <div class="legend-entry">
-            <span class="legend-line line-cfg"></span>
-            <span>Control Flow (CFG)</span>
-          </div>
-          <div class="legend-entry">
-            <span class="legend-line line-dfg"></span>
-            <span>Data Flow (DFG)</span>
-          </div>
-          <div class="legend-entry">
-            <span class="legend-dot dot-smell"></span>
-            <span>Smell Target</span>
-          </div>
-          <div class="legend-entry">
-            <span class="legend-dot dot-refactored"></span>
-            <span>Refactored</span>
-          </div>
-        </div>
-
-        <div class="canvas-actions">
-          <button class="btn btn-canvas-tool" id="btn-fit-graph" title="Fit Entire Graph to View">
-            <i class="fa-solid fa-expand"></i> Fit Graph
-          </button>
-          <button class="btn btn-canvas-tool" id="btn-toggle-yaml" title="Toggle Raw Compressed YAML">
-            <i class="fa-solid fa-file-code"></i> YAML
-          </button>
-        </div>
-      </div>
-
-      <!-- Graph Viewport Container -->
-      <div class="canvas-viewport" id="canvas-viewport">
-        <!-- Cytoscape Target Container -->
-        <div id="cy-graph"></div>
-
-        <!-- Floating YAML Context Overlay -->
-        <div class="yaml-overlay" id="yaml-overlay" style="display: none;">
-          <div class="yaml-overlay-header">
-            <span><i class="fa-solid fa-compress"></i> Compressed Graph Context (LLM Input Schema)</span>
-            <button class="btn-close-yaml" id="btn-close-yaml">&times;</button>
-          </div>
-          <pre><code id="yaml-code-output"># Loading compressed graph context...</code></pre>
-        </div>
-
-        <!-- Canvas Bottom-Left Controls -->
-        <div class="canvas-controls-float">
-          <button class="canvas-btn" id="btn-zoom-in" title="Zoom In"><i class="fa-solid fa-plus"></i></button>
-          <button class="canvas-btn" id="btn-zoom-out" title="Zoom Out"><i class="fa-solid fa-minus"></i></button>
-          <button class="canvas-btn" id="btn-reset-zoom" title="Reset View"><i class="fa-solid fa-arrows-rotate"></i></button>
-        </div>
-
-        <!-- Canvas Bottom-Left Info Hint -->
-        <div class="canvas-hint">
-          <i class="fa-solid fa-circle-info"></i> Click any Code Smell on the right to focus and auto-highlight CPG nodes
-        </div>
-
-        <!-- Canvas Bottom-Right Mini-Map Navigator Box -->
-        <div class="canvas-minimap-box" id="canvas-minimap-box">
-          <div class="minimap-grid">
-            <div class="minimap-node node-1"></div>
-            <div class="minimap-node node-2"></div>
-            <div class="minimap-node node-3"></div>
-            <div class="minimap-node node-4"></div>
-            <div class="minimap-node node-5"></div>
-            <div class="minimap-node node-6"></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- RIGHT PANEL: Architectural Smells & Actionable AI Refactoring -->
-    <aside class="panel-smells">
-      <div class="panel-header">
-        <div class="panel-header-title">
-          <i class="fa-solid fa-triangle-exclamation text-red"></i>
-          <span>ARCHITECTURAL SMELLS</span>
-        </div>
-        <span class="badge-smell-header" id="header-smell-count">3 Detected</span>
-      </div>
-
-      <div class="smells-subtitle">
-        Click a smell to cross-highlight the affected CPG nodes.
-      </div>
-
-      <!-- Actionable Architectural Smell Cards List -->
-      <div class="smell-cards-list" id="smell-cards-container">
-        <!-- Cards dynamically populated via JS -->
-      </div>
-
-      <!-- Right Panel Bottom Footer -->
-      <div class="panel-smells-footer">
-        <div class="footer-brand">
-          <i class="fa-solid fa-layer-group text-orange"></i>
-          <span>Multi-Agent Refactoring Swarm</span>
-        </div>
-        <span class="badge-autonomous">Autonomous</span>
-      </div>
-    </aside>
-  </main>
-
-  <!-- Autonomous Refactoring AI Modal (Opens when 'Auto-Refactor (AI)' is clicked) -->
-  <div class="modal-backdrop" id="modal-refactor" style="display: none;">
-    <div class="modal-container modal-lg">
-      <div class="modal-header">
-        <div class="modal-title-group">
-          <div class="modal-icon-badge">
-            <i class="fa-solid fa-wand-magic-sparkles text-orange"></i>
-          </div>
-          <div>
-            <h3>Autonomous AI Refactored Patch</h3>
-            <p class="modal-subtitle">Synthesized by Qwen-2.5-Coder:7B with Graph Property Constraints</p>
-          </div>
-        </div>
-        <button class="modal-close" id="btn-close-refactor-modal">&times;</button>
-      </div>
-
-      <div class="modal-body">
-        <!-- Target Smell Context Chip -->
-        <div class="refactor-context-banner" id="modal-refactor-context">
-          <span class="context-pill"><i class="fa-solid fa-tag"></i> <strong id="modal-target-smell-title">God Class Detected</strong></span>
-          <span class="context-nodes" id="modal-target-nodes">Nodes: node-db-connector</span>
-          <span class="context-time" id="modal-llm-time"><i class="fa-solid fa-stopwatch"></i> Generated in 3.48s</span>
-        </div>
-
-        <div class="refactor-split-view">
-          <!-- Refactored Implementation -->
-          <div class="refactor-code-pane">
-            <div class="pane-title-bar">
-              <span><i class="fa-solid fa-code"></i> Refactored Implementation</span>
-              <button class="btn btn-sm btn-ghost" id="btn-copy-patch">
-                <i class="fa-regular fa-copy"></i> Copy Code
-              </button>
-            </div>
-            <pre class="code-preview"><code id="modal-code-patch"># Code patch will load here...</code></pre>
-          </div>
-
-          <!-- Architectural Rationale & Metrics -->
-          <div class="refactor-rationale-pane">
-            <div class="pane-title-bar">
-              <span><i class="fa-solid fa-diagram-project"></i> Architectural Rationale</span>
-            </div>
-            <div class="rationale-content" id="modal-explanation-content">
-              Architectural diagnosis and step-by-step refactoring transformations.
-            </div>
-
-            <div class="compression-metrics-card">
-              <h4>Context Compression Telemetry</h4>
-              <div class="metrics-grid">
-                <div class="m-item"><span>Original CPG:</span> <strong id="modal-stat-orig">--</strong></div>
-                <div class="m-item"><span>Retained Nodes:</span> <strong id="modal-stat-retained" class="text-orange">--</strong></div>
-                <div class="m-item"><span>Pruning Ratio:</span> <strong id="modal-stat-ratio" class="text-green">--%</strong></div>
-                <div class="m-item"><span>Flaws Neutralized:</span> <strong id="modal-stat-smells" class="text-red">--</strong></div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="modal-footer">
-        <button class="btn btn-secondary" id="btn-close-modal-footer">Close</button>
-        <button class="btn btn-success" id="btn-apply-modal-refactor">
-          <i class="fa-solid fa-floppy-disk"></i> Apply Directly to File
-        </button>
-        <button class="btn btn-outline" id="btn-download-patch">
-          <i class="fa-solid fa-download"></i> Download Patch (.py)
-        </button>
-      </div>
-    </div>
+    </nav>
+    <main id="view" class="view" tabindex="-1"></main>
   </div>
 
-  <!-- Academic Evaluation Report Modal -->
-  <div class="modal-backdrop" id="modal-evaluation" style="display: none;">
-    <div class="modal-container modal-xl">
-      <div class="modal-header">
-        <div class="modal-title-group">
-          <div class="modal-icon-badge">
-            <i class="fa-solid fa-chart-pie text-orange"></i>
-          </div>
-          <div>
-            <h3>NODUS Phase 4: Experimental Evaluation &amp; Verification</h3>
-            <p class="modal-subtitle">Publication-grade artifacts derived from 4,510 graphs &amp; 7.07M CPG nodes</p>
-          </div>
-        </div>
-        <button class="modal-close" id="btn-close-eval-modal">&times;</button>
-      </div>
-
-      <div class="modal-body">
-        <div class="figures-gallery">
-          <div class="figure-card">
-            <h4>Figure 1: GATv2 Convergence (Loss vs Epoch)</h4>
-            <img src="/static/figures/loss_convergence.png" alt="Loss Convergence Curve" class="eval-img">
-            <p class="fig-caption">Monotonic BCE loss minimization across 50 epochs (0 OOM events, 2.06 GiB peak VRAM).</p>
-          </div>
-          <div class="figure-card">
-            <h4>Figure 2: Performance Progression (ROC-AUC &amp; AP)</h4>
-            <img src="/static/figures/metrics_progression.png" alt="Metrics Progression" class="eval-img">
-            <p class="fig-caption">Validation ROC-AUC achieved 95.33%, Average Precision reached 94.79% across 1.41M validation nodes.</p>
-          </div>
-          <div class="figure-card">
-            <h4>Figure 3: Multi-Repository Balanced Corpus</h4>
-            <img src="/static/figures/corpus_distribution.png" alt="Corpus Distribution" class="eval-img">
-            <p class="fig-caption">Balanced ground-truth (51.5% smelly / 48.5% clean) preventing majority-class trivial collapse.</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="modal-footer">
-        <a href="/docs" target="_blank" class="btn btn-secondary"><i class="fa-solid fa-book"></i> Interactive API Docs</a>
-        <button class="btn btn-primary" id="btn-close-eval-footer">Close Report</button>
-      </div>
+  <aside class="drawer" id="help-drawer" aria-hidden="true" aria-label="Glossary">
+    <div class="drawer-head">
+      <h2>What do these terms mean?</h2>
+      <button class="icon-btn" data-close-drawer type="button" aria-label="Close"><span data-icon="x"></span></button>
     </div>
-  </div>
-
-  <!-- Toast Notifications Container -->
-  <div class="toast-container" id="toast-container"></div>
-
-  <!-- Main JavaScript Controller -->
-  <script src="/static/js/dashboard.js"></script>
+    <div class="drawer-body" id="help-body"></div>
+  </aside>
+  <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+  <div id="modal-root"></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
 </body>
 </html>

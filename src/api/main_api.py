@@ -47,7 +47,7 @@ import torch
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -57,6 +57,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.api.compression import compress_cpg, render_prompt_context  # noqa: E402
 from src.api.ollama_client import OllamaClient  # noqa: E402
+from src.api import projects as proj  # noqa: E402
 from src.api.scoping import RefactorScope, choose_scope, splice  # noqa: E402
 from src.api.verification import repair_feedback, verify_patch  # noqa: E402
 from src.common.cpg_schema import NODE_TYPE_TO_IDX, edge_relations, node_text  # noqa: E402
@@ -181,16 +182,21 @@ app = FastAPI(title="Nodus Architecture-Aware Refactoring API", version="2.0.0",
               description="CPG + GNN smell localisation, context compression and local LLM refactoring",
               lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_credentials=False,
-                   allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
+                   allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"])
 
 
 @app.middleware("http")
 async def reject_foreign_origins(request: Request, call_next):
     """CSRF guard: browsers attach Origin to cross-site POSTs; only the dashboard may mutate state."""
     origin = request.headers.get("origin")
-    if request.method == "POST" and origin and origin not in ALLOWED_ORIGINS:
+    if request.method in ("POST", "DELETE") and origin and origin not in ALLOWED_ORIGINS:
         return JSONResponse(status_code=403, content={"detail": f"Origin {origin} not allowed"})
-    return await call_next(request)
+    response = await call_next(request)
+    # the dashboard is plain ES modules: make the browser revalidate (cheap 304 via ETag) so an update
+    # never runs half old, half new code
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 if STATIC_DIR.exists():
@@ -859,6 +865,276 @@ def _revert(file_path: str, original_code: Optional[str]) -> Dict[str, str]:
 async def revert_file(req: RevertFileRequest):
     res = await run_in_threadpool(_revert, req.file_path, req.original_code)
     return RevertFileResponse(success=True, file_path=req.file_path, **res)
+
+
+# ============================================================================
+# Project workspaces (dashboard): upload / GitHub / samples, analytics, graphs, compare
+# ============================================================================
+store = proj.ProjectStore()
+
+
+def _ai_findings(code: str, rel: str) -> Optional[List[Dict[str, Any]]]:
+    """GNN findings of one file for the background review; None when no trained model is loaded."""
+    if state.model is None:
+        return None
+    an = analyse(code, rel, 1, "json", None)
+    return an.findings if an.detector == "gnn" else None
+
+
+def _project(pid: str) -> "proj.Project":
+    try:
+        return store.get(pid)
+    except KeyError:
+        raise HTTPException(404, "Project not found.")
+
+
+def _project_payload(p: "proj.Project") -> Dict[str, Any]:
+    an = store.analysis(p)
+    return {**p.card(), "skipped": p.meta.get("skipped", {}), "history": p.meta.get("history", [])[-50:],
+            "ai_status": dict(p.ai_status), **proj.public_analysis(an),
+            "files": sorted(an["files"].values(), key=lambda f: f["path"])}
+
+
+async def _created(p: "proj.Project") -> Dict[str, Any]:
+    payload = await run_in_threadpool(_project_payload, p)
+    store.start_ai(p, _ai_findings)
+    payload["ai_status"] = dict(p.ai_status)
+    return payload
+
+
+def _ingest_error(e: Exception) -> HTTPException:
+    return HTTPException(400, str(e))
+
+
+class GithubRequest(BaseModel):
+    url: str = Field(..., max_length=300)
+
+
+class ProjectFileWrite(BaseModel):
+    path: str = Field(..., max_length=512)
+    source: str = Field(..., max_length=MAX_SOURCE_CHARS)
+
+
+class ProjectFileRef(BaseModel):
+    path: str = Field(..., max_length=512)
+
+
+class CompareRequest(BaseModel):
+    before: str = Field(..., max_length=MAX_SOURCE_CHARS)
+    after: str = Field(..., max_length=MAX_SOURCE_CHARS)
+    file_name: str = Field("file.py", max_length=512)
+    project_id: Optional[str] = Field(None, max_length=40, description="analyse both versions inside this project")
+
+
+@app.get("/api/projects")
+async def list_projects():
+    return {"projects": store.list()}
+
+
+@app.post("/api/projects/upload")
+async def upload_project(request: Request, filename: str = "upload.py"):
+    if int(request.headers.get("content-length") or 0) > proj.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, f"The upload is larger than {proj.MAX_UPLOAD_BYTES // 2 ** 20} MB.")
+    data = await request.body()
+    try:
+        p = await run_in_threadpool(store.from_upload, filename, data)
+    except proj.IngestError as e:
+        raise _ingest_error(e)
+    return await _created(p)
+
+
+@app.post("/api/projects/github")
+async def github_project(req: GithubRequest):
+    try:
+        p = await run_in_threadpool(store.from_github, req.url)
+    except proj.IngestError as e:
+        raise _ingest_error(e)
+    return await _created(p)
+
+
+@app.post("/api/projects/sample")
+async def sample_project():
+    try:
+        p = await run_in_threadpool(store.from_samples)
+    except proj.IngestError as e:
+        raise _ingest_error(e)
+    return await _created(p)
+
+
+@app.get("/api/projects/{pid}")
+async def get_project(pid: str):
+    p = _project(pid)
+    if p.ai_status["state"] == "idle":       # e.g. after a server restart: resume the AI review
+        return await _created(p)
+    return await run_in_threadpool(_project_payload, p)
+
+
+@app.get("/api/projects/{pid}/status")
+async def project_status(pid: str):
+    p = _project(pid)
+    return {"ai_status": dict(p.ai_status)}
+
+
+@app.delete("/api/projects/{pid}")
+async def delete_project(pid: str):
+    _project(pid)
+    await run_in_threadpool(store.delete, pid)
+    return {"deleted": pid}
+
+
+@app.get("/api/projects/{pid}/file")
+async def project_file(pid: str, path: str):
+    p = _project(pid)
+    try:
+        source = p.read(path)
+        original = p.safe_path(path, p.original_dir).read_text(encoding="utf-8", errors="replace")
+    except KeyError:
+        raise HTTPException(404, "File not found in this project.")
+    an = await run_in_threadpool(store.analysis, p)
+    return {"path": path, "source": source, "changed": source != original, "info": an["files"].get(path, {}),
+            "issues": [proj._public(i) for i in an["issues"] if i["file"] == path],
+            "entities": [{k: v for k, v in e.items() if k != "node"} for e in an["_ents"].get(path, [])],
+            "duplicates": [g for g in an["duplicates"] if any(o["file"] == path for o in g["occurrences"])]}
+
+
+@app.get("/api/projects/{pid}/original")
+async def project_original(pid: str, path: str):
+    p = _project(pid)
+    try:
+        return {"path": path, "source": p.safe_path(path, p.original_dir).read_text(encoding="utf-8", errors="replace")}
+    except KeyError:
+        raise HTTPException(404, "File not found in this project.")
+
+
+@app.get("/api/projects/{pid}/graph")
+async def project_graph(pid: str, kind: str = "modules", file: Optional[str] = None):
+    p = _project(pid)
+    an = await run_in_threadpool(store.analysis, p)
+    if kind == "modules":
+        return proj.module_graph(an)
+    if kind == "calls":
+        return await run_in_threadpool(proj.call_graph, an, file)
+    if kind == "classes":
+        return proj.class_graph(an)
+    raise HTTPException(400, "kind must be modules, calls or classes")
+
+
+def _structure_graph(code: str, rel: str, limit: int = 260) -> Dict[str, Any]:
+    """The file's code property graph, reduced to what a person can read: definitions, decisions
+    and calls (plus every node the model flagged), each nested under its nearest kept parent,
+    with the model's smell probability per node."""
+    an = analyse(code, rel, 1, "json", None)
+    G = an.bundle.G
+    prob = {nid: float(p) for nid, p in zip(an.bundle.node_ids, an.probs)}
+    flagged = {f["node_id"] for f in an.flagged_nodes}
+    parent: Dict[str, str] = {}
+    for u, v, d in G.edges(data=True):
+        if "AST" in edge_relations(d):
+            parent[v] = u
+    rank = {"METHOD": 0, "TYPE_DECL": 0, "CONTROL_STRUCTURE": 2, "RETURN": 3, "CALL": 3}
+    cand = [n for n, a in G.nodes(data=True) if a.get("label") in rank or n in flagged]
+    cand.sort(key=lambda n: (0 if G.nodes[n].get("label") in ("METHOD", "TYPE_DECL") else 1 if n in flagged else
+                             rank.get(G.nodes[n].get("label"), 4), -prob.get(n, 0)))
+    keep = set(cand[:limit])
+    truncated = len(cand) > limit
+
+    def up(n):
+        seen = 0
+        while n in parent and seen < 500:
+            n = parent[n]
+            seen += 1
+            if n in keep:
+                return n
+        return None
+    nodes, edges = [], []
+    for n in keep:
+        a = G.nodes[n]
+        lab = a.get("label", "")
+        name = a.get("name") or ""
+        code_s = (a.get("code") or "").strip().replace("\n", " ")
+        text = (f"class {name}" if lab == "TYPE_DECL" else
+                ("module" if name == "<module>" else f"def {name}") if lab == "METHOD" else code_s[:48] or lab)
+        nodes.append({"id": n, "label": text, "type": lab, "line": int(a.get("line_number") or 0),
+                      "probability": round(prob.get(n, 0.0), 3), "flagged": n in flagged})
+        p = up(n)
+        if p is not None:
+            edges.append({"source": p, "target": n, "relation": "contains"})
+    for u, v, d in G.edges(data=True):
+        if u in keep and v in keep and "CALL" in edge_relations(d) and u != v:
+            edges.append({"source": u, "target": v, "relation": "calls"})
+    return {"kind": "structure", "file": rel, "nodes": nodes, "edges": edges, "detector": an.detector,
+            "threshold": an.threshold, "truncated": truncated}
+
+
+@app.get("/api/projects/{pid}/structure")
+async def project_structure(pid: str, path: str):
+    p = _project(pid)
+    try:
+        code = p.read(path)
+    except KeyError:
+        raise HTTPException(404, "File not found in this project.")
+    try:
+        ast.parse(code)
+    except SyntaxError as e:
+        raise HTTPException(422, f"This file cannot be read (line {e.lineno}: {e.msg}).")
+    return await run_in_threadpool(_structure_graph, code, path)
+
+
+@app.post("/api/projects/{pid}/files")
+async def write_project_file(pid: str, req: ProjectFileWrite):
+    p = _project(pid)
+    try:
+        await run_in_threadpool(store.write_file, p, req.path, req.source)
+    except KeyError:
+        raise HTTPException(404, "File not found in this project.")
+    except SyntaxError as e:
+        raise HTTPException(422, f"The new version is not valid Python (line {e.lineno}: {e.msg}); nothing was saved.")
+    return await _created(p)          # re-reviews the changed file; ai_status tells the dashboard to poll
+
+
+@app.post("/api/projects/{pid}/restore")
+async def restore_project_file(pid: str, req: ProjectFileRef):
+    p = _project(pid)
+    try:
+        await run_in_threadpool(store.restore_file, p, req.path)
+    except KeyError:
+        raise HTTPException(404, "File not found in this project.")
+    return await _created(p)
+
+
+@app.get("/api/projects/{pid}/download")
+async def download_project(pid: str):
+    p = _project(pid)
+    data = await run_in_threadpool(store.zip_bytes, p)
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", p.meta.get("name") or "project")[:60]
+    return Response(content=data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}.zip"'})
+
+
+@app.post("/api/compare")
+async def compare_versions(req: CompareRequest):
+    for label, src in (("old", req.before), ("new", req.after)):
+        try:
+            ast.parse(src)
+        except SyntaxError as e:
+            raise HTTPException(422, f"The {label} version is not valid Python (line {e.lineno}: {e.msg}).")
+
+    def run() -> Dict[str, Any]:
+        rel, context, ai_ctx, ai_before = _safe_name(req.file_name), None, None, None
+        if req.project_id:
+            p = _project(req.project_id)
+            name = req.file_name.replace("\\", "/")
+            if name in p.paths():
+                rel = name
+                context = p.sources()
+                ai_ctx = dict(p.ai)
+                if rel in p.ai and context.get(rel) == req.before:
+                    ai_before = p.ai[rel]                    # the review the project view already shows
+        if ai_before is None:
+            ai_before = _ai_findings(req.before, rel)
+        ai_after = _ai_findings(req.after, rel)
+        return proj.compare_sources(req.before, req.after, rel, context, ai_before, ai_after, ai_ctx)
+    return await run_in_threadpool(run)
 
 
 # Backward-compatible names used by evaluation scripts / tests

@@ -124,3 +124,6 @@ reports/mid_eval1/*.aux
 reports/mid_eval1/*.log
 reports/mid_eval1/*.out
 reports/mid_eval1/*.toc
+
+# dashboard project workspaces (uploaded / cloned code)
+data/workspaces/

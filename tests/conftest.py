@@ -2,6 +2,7 @@
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
@@ -9,6 +10,8 @@ os.environ.setdefault("NODUS_DEVICE", "cpu")
 # keep tests independent of any trained artifacts on disk
 os.environ.setdefault("NODUS_WEIGHTS", "/nonexistent/best_model.pth")
 os.environ.setdefault("NODUS_EMBEDDER", "/nonexistent/embedder.joblib")
+# dashboard project workspaces go to a throwaway directory, never data/workspaces
+os.environ.setdefault("NODUS_PROJECTS_DIR", tempfile.mkdtemp(prefix="nodus_test_projects_"))
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:

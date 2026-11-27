@@ -42,6 +42,37 @@ Do not point pytest at the project root without `pytest.ini`: `data/raw/` holds 
   `legacy_v1` for the Phase-4 checkpoint), its held-out metrics, and any warnings.
 * Every analysis response carries `detector` (`gnn` or `heuristic`) and `warnings`.
 
+### The dashboard (`src/api/static/`, plain ES modules, no build step)
+
+Written for non-technical readers; every term has a plain explanation (? button, top right).
+
+| Tab | What it shows |
+| --- | --- |
+| Start | upload a `.py` file or a `.zip` project (drag and drop), connect a public GitHub repository (`https://github.com/owner/repo[/tree/branch]`), or open the demo; earlier projects |
+| Overview | health score 0–100 with grade A–F, problems by type (hard to follow, design problems, repeated code, unused code) and by seriousness, "fix these first", files table, repeated-code groups, unused code, most complex functions |
+| Code | file tree, highlighted source with problem lines marked, plain-language cards (why it matters, how to fix), filters, "Fix with AI" |
+| Graphs | how files connect (import cycles in red), who calls what, class family tree, inside a file (CPG coloured by the GNN's suspicion); search, layouts, save as PNG |
+| Compare | old and new version side by side with the analytics of both (health, problems fixed / new, complexity, maintainability), the patch verifier's safety checks for AI fixes, "use the new version" / restore original / download |
+| Report | printable summary (print or save as PDF), JSON export, code download |
+
+Projects live in `data/workspaces/<id>/` (`files/` current, `original/` as uploaded; set
+`NODUS_PROJECTS_DIR` to move them). Only `.py` files are kept; zip entries with `..`, absolute
+paths or symlinks are dropped; GitHub repositories are shallow-cloned (`git clone --depth 1`,
+public only, 3 min limit). Static analysis (`src/api/projects.py`) is pure AST and runs on upload;
+the GNN then reviews each file in the background and the dashboard updates as results arrive.
+Its findings are saved to `ai.json` (tied to each file's content hash), so they survive a server
+restart; an interrupted review resumes when the project is opened. Generated code (`*_pb2.py`,
+`*_pb2_grpc.py`, or a `DO NOT EDIT` / `@generated` header) is shown and graphed but not graded.
+Size, parameter-count and complexity smells are measured exactly by the rules, so the model can
+only confirm them, never add them on its own.
+AI-only findings are capped at "worth a look" because the model agrees only moderately with
+human-labelled smells (§5); a rule-based finding the model confirms keeps its severity and shows
+the model's confidence. Comparisons analyse both versions inside the project (same checks as the
+Overview), so the numbers match.
+
+Project API: `GET/POST /api/projects[/upload|/github|/sample]`, `GET /api/projects/{id}[/file|/original|/graph|/structure|/download|/status]`,
+`POST /api/projects/{id}/files|restore`, `DELETE /api/projects/{id}`, `POST /api/compare`.
+
 Environment variables
 
 | Variable | Default | Meaning |
