@@ -324,3 +324,31 @@ The 27B model writes longer answers than the 7B: it split one 25-line function i
 classes behind a facade. On the OpenAI backend the adapter therefore allows at least 4,096
 output tokens. Over-engineering like this is what the Iteration 2 Evaluator and the "improved"
 outcome are meant to measure.
+
+### Step 2: re-baseline on Qwen3.8-27B-FP8 (2026-12-03)
+
+Same 18 GNN-flagged targets in `requests`, same pipeline (`scope=auto`, 1 repair round,
+behaviour = the ~250 offline unit tests). Run with
+`NODUS_LLM_BACKEND=openai python src/evaluation/evaluate_refactoring.py --out-json reports/refactoring_benchmark_qwen38_27b.json --out-md reports/refactoring_benchmark_qwen38_27b.md`.
+Iteration 2 results are compared with this run, not with the 7B numbers.
+
+| Model | Patches | Unchanged | Changed and verified (1st try + repaired) | Smells introduced | Tests regress | Cut off (422) / too long (413) | Median s | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen2.5-Coder-7B q4 (Ollama, laptop) | 17 | 2 | **11** (9 + 2) | 2 | 3 | 0 / 1 | 48 | 18 min |
+| Qwen3.8-27B-FP8 (vLLM, A40) | 17 | 3 | **8** (8 + 0) | 5 | 1 | 1 / 0 | 75 | 57 min |
+
+The bigger model is *not* better in this pipeline:
+
+* **Small targets (< 70 lines):** 27B verified 9 of 10, including `super_len` and
+  `should_bypass_proxies`, which 7B failed. One of the 9 (`super_len`) was unchanged.
+* **Large classes (230-510 lines):** 27B verified 0 of 6; 7B verified 4. 27B splits classes into
+  new helper classes (`_CookieView`, `_BodyPreparer`, `RedirectExecutor`, ...). The design rules
+  then flag the new classes (Data Clumps, Middle Man, Feature Envy), and the patch fails
+  verification. `Session` regressed the tests. `HTTPAdapter` (591 lines) was cut off at the
+  6,144-token output cap.
+* **Repairs:** two repair rounds returned the original code unchanged (`BaseAdapter`,
+  `HTTPBasicAuth`). No repair produced a verified change.
+
+This is the over-engineering seen in step 1. The Iteration 2 changes address it: a larger output
+cap on vLLM, a "smallest change that removes the smell" rule in the task block, and the Architect's
+plan with the Evaluator's critique.
