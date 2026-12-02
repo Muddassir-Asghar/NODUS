@@ -189,7 +189,8 @@ Measured on `requests` (context §8): 17 of 18 targets produced a patch, 11 of 1
 Laptop (WSL2): FastAPI + dashboard, CPG + GNN (RTX 5060), orchestrator, Docker sandbox
       │  SSH tunnel (~/.ssh/id_ed25519_runpod), localhost:8001
       ▼
-RunPod A40 pod: vLLM serving Qwen2.5-Coder-14B-Instruct (bf16, 32k context)
+RunPod A40 pod: vLLM 0.28.0 serving Qwen/Qwen3.8-27B-FP8 (32k context, prefix caching)
+                (fallback: Qwen2.5-Coder-14B-Instruct bf16)
 ```
 - **Why the split:** RunPod GPU pods cannot run Docker, so the sandbox stays on the laptop.
 - **Pod start-up:** the container disk is cleared when the pod stops, so
@@ -257,10 +258,22 @@ improved / verified / safe / rejected
 | A3 | yes | yes | no | no |
 | D3 | yes | yes | yes | no |
 | F3 | yes | yes | yes | yes |
+| SN | yes | no | no | no |
 
-Each condition's first attempt gives its single-shot result. F3 is the full scope pipeline.
+- **Single-shot results** come from each condition's first attempt.
+- **F3** is the full scope pipeline.
+- **SN** is the equal-compute control: the single agent sampled N independent times, with N set so
+  that it spends as many tokens as F3. Only if F3 also beats SN can the thesis say the *agents* help,
+  rather than the extra compute.
 
-**Six paired comparisons**, all on the *improved* outcome:
+**Reproducibility:**
+- the case file is frozen with a SHA-256 hash;
+- each run writes a manifest (git commit, prompts hash, model, vLLM version);
+- an LLM response cache gives bit-identical reruns;
+- jobs run case by case, so a partial run still has complete pairs;
+- every agent message is saved as a trace.
+
+**Seven paired comparisons**, all on the *improved* outcome:
 
 | Question | Comparison |
 |---|---|
@@ -270,9 +283,11 @@ Each condition's first attempt gives its single-shot result. F3 is the full scop
 | patch review | F3 vs D3 |
 | repair loop | S3 vs S1 |
 | full pipeline | F3 vs S3 |
+| agents vs equal compute | F3 vs SN |
 
 **Statistics:**
 - exact McNemar tests with a Holm correction, plus bootstrap confidence intervals;
+- a TOST equivalence test for any "no difference" claim;
 - prefix-cache hit rate and tokens per summary level are reported;
 - blind human rating of a sample of patches by both team members.
 

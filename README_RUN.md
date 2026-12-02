@@ -264,3 +264,63 @@ Live check (real GNN + Qwen, `apply_to_file=false`): for `requests/sessions.py` 
 in 46 s / 19 s (7.4k / 6.1k prompt tokens), and the spliced file compiled. `scope=file` was
 refused with 413 (12-13k prompt + 6k output > 16k context). Without scoping these files cannot
 be refactored locally at all.
+
+## 8. Remote LLM on RunPod (Iteration 2, step 0/1)
+
+The 27B model runs on a RunPod A40 (48 GB) with vLLM. The laptop reaches it through an SSH tunnel:
+laptop `127.0.0.1:8001` -> pod `127.0.0.1:18001`. On the pod, port 8001 belongs to the RunPod
+template's nginx. The server never listens on a public port.
+
+```bash
+# once: pod address from the Connect panel ("SSH over exposed TCP"), kept out of the repo
+printf 'export RUNPOD_SSH_HOST=<ip>\nexport RUNPOD_SSH_PORT=<port>\n' > ~/.nodus_runpod; chmod 600 ~/.nodus_runpod
+source ~/.nodus_runpod
+SSH="-P $RUNPOD_SSH_PORT -i ~/.ssh/id_ed25519_runpod"
+
+# every pod start (the container disk is wiped on stop, so this reinstalls, re-downloads and recompiles)
+scp $SSH scripts/runpod/setup_vllm.sh root@$RUNPOD_SSH_HOST:/root/
+ssh -p $RUNPOD_SSH_PORT -i ~/.ssh/id_ed25519_runpod root@$RUNPOD_SSH_HOST 'bash /root/setup_vllm.sh'
+
+# laptop
+scripts/runpod/tunnel.sh &                                            # Ctrl+C / kill closes it
+NODUS_LLM_BACKEND=openai venv/bin/python -m scripts.runpod.smoke_test  # step-0 go/no-go checks
+NODUS_LLM_BACKEND=openai venv/bin/python -m uvicorn src.api.main_api:app --port 8000
+```
+
+Without `NODUS_LLM_BACKEND=openai`, the API keeps using local Ollama as before.
+
+Served command (`setup_vllm.sh` builds it):
+
+```text
+vllm serve Qwen/Qwen3.8-27B-FP8 --host 127.0.0.1 --port 18001 --served-model-name nodus-coder
+  --max-model-len 32768 --gpu-memory-utilization 0.90 --enable-prefix-caching
+  --enable-prompt-tokens-details --language-model-only --mamba-cache-mode align --max-num-seqs 16
+```
+
+Each Qwen3.x flag fixes a start-up failure seen on vLLM 0.28.0:
+
+| Flag | Without it |
+| --- | --- |
+| `--language-model-only` | start-up profiles a dummy image through the vision tower and fails (`Found 1 <\|image_pad\|> tokens ... but no images`) |
+| `--mamba-cache-mode align` | prefix caching cannot reuse the recurrent state of shared prefixes |
+| `--max-num-seqs 16` | `max_num_seqs (256) exceeds available Mamba cache blocks (202)` |
+| `ninja` on `PATH` | warm-up JIT compilation fails (`No such file or directory: 'ninja'`) |
+
+Step-0 results (2026-12-02, A40 48 GB, vLLM 0.28.0, Qwen3.8-27B-FP8):
+
+| Check | Result |
+| --- | --- |
+| Disk (container, 50 GB) | 38 GB used after install + download (model cache 29 GB) |
+| VRAM | weights 28.0 GiB; KV cache 9.2 GiB = 131,072 tokens (4.0x 32k requests); 38.8 / 46.1 GiB in use |
+| Load time | weights 6 s; ready 227 s after launch (torch.compile 65 s + warm-up 100 s; the compile cache is on the container disk, so a fresh pod pays this again) |
+| Thinking off | `chat_template_kwargs.enable_thinking=false` -> no reasoning text |
+| JSON schema | `response_format` json_schema -> valid, schema-conforming JSON |
+| 32k context | 24.7k-token prompt accepted |
+| Prefix caching | second request on the same 24.7k prefix: 24,304 tokens cached, 21.8 s -> 1.6 s; `vllm:prefix_cache_hits_total` / `_queries_total` in `/metrics` |
+| Speed | ~20 output tokens/s for one request |
+| `/refactor-smell` (API, `NODUS_LLM_BACKEND=openai`) | 25-line function: verified, 1,099 prompt + 1,363 output tokens, 69 s |
+
+The 27B model writes longer answers than the 7B: it split one 25-line function into seven
+classes behind a facade. On the OpenAI backend the adapter therefore allows at least 4,096
+output tokens. Over-engineering like this is what the Iteration 2 Evaluator and the "improved"
+outcome are meant to measure.

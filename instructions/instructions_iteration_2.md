@@ -95,9 +95,10 @@ Targets are fixed per case (§5.1), and localisation quality is already measured
 Laptop (WSL2)                                         RunPod pod (A40 48 GB, 50 GB container disk)
 ┌──────────────────────────────────────────┐          ┌─────────────────────────────────────────┐
 │ FastAPI + dashboard (127.0.0.1:8000)      │          │ vLLM OpenAI-compatible server            │
-│ CPG + NodusGNN (RTX 5060, CUDA)           │  SSH -L  │ 127.0.0.1:8001, prefix caching on        │
-│ graph summary / scoping / verification    │ ───────> │ Qwen/Qwen2.5-Coder-14B-Instruct, bf16    │
-│ orchestrator (Architect/Programmer/Eval.) │ 8001     │ --max-model-len 32768                    │
+│ CPG + NodusGNN (RTX 5060, CUDA)           │  SSH -L  │ 127.0.0.1:18001, prefix caching on       │
+│ graph summary / scoping / verification    │ ───────> │ Qwen/Qwen3.8-27B-FP8 (official)          │
+│ orchestrator (Architect/Programmer/Eval.) │ 8001 →   │ --max-model-len 32768                    │
+│                                           │ 18001    │ (8001 on the pod is RunPod's nginx)      │
 │ Docker sandbox (Docker Engine in WSL)     │          │                                          │
 └──────────────────────────────────────────┘          └─────────────────────────────────────────┘
 ```
@@ -117,18 +118,30 @@ Laptop (WSL2)                                         RunPod pod (A40 48 GB, 50 
   - The model is downloaded again from Hugging Face rather than copied from the laptop: the pod's
     download is far faster than a home upload.
   - A network volume can be added later if start-up time becomes a problem.
-- **Disk budget.** Estimates, measured in step 0:
+- **Model: `Qwen/Qwen3.8-27B-FP8`** (official Qwen checkpoint, 30.9 GB).
+  - **Why.** It is the largest current Qwen model that fits both the 50 GB disk and the 48 GB card.
+    The bf16 original is 55.6 GB, and fits neither.
+  - **Known to work.** The same model runs on vLLM 0.28.0 on an RTX 3090, which has the same Ampere
+    architecture (sm86) as the A40. See the `qwen38-27b-rtx3090` serving repository and the
+    `route-aegis` project, which already uses it.
+  - **Precision.** Weights are 8-bit; on Ampere, vLLM runs them weight-only (FP8 weights, 16-bit
+    compute). The thesis states this as "FP8 weights", not "bf16".
+  - **Architecture.** It is a hybrid model (attention plus recurrent layers) with a vision tower.
+    Nodus sends text only.
+  - **Thinking mode is off**: every request sets `chat_template_kwargs={"enable_thinking": false}`
+    (§4.1).
+- **Fallback.** `Qwen/Qwen2.5-Coder-14B-Instruct` bf16 (29.6 GB), if Qwen3.8 fails step 0 on stock
+  vLLM. Typical reasons: prefix caching on the hybrid layers, or structured outputs. Every report
+  records the model that ran.
+- **Disk budget.** Measured in step 0:
 
   | Item | Size |
   |---|---|
-  | vLLM and the PyTorch it pins | ~10 GB |
-  | Qwen2.5-Coder-14B-Instruct bf16 weights | ~30 GB |
-  | Total | ~40 GB of 50 GB |
-
-  If step 0 measures more than 45 GB, use `Qwen/Qwen2.5-Coder-7B-Instruct` bf16 (~15 GB weights).
-  Every report records the model that ran.
-- **VRAM.** 14B bf16 weights take ~29.5 GB, and `--gpu-memory-utilization 0.90` leaves ~13 GB of KV
-  cache. That covers 32k-token contexts at the benchmark's concurrency of 4.
+  | vLLM 0.28.0 and the PyTorch it pins | ~10 GB |
+  | Qwen3.8-27B-FP8 weights | 30.9 GB |
+  | Total | ~41 GB of 50 GB |
+- **VRAM.** About 31 GB of weights. `--gpu-memory-utilization 0.90` leaves ~10 GB for the KV cache and
+  the recurrent state, which step 0 checks at 32k context and the benchmark's concurrency of 4.
 - **Prefix caching** is enabled (`--enable-prefix-caching`). Prompts are laid out so the agents and the
   attempts on one case share a cached prefix (§4.3).
 - **Pinned versions and explicit sampling.**
@@ -142,8 +155,15 @@ Laptop (WSL2)                                         RunPod pod (A40 48 GB, 50 
 2. `export HF_HOME=/root/hf` and download the model with `hf download <model>` before serving, so a
    failed download is visible (older `huggingface_hub`: `huggingface-cli download`);
 3. start the server under `nohup`, logging to `/root/vllm.log`:
-   `vllm serve <model> --dtype bfloat16 --max-model-len 32768 --host 127.0.0.1 --port 8001 --gpu-memory-utilization 0.90 --enable-prefix-caching --served-model-name nodus-coder`;
-4. poll `http://127.0.0.1:8001/v1/models` until it answers (timeout 15 min), then print:
+   `vllm serve <model> --max-model-len 32768 --host 127.0.0.1 --port 18001 --gpu-memory-utilization 0.90 --enable-prefix-caching --enable-prompt-tokens-details --served-model-name nodus-coder`, plus
+   `--language-model-only --mamba-cache-mode align --max-num-seqs 16` for Qwen3.x. Without these
+   three, vLLM 0.28.0 fails to start (vision-tower profiling, recurrent-state blocks), or prefix
+   caching cannot reuse shared prefixes. `ninja` must be on `PATH` for warm-up JIT compilation
+   (README_RUN §8).
+   Port 18001 is used because the RunPod template's nginx already holds 8001, 8081, 3001, 7270, 7861
+   and 9091. `--enable-prompt-tokens-details` makes `usage` report cached prompt tokens;
+4. poll `http://127.0.0.1:18001/v1/models` until **vLLM** answers (timeout 15 min). Any other web
+   server on the port is an error, not "ready". Then print:
    - the model name and `vllm --version`;
    - `df -h /`;
    - `nvidia-smi --query-gpu=memory.used --format=csv`.
@@ -154,13 +174,14 @@ Laptop (WSL2)                                         RunPod pod (A40 48 GB, 50 
 committed. The key is `~/.ssh/id_ed25519_runpod` inside WSL.
 ```bash
 ssh -i ~/.ssh/id_ed25519_runpod -p "$RUNPOD_SSH_PORT" root@"$RUNPOD_SSH_HOST" \
-    -N -L 8001:127.0.0.1:8001 -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes
+    -N -L 127.0.0.1:8001:127.0.0.1:18001 -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes
 ```
 - Use the pod's **SSH over exposed TCP** address: the public IP and port from the Connect panel.
 - RunPod's docs don't say whether the proxied `ssh.runpod.io` login can forward ports; step 0 checks it.
 - If neither works, use the fallback:
-  - start vLLM with `--host 0.0.0.0 --api-key "$NODUS_LLM_API_KEY"`;
-  - use `https://<POD_ID>-8001.proxy.runpod.net/v1`;
+  - start vLLM with `--host 0.0.0.0 --api-key "$NODUS_LLM_API_KEY"`, and expose port 18001 as an
+    HTTP port in the pod settings;
+  - use `https://<POD_ID>-18001.proxy.runpod.net/v1`;
   - keep the key only in the environment.
 
 **Docker Engine in WSL.** Not installed yet.
@@ -244,6 +265,13 @@ Changed files:
   `latency_ms`, `finish_reason`, `model` and `sampling` (the exact parameters sent).
 - **Explicit sampling.** Every request sets `temperature`, `top_p`, `max_tokens`, `seed`,
   `presence_penalty=0` and `frequency_penalty=0`, plus vLLM's extra parameter `repetition_penalty=1.0`.
+  Every OpenAI-backend request also sends `chat_template_kwargs={"enable_thinking": false}`. It
+  can't depend on the model name, because vLLM serves the model as `nodus-coder`, and templates
+  without the variable ignore it. Any text
+  before `</think>` that still appears is stripped and its tokens are counted as `reasoning`.
+- **Response cache.** An SQLite cache (`data/eval/llm_cache.sqlite`, benchmark only) is keyed by
+  the SHA-256 of (model, messages, sampling, schema). It makes reruns bit-identical and lets a crashed
+  run resume without paying again.
 - **Token counts** come from the server's `usage` field. `cached_prompt_tokens` comes from
   `usage.prompt_tokens_details.cached_tokens`, or is `null` if the server does not report it.
   Counts are estimated only when the server reports none, and then marked `estimated=true`.
@@ -691,24 +719,49 @@ so the ×1 variants need no extra runs.
 | A3 | yes | yes | no | no | A1 |
 | D3 | yes | yes | yes | no | D1 |
 | F3 | yes | yes | yes | yes | F1 (= `agents` preset, the full scope pipeline) |
+| SN | yes | no | no | no | - (equal-compute control, below) |
+
+**Equal-compute control (SN).** The agent pipeline spends more tokens than a single agent, so
+"F3 beats S3" could just mean "more tokens help".
+- **What SN is.** The single agent (S1's prompt), sampled independently N times with seeds
+  `s * 100 + 70 + i`.
+- **How N is chosen.** N is the smallest number whose median total tokens per case reach F3's median,
+  measured on the F3 run.
+- **Selection.** The first sample that is *improved* is kept (else the best by the §4.6 order), using
+  the same deterministic Evaluator checks F3 uses. Its patch review is not used.
+- **Why it matters.** If F3 does not beat SN, the claim is "more compute helps", not "the agents
+  help".
 
 **Run plan**
-- Every case × 5 conditions with seed 0.
+- F3 runs first, because SN's N depends on it.
+- Every case × 6 conditions with seed 0.
 - S3 and F3 again with seeds 1 and 2 on a fixed random subset of 30 cases, to measure run-to-run
   variation.
 - The benchmark records the vLLM version, and notes that batching can make vLLM outputs slightly
   non-deterministic.
 
-**Expected cost.** About 108 cases × 5 + 120 repeat runs ≈ 660 runs. At a median of about 1.5
+**Expected cost.** About 108 cases × 6 + 120 repeat runs ≈ 770 runs. At a median of about 1.5
 attempts, 60–90 s per attempt plus about 20 s per debate round, and a concurrency of 4, that is about
-6–8 hours of pod time. The builder prints its own estimate before the run starts.
+7–9 hours of pod time. The builder prints its own estimate before the run starts.
 
 ### 5.3 Execution (`src/evaluation/agent_benchmark.py`)
 - **Preflight.** Calls `/health/ready` and stops if the LLM or the sandbox is unavailable.
 - **Flags:** `--cases data/eval/agent_cases.json --conditions B3,S3,A3,D3,F3 --seeds 0 --concurrency 4 --out reports/agent_benchmark.json`.
+- **Frozen inputs.** `agent_cases.json` is written once with its SHA-256 in
+  `agent_cases.meta.json`, and the hash is verified on every load.
+- **Manifest.** A run writes `reports/agent_benchmark.manifest.json`, recording:
+  - argv and the git commit;
+  - the case-file hash and the prompt version, plus a hash of all prompt templates;
+  - the model, vLLM version and sampling settings.
+
+  A results file refuses records made with a different case file, prompt set or model.
+- **Job order.** Jobs run case by case (all conditions of one case, then the next), so a partial run
+  still has complete paired blocks.
 - **Resumable.** Each (case, condition, seed) result is appended to the JSON as one record holding the
-  full `RefactoringResponse`, and existing records are skipped. A lost pod costs only the runs that were
-  in flight.
+  full `RefactoringResponse`, and existing records are skipped. Together with the response cache
+  (§4.1), a lost pod costs only the runs that were in flight.
+- **Traces.** Every message of every agent is written to `reports/agent_benchmark.traces.jsonl`, for
+  audit and for the qualitative examples in the thesis.
 - **Cache metrics.** Before and after each condition's batch, the run records vLLM's prefix-cache
   counters (`prefix_cache_stats()`).
 - **Reports.** `reports/agent_benchmark.md` and `.csv` are generated from the JSON only, with no
@@ -748,8 +801,11 @@ attempts, 60–90 s per attempt plus about 20 s per debate round, and a concurre
 | 4 | does the patch review help | F3 vs D3 |
 | 5 | does the repair loop help | S3 vs S1 (attempt 1) |
 | 6 | does the full scope pipeline beat the current single agent | F3 vs S3 |
+| 7 | do the agents beat the same compute spent on independent samples | F3 vs SN |
 
-- **Test.** Exact McNemar for each comparison, with a Holm correction over the six.
+- **Test.** Exact McNemar for each comparison, with a Holm correction over the seven.
+- **"No difference" claims** need a TOST equivalence test with a ±5-point margin. A non-significant
+  McNemar result alone is reported as "not detected", never as "equal".
 - **Effect size.** Difference in proportions with a 95% paired bootstrap CI (10,000 resamples).
 - **Power.** Stated in the report, not hidden. With ~108 paired cases, only differences of about 12–15
   percentage points or more are likely to be detected. Smaller effects are reported as "not
@@ -776,8 +832,9 @@ Switch the default from `single` to `agents` only if **all** of these hold:
    significant against F3);
 3. the median latency of F3 is at most 2.5× that of S3.
 
-Otherwise `single` stays the default and `agents` stays available. Comparisons 2–4 say which agent
-steps earn their cost. A step that does not help is reported as such, and can be dropped from the
+Otherwise `single` stays the default and `agents` stays available. Comparison 7 decides how the
+thesis may phrase the result: only if F3 also beats SN can it say the *agents* help, rather than the
+extra compute. Comparisons 2–4 say which agent steps earn their cost. A step that does not help is reported as such, and can be dropped from the
 preset in a later iteration. Comparison 1 decides whether the thesis can claim that the graph context
 helps refactoring.
 
@@ -795,7 +852,13 @@ helps refactoring.
   - that `/metrics` shows prefix-cache counters.
 - The SSH tunnel works over exposed TCP; also check whether it works over `ssh.runpod.io`.
 - Docker Engine runs in WSL, and `docker run --rm --network none python:3.13-slim python -c 1` works.
-- Go/no-go: the 14B model fits (≤ 45 GB disk); otherwise switch to 7B.
+- Go/no-go for Qwen3.8-27B-FP8 on vLLM 0.28.0. It goes ahead only if all of these hold:
+  - disk ≤ 45 GB;
+  - it serves 32k context with prefix caching on;
+  - a JSON-schema request returns valid JSON;
+  - `enable_thinking=false` takes effect.
+
+  Otherwise switch to the Qwen2.5-Coder-14B bf16 fallback.
 
 **Step 1 — LLM client and RunPod scripts**
 - `setup_vllm.sh` brings the model up on a fresh pod in one command.
@@ -803,6 +866,7 @@ helps refactoring.
 - The existing `/refactor-smell` works with `NODUS_LLM_BACKEND=openai`.
 - `tests/test_llm_client.py` (mocked HTTP) covers:
   - usage and cached-token parsing, and the estimated flag when usage is missing;
+  - `enable_thinking=false` sent, and stray `<think>` text stripped;
   - explicit sampling parameters in the request body;
   - schema validation and its single retry;
   - `finish_reason=length` -> truncated;
@@ -870,8 +934,11 @@ the subprocess runner on the 18 cases.
 - `tests/test_agent_benchmark.py` covers:
   - resuming a run;
   - reading the ×1 variant from attempt 1;
-  - the McNemar test and Holm correction;
-  - the bootstrap CI, on a fixed toy table.
+  - the McNemar test, the Holm correction and TOST;
+  - the bootstrap CI, on a fixed toy table;
+  - SN's choice of N from F3's tokens;
+  - refusal of records from a different case hash, prompt set or model;
+  - a cache hit returning the identical completion.
 - The full run follows §5.2, and the report is generated from the JSON.
 - The §5.6 decision and its reason are recorded in `NODUS_PROJECT_CONTEXT.md`.
 

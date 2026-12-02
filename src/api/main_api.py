@@ -56,6 +56,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.api.compression import compress_cpg, render_prompt_context  # noqa: E402
+from src.agents.llm_client import RefactorClient, make_refactor_client  # noqa: E402
 from src.api.ollama_client import OllamaClient  # noqa: E402
 from src.api import projects as proj  # noqa: E402
 from src.api.scoping import RefactorScope, choose_scope, splice  # noqa: E402
@@ -102,7 +103,9 @@ class PipelineState:
         self.smell_types: List[str] = []
         self.type_mask: Optional[np.ndarray] = None
         self.checkpoint_info: Dict[str, Any] = {}
-        self.ollama_client: Optional[OllamaClient] = None
+        # the LLM the refactoring endpoints use: OllamaClient (default) or RefactorClient
+        # (NODUS_LLM_BACKEND=openai, e.g. vLLM on RunPod); the attribute name is kept for tests
+        self.ollama_client: Optional[Union[OllamaClient, RefactorClient]] = None
         self.joern_extractor = None
         self.lock = threading.Lock()
         self.warnings: List[str] = []
@@ -111,7 +114,7 @@ class PipelineState:
     def load_resources(self) -> None:
         if self.is_loaded:
             return
-        self.ollama_client = OllamaClient()
+        self.ollama_client = make_refactor_client()
         ckpt = torch.load(WEIGHTS_PATH, map_location=DEVICE, weights_only=False) if WEIGHTS_PATH.exists() else None
         emb_path = EMBEDDER_PATH
         if ckpt is not None:
@@ -173,6 +176,8 @@ state = PipelineState()
 async def lifespan(app: FastAPI):
     await run_in_threadpool(state.load_resources)
     yield
+    if isinstance(state.ollama_client, RefactorClient):
+        await state.ollama_client.client.aclose()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
     gc.collect()
@@ -691,7 +696,8 @@ async def health_check():
         "checkpoint": state.checkpoint_info,
         "workspace_roots": WORKSPACE_ROOTS,
         "warnings": state.warnings,
-        "ollama": ollama_status,
+        "ollama": ollama_status,          # kept for existing clients; same content as "llm"
+        "llm": ollama_status,
     }
 
 

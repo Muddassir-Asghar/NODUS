@@ -36,6 +36,7 @@ starlette==1.7.0
 uvicorn==0.54.0
 pydantic==2.14.0
 aiohttp==3.14.4
+httpx==0.28.1          # src/agents/llm_client.py (vLLM on RunPod / Ollama)
 
 # Reports & figures
 matplotlib==3.11.2
