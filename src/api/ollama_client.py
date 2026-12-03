@@ -23,31 +23,11 @@ logger = logging.getLogger("nodus.ollama_client")
 DEFAULT_OLLAMA_URL = "http://localhost:11434/api/generate"
 DEFAULT_MODEL = "qwen2.5-coder:7b-instruct-q4_K_M"
 
-# System instruction strictly commanding concrete code patch generation from compressed structural CPG
-SYSTEM_PROMPT = """You are Nodus Code Refactoring Agent, an expert Principal Software Architect specializing in architectural code smell elimination and structural refactoring.
-You will be provided with:
-1. TARGET SOURCE CODE: The exact Python source code to refactor.
-2. COMPRESSED CPG CONTEXT: A mathematically pruned Code Property Graph (CPG) highlighting structural dependencies and smell hotspots.
-3. ARCHITECTURAL SMELL FINDINGS: High-level diagnosis of identified flaws.
-
-STRICT REFACTORING MANDATES:
-1. REAL CODE ONLY: You MUST refactor the EXACT classes, methods, and logic from the TARGET SOURCE CODE. NEVER output generic placeholder names such as `MyClass`, `method1`, `example`, `foo`, or template stubs.
-2. CONCRETE ARCHITECTURAL DECOMPOSITION:
-   - For Large Class / God Class smells (e.g. classes managing database, email, sms, caching, and logging simultaneously): Decompose into cohesive Single Responsibility Principle (SRP) classes (e.g. dedicated Repository for persistence, Service for notifications/external calls) and keep the coordinator clean with dependency injection.
-   - For Long Parameter List smells: Encapsulate related parameters into a dataclass, configuration object, or typed dictionary.
-   - For Complex Comprehensions / Deep Nesting: Flatten structure using guard clauses, helper methods, or generators.
-3. FUNCTIONAL INTEGRITY: Preserve exact business logic, method outcomes, and caller semantics. Keep every public name and signature that other modules may import or call; when you decompose a class, keep the original class as a thin facade delegating to the new collaborators.
-4. OUTPUT FORMAT: Output exactly ONE ```python ``` code block containing the COMPLETE refactored module (all imports, all classes and functions - never "..." or "rest unchanged"). Follow it with 3 concise bullet points describing the architectural changes.
-"""
-
-# entity scope (src/api/scoping.py): only the flagged definition is rewritten and spliced back
-ENTITY_OUTPUT_MANDATE = """4. OUTPUT FORMAT: Output exactly ONE ```python ``` code block containing the COMPLETE replacement for the TARGET CODE only: the refactored definition plus any new helper classes, functions or imports it needs, all at top level. Do NOT repeat the rest of the module (it is shown only as an outline and stays unchanged). Never write "..." or "rest unchanged" inside the replacement. Follow the block with 3 concise bullet points describing the architectural changes.
-"""
-_FILE_MANDATE_START = "4. OUTPUT FORMAT:"
-ENTITY_SYSTEM_PROMPT = SYSTEM_PROMPT[:SYSTEM_PROMPT.index(_FILE_MANDATE_START)].replace(
-    "1. TARGET SOURCE CODE: The exact Python source code to refactor.",
-    "1. TARGET CODE: The one top-level function or class to refactor, plus an outline of the rest of its module.",
-) + ENTITY_OUTPUT_MANDATE
+# The prompt text lives in src/agents/prompts.py (versioned with the agent prompts); this module
+# is the Ollama transport. The old names stay importable.
+from src.agents.prompts import (LEGACY_ENTITY_OUTPUT_MANDATE as ENTITY_OUTPUT_MANDATE,  # noqa: E402,F401
+                                LEGACY_ENTITY_SYSTEM_PROMPT as ENTITY_SYSTEM_PROMPT,
+                                LEGACY_SYSTEM_PROMPT as SYSTEM_PROMPT, legacy_prompt, legacy_system_prompt)
 
 MIN_CTX = 4096
 MAX_CTX = 16384          # Qwen2.5-Coder-7B q4_K_M: KV cache at 16k tokens ~0.9 GB -> fits 8 GB with the GNN
@@ -122,47 +102,12 @@ class OllamaClient:
         smell_details: Optional[str] = None,
         scope: Optional["RefactorScope"] = None,
     ) -> str:
-        """
-        Assembles the prompt: the code to refactor (whole module, or in entity scope only the
-        flagged definition + an outline of the rest), the pruned CPG subgraph and the findings.
-        """
-        entity = scope is not None and scope.mode == "entity"
-        if entity:
-            prompt = (
-                f"=== TARGET CODE: {scope.name} (lines {scope.start}-{scope.end} of the module) ===\n"
-                f"```python\n{scope.target.strip(chr(10))}\n```\n\n"
-                f"=== REST OF THE MODULE (outline only - unchanged, do not reproduce) ===\n"
-                f"```python\n{scope.outline.strip()}\n```\n\n"
-            )
-        else:
-            prompt = (
-                f"=== TARGET SOURCE CODE ===\n"
-                f"```python\n{source_code.strip()}\n```\n\n"
-            )
-        if compressed_graph_str.strip():
-            prompt += (f"=== COMPRESSED CODE PROPERTY GRAPH (CPG) CONTEXT ===\n"
-                       f"```yaml\n{compressed_graph_str.strip()}\n```\n\n")
-        if smell_details:
-            prompt += f"=== ARCHITECTURAL SMELL FINDINGS ===\n{smell_details.strip()}\n\n"
-
-        if entity:
-            prompt += (
-                f"TASK: Refactor ONLY the TARGET CODE ({scope.name}) to resolve the architectural flaws and CPG "
-                "dependencies identified. Keep its public name and signature so the rest of the module and its "
-                "importers keep working; new helpers go next to it. Output the complete replacement inside "
-                "```python ``` followed by architectural notes."
-            )
-        else:
-            prompt += (
-                "TASK: Refactor the TARGET SOURCE CODE above to resolve the architectural flaws and CPG dependencies identified. "
-                "Use the exact names and domain logic from the target code. If decomposing a God Class, create focused SRP classes. "
-                "Output the production-ready Python refactored code inside ```python ``` followed by architectural notes."
-            )
-        return prompt
+        """The Iteration 1 prompt (src/agents/prompts.py ``legacy_prompt``)."""
+        return legacy_prompt(source_code, compressed_graph_str, smell_details, scope)
 
     @staticmethod
     def system_prompt_for(scope: Optional["RefactorScope"]) -> str:
-        return ENTITY_SYSTEM_PROMPT if scope is not None and scope.mode == "entity" else SYSTEM_PROMPT
+        return legacy_system_prompt(scope)
 
     async def generate_refactoring(
         self,

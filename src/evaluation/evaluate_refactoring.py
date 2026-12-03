@@ -49,6 +49,10 @@ def configure_env(subject: Path) -> None:
     os.environ["NODUS_TEST_CMD"] = (f"env PYTHONPATH=src {py} -m pytest -q -x -p no:cacheprovider "
                                     + " ".join(TESTS))
     os.environ.setdefault("NODUS_TEST_TIMEOUT", "300")
+    # the step-2 numbers came from the host-interpreter runner on this trusted, pinned checkout; keep
+    # it reproducible (set NODUS_SANDBOX=docker to run the same suite in the Docker sandbox instead)
+    os.environ.setdefault("NODUS_SANDBOX", "none")
+    os.environ.setdefault("NODUS_ALLOW_UNSANDBOXED", "1")
 
 
 def top_level_targets(findings, code, k):
@@ -122,10 +126,14 @@ def run(per_file: int, out_json: Path, out_md: Path) -> dict:
                                                              "scope", "seconds", "interface_preserved",
                                                              "resolution_rate", "introduced", "behaviour")}),
                           flush=True)
+        llm = c.get("/health").json().get("llm") or {}
     summary = summarise(rows)
+    meta = {"backend": llm.get("backend"), "url": llm.get("url"), "model": llm.get("target_model"),
+            "served_model_env": os.environ.get("NODUS_LLM_SERVED_AS"),
+            "finished": time.strftime("%Y-%m-%d %H:%M:%S")}
     out_json.parent.mkdir(parents=True, exist_ok=True)
-    out_json.write_text(json.dumps({"summary": summary, "rows": rows}, indent=2), encoding="utf-8")
-    out_md.write_text(render_md(summary, rows), encoding="utf-8")
+    out_json.write_text(json.dumps({"meta": meta, "summary": summary, "rows": rows}, indent=2), encoding="utf-8")
+    out_md.write_text(render_md(summary, rows, meta), encoding="utf-8")
     return summary
 
 
@@ -163,10 +171,14 @@ def summarise(rows) -> dict:
     return out
 
 
-def render_md(summary, rows) -> str:
+def render_md(summary, rows, meta=None) -> str:
+    meta = meta or {}
+    model = meta.get("served_model_env") or meta.get("model") or "?"
+    via = "vLLM (OpenAI-compatible)" if meta.get("backend") == "openai" else "Ollama"
     L = ["# End-to-end refactoring benchmark", "",
          f"Subject: `{SUBJECT}` - flagged top-level definitions of {len(MODULES)} modules; behaviour = "
-         f"`{' '.join(TESTS)}` before and after (temporary copy). Local model via Ollama; nothing written.", "",
+         f"`{' '.join(TESTS)}` before and after (temporary copy). Model `{model}` via {via}; "
+         f"nothing written. Finished {meta.get('finished', '?')}.", "",
          "| Scope | Attempts | Accepted | 413 (context) | 422 | Unchanged | Interface kept | Smell resolution "
          "(mean / fully) | Introduced smells | Tests pass / regress | Verified (1st try + repaired) | Median s | Median prompt tok |",
          "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]

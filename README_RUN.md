@@ -264,3 +264,173 @@ Live check (real GNN + Qwen, `apply_to_file=false`): for `requests/sessions.py` 
 in 46 s / 19 s (7.4k / 6.1k prompt tokens), and the spliced file compiled. `scope=file` was
 refused with 413 (12-13k prompt + 6k output > 16k context). Without scoping these files cannot
 be refactored locally at all.
+
+## 8. Remote LLM on RunPod (Iteration 2, step 0/1)
+
+The 27B model runs on a RunPod A40 (48 GB) with vLLM. The laptop reaches it through an SSH tunnel:
+laptop `127.0.0.1:8001` -> pod `127.0.0.1:18001`. On the pod, port 8001 belongs to the RunPod
+template's nginx. The server never listens on a public port.
+
+```bash
+# once: pod address from the Connect panel ("SSH over exposed TCP"), kept out of the repo
+printf 'export RUNPOD_SSH_HOST=<ip>\nexport RUNPOD_SSH_PORT=<port>\n' > ~/.nodus_runpod; chmod 600 ~/.nodus_runpod
+source ~/.nodus_runpod
+SSH="-P $RUNPOD_SSH_PORT -i ~/.ssh/id_ed25519_runpod"
+
+# every pod start (the container disk is wiped on stop, so this reinstalls, re-downloads and recompiles)
+scp $SSH scripts/runpod/setup_vllm.sh root@$RUNPOD_SSH_HOST:/root/
+ssh -p $RUNPOD_SSH_PORT -i ~/.ssh/id_ed25519_runpod root@$RUNPOD_SSH_HOST 'bash /root/setup_vllm.sh'
+
+# laptop
+scripts/runpod/tunnel.sh &                                            # Ctrl+C / kill closes it
+NODUS_LLM_BACKEND=openai venv/bin/python -m scripts.runpod.smoke_test  # step-0 go/no-go checks
+NODUS_LLM_BACKEND=openai venv/bin/python -m uvicorn src.api.main_api:app --port 8000
+```
+
+Without `NODUS_LLM_BACKEND=openai`, the API keeps using local Ollama as before.
+
+Served command (`setup_vllm.sh` builds it):
+
+```text
+vllm serve Qwen/Qwen3.8-27B-FP8 --host 127.0.0.1 --port 18001 --served-model-name nodus-coder
+  --max-model-len 32768 --gpu-memory-utilization 0.90 --enable-prefix-caching
+  --enable-prompt-tokens-details --language-model-only --mamba-cache-mode align --max-num-seqs 16
+```
+
+Each Qwen3.x flag fixes a start-up failure seen on vLLM 0.28.0:
+
+| Flag | Without it |
+| --- | --- |
+| `--language-model-only` | start-up profiles a dummy image through the vision tower and fails (`Found 1 <\|image_pad\|> tokens ... but no images`) |
+| `--mamba-cache-mode align` | prefix caching cannot reuse the recurrent state of shared prefixes |
+| `--max-num-seqs 16` | `max_num_seqs (256) exceeds available Mamba cache blocks (202)` |
+| `ninja` on `PATH` | warm-up JIT compilation fails (`No such file or directory: 'ninja'`) |
+
+Step-0 results (2026-12-02, A40 48 GB, vLLM 0.28.0, Qwen3.8-27B-FP8):
+
+| Check | Result |
+| --- | --- |
+| Disk (container, 50 GB) | 38 GB used after install + download (model cache 29 GB) |
+| VRAM | weights 28.0 GiB; KV cache 9.2 GiB = 131,072 tokens (4.0x 32k requests); 38.8 / 46.1 GiB in use |
+| Load time | weights 6 s; ready 227 s after launch (torch.compile 65 s + warm-up 100 s; the compile cache is on the container disk, so a fresh pod pays this again) |
+| Thinking off | `chat_template_kwargs.enable_thinking=false` -> no reasoning text |
+| JSON schema | `response_format` json_schema -> valid, schema-conforming JSON |
+| 32k context | 24.7k-token prompt accepted |
+| Prefix caching | second request on the same 24.7k prefix: 24,304 tokens cached, 21.8 s -> 1.6 s; `vllm:prefix_cache_hits_total` / `_queries_total` in `/metrics` |
+| Speed | ~20 output tokens/s for one request |
+| `/refactor-smell` (API, `NODUS_LLM_BACKEND=openai`) | 25-line function: verified, 1,099 prompt + 1,363 output tokens, 69 s |
+
+The 27B model writes longer answers than the 7B: it split one 25-line function into seven
+classes behind a facade. On the OpenAI backend the adapter therefore allows at least 4,096
+output tokens. Over-engineering like this is what the Iteration 2 Evaluator and the "improved"
+outcome are meant to measure.
+
+### Step 2: re-baseline on Qwen3.8-27B-FP8 (2026-12-03)
+
+Same 18 GNN-flagged targets in `requests`, same pipeline (`scope=auto`, 1 repair round,
+behaviour = the ~250 offline unit tests). Run with
+`NODUS_LLM_BACKEND=openai python src/evaluation/evaluate_refactoring.py --out-json reports/refactoring_benchmark_qwen38_27b.json --out-md reports/refactoring_benchmark_qwen38_27b.md`.
+Iteration 2 results are compared with this run, not with the 7B numbers.
+
+| Model | Patches | Unchanged | Changed and verified (1st try + repaired) | Smells introduced | Tests regress | Cut off (422) / too long (413) | Median s | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen2.5-Coder-7B q4 (Ollama, laptop) | 17 | 2 | **11** (9 + 2) | 2 | 3 | 0 / 1 | 48 | 18 min |
+| Qwen3.8-27B-FP8 (vLLM, A40) | 17 | 3 | **8** (8 + 0) | 5 | 1 | 1 / 0 | 75 | 57 min |
+
+The bigger model is *not* better in this pipeline:
+
+* **Small targets (22-69 lines, 10 targets):** 27B passed all 10, but 3 of those were unchanged
+  code. That leaves 7 real verified changes, including `should_bypass_proxies`, which 7B failed.
+  `RequestEncodingMixin` (144 lines) is the 8th.
+* **Large classes (231-591 lines, 7 targets):** 27B verified none; 7B verified 3 changes (plus 1
+  unchanged). 27B splits classes into new helper classes (`_CookieView`, `_BodyPreparer`,
+  `RedirectExecutor`, ...). The design rules then flag the new classes (Data Clumps, Middle Man,
+  Feature Envy), and the patch fails verification. `Session` regressed the tests. `HTTPAdapter`
+  (591 lines) was cut off at the 6,144-token output cap.
+* **Repairs:** two repair rounds returned the original code unchanged (`BaseAdapter`,
+  `HTTPBasicAuth`). No repair produced a verified change.
+
+This is the over-engineering seen in step 1. The Iteration 2 changes address it: a larger output
+cap on vLLM, a "smallest change that removes the smell" rule in the task block, and the Architect's
+plan with the Evaluator's critique.
+
+## 9. Sandbox, characterization and the agents (Iteration 2, steps 3-5)
+
+Everything here runs on the laptop (WSL2 + Docker). The tests use a fake LLM, so none of it
+needs the pod.
+
+### Docker sandbox (`docker/Dockerfile.sandbox`, `src/sandbox/docker_runner.py`)
+
+Behaviour checks run the project's pytest suite twice, on the original and on the patch, in a
+container with `--network none --read-only` (tmpfs `/tmp`), 2 GB memory, 2 CPUs, 256 pids, all
+capabilities dropped, `no-new-privileges` and uid 10001. The base image `nodus-sandbox:3.13-1`
+(pytest 9.2.0, pytest-timeout 2.4.0, coverage 7.18.0) is built on first use. A project's
+dependencies go into a cached `nodus-sandbox-dep:<hash>` image, installed from wheels only, so no
+dependency's `setup.py` runs. Run directories are hard-linked copies (`cp -al`) mounted read-only.
+The original run's result is cached.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NODUS_SANDBOX` | `docker` | `docker`, or `none` for the host-interpreter runner |
+| `NODUS_ALLOW_UNSANDBOXED` | `0` | must be `1` for `NODUS_SANDBOX=none` (trusted server-workspace code only; uploads and GitHub imports never run unsandboxed) |
+| `NODUS_SANDBOX_DIR` | `~/.cache/nodus/sandbox` | clean copies, run directories, cached results, characterization suites |
+| `NODUS_TEST_CMD` / `NODUS_TEST_ROOT` / `NODUS_TEST_TIMEOUT` | - / workspace root / 300 | as in §7; in Docker the command must be a pytest command |
+
+`evaluate_refactoring.py` sets `NODUS_SANDBOX=none` + `NODUS_ALLOW_UNSANDBOXED=1` by default, so
+the step-2 numbers stay reproducible. Set `NODUS_SANDBOX=docker` to use the container instead.
+
+Parity check (`venv/bin/python -m src.evaluation.sandbox_parity`,
+`reports/sandbox_parity.md`): 18 `requests` targets x 2 variants (neutral rewrite, every function
+raises). **The Docker and subprocess verdicts agree in 36 of 36 runs** (27 pass, 9 regression).
+The median is 3.0 s per pair in Docker and 10.6 s for the subprocess runner. In 9 of the breaking
+variants the suite still passes: its 5 test files do not exercise those targets.
+
+### Characterization (`src/sandbox/characterize.py`, `src/sandbox/snapshot.py`)
+
+These are for targets without project tests. The Characterizer role (temperature 0, JSON) proposes
+up to 12 call cases. The model never writes expected values. Each case is recorded on the original
+twice, with `PYTHONHASHSEED` 0 and 1, in its own forked child (5 s limit), inside the sandbox.
+Cases that differ between the two runs, fail in setup, or cannot be snapshotted are dropped. A
+suite counts only with at least 3 cases and at least 50 % target-line coverage; otherwise the
+behaviour is `not_checked`. Suites are frozen per (file hash, target) and reused for every patch.
+
+### Agents (`src/agents/`)
+
+* `graph_summary.py`: the HCGS repository level, capped at 400 tokens. It lists imports,
+  importers, external call sites and other-file definitions, nearest first.
+* `verification.external_breaks`: callers in other files (imports, calls, constructors,
+  methods via resolvable receivers) must still exist and bind. Private names are included.
+  Unresolvable receivers are counted, not flagged.
+* `orchestrator.py`: plan -> debate -> write -> evaluate -> repair. It stops at the first failed
+  check, and the patch review runs only after every deterministic check has passed.
+* `behaviour.py`: project tests or characterization. `auto` tries tests, then characterization.
+
+API:
+
+* `POST /agents/refactor`. Body: `source_code`, `file_path`, `project_id`, `target`,
+  `pipeline` (`single` / `agents` / `custom`), `max_attempts` (1-4), `behaviour`, `test_code`
+  (Docker only), `seed`, `scope`; with `custom` also `graph_context`, `plan`, `debate_rounds`,
+  `patch_review`. It returns the full `RefactoringResponse` (status, plan, debate, every attempt,
+  token usage) and never writes to disk.
+* `/refactor-smell` gains `pipeline` (default `single`), `project_id` (callers in the project are
+  checked; the dashboard sends it) and `behaviour` (default `tests`). `verification` keeps its
+  Iteration 1 keys and adds `status` (improved / verified / safe / unverified / rejected /
+  no_change), `safe`, `verified_strict`, `improved`, `behaviour_status` and the external-caller
+  counts.
+* Every response carries `X-Request-ID`; it also appears in every log line and in the sandbox
+  container names.
+* `GET /health` adds `components` {gnn, llm per role, sandbox}. `GET /health/ready` returns 503
+  unless the LLM and the sandbox are available.
+
+Compatibility notes for `/refactor-smell`:
+
+* With the fake LLM, the responses match the pre-orchestrator implementation on the three captured
+  cases (`tests/fixtures/refactor_smell_golden.json`, `tests/test_orchestrator.py`).
+* Code that comes back AST-identical now adds the problem "the code is unchanged", so it is no
+  longer `verified`.
+* `verification.verified` keeps its Iteration 1 meaning (no verifier problem and no failing
+  behaviour check). Without a configured behaviour check it can still be true. `status` and
+  `verified_strict` give the §4.2 level, which always needs a passing behaviour check.
+* The `single` pipeline still uses the Iteration 1 prompts. The new prompts (task block with the
+  "smallest change" rule, graph block, roles) are used by `/agents/refactor` and `pipeline=agents`.
+  The benchmark (§5.6 of the spec) decides the default.

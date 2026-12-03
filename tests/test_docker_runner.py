@@ -1,0 +1,179 @@
+"""Docker sandbox (src/sandbox/docker_runner.py). Skipped when Docker is not available.
+
+The first run builds nodus-sandbox:3.13-1 (needs the network once); later runs reuse it."""
+
+import io
+import json
+import subprocess
+import tarfile
+import uuid
+from pathlib import Path
+
+import pytest
+
+from src.sandbox import docker_runner as dr
+
+pytestmark = pytest.mark.skipif(not dr.docker_available(), reason="Docker is not available")
+
+MOD = "def add(a, b):\n    return a + b\n"
+TEST = "from pkg.mod import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
+
+
+@pytest.fixture()
+def sandbox_dir(tmp_path, monkeypatch):
+    d = tmp_path / "sandbox"
+    monkeypatch.setenv("NODUS_SANDBOX_DIR", str(d))
+    monkeypatch.setenv("NODUS_SANDBOX", "docker")
+    return d
+
+
+def make_project(root: Path, mod: str = MOD, test: str = TEST, extra=None) -> Path:
+    (root / "pkg").mkdir(parents=True)
+    (root / "pkg" / "__init__.py").write_text("")
+    (root / "pkg" / "mod.py").write_text(mod)
+    (root / "tests").mkdir()
+    (root / "tests" / "test_mod.py").write_text(test)
+    for rel, text in (extra or {}).items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    return root
+
+
+SPEC = dr.TestSpec(pytest_args=["-q", "tests"], source_root=".", per_test_timeout=20)
+
+
+def leftovers(rid: str, sandbox: Path):
+    ps = subprocess.run(["docker", "ps", "-aq", "--filter", f"name=nodus-{rid}"], capture_output=True, text=True)
+    runs = sandbox / "runs"
+    dirs = [d.name for d in runs.iterdir() if d.name.startswith(rid)] if runs.exists() else []
+    return ps.stdout.split(), dirs
+
+
+def run_py(sandbox: Path, code: str, timeout=60):
+    """Run a Python snippet in the hardened container against an empty workspace."""
+    proj = sandbox.parent / f"empty-{uuid.uuid4().hex[:6]}"
+    proj.mkdir()
+    (proj / "x.txt").write_text("x")
+    clean, _ = dr.clean_copy(proj)
+    rid = uuid.uuid4().hex[:12]
+    run = dr.make_run_dir(clean, rid, {})
+    try:
+        return dr.run_container(dr.ensure_base_image(), run, ["python", "-c", code], name=f"nodus-{rid}",
+                                timeout=timeout), rid
+    finally:
+        import shutil
+        shutil.rmtree(run, ignore_errors=True)
+
+
+def test_no_network(sandbox_dir):
+    code = ("import socket\ntry:\n    socket.create_connection(('1.1.1.1', 53), timeout=3)\n    print('CONNECTED')\n"
+            "except OSError as e:\n    print('BLOCKED', type(e).__name__)\n")
+    res, _ = run_py(sandbox_dir, code)
+    assert res.returncode == 0 and "BLOCKED" in res.output and "CONNECTED" not in res.output
+
+
+def test_filesystem_is_read_only_except_tmp(sandbox_dir):
+    code = ("import json\nout = {}\nfor p in ('/workspace/new.txt', '/new.txt', '/tmp/new.txt'):\n"
+            "    try:\n        open(p, 'w').write('x'); out[p] = 'ok'\n"
+            "    except OSError as e:\n        out[p] = type(e).__name__\nprint(json.dumps(out))\n")
+    res, _ = run_py(sandbox_dir, code)
+    out = json.loads(res.output.strip().splitlines()[-1])
+    assert out["/workspace/new.txt"] != "ok" and out["/new.txt"] != "ok" and out["/tmp/new.txt"] == "ok"
+
+
+def test_runs_as_unprivileged_user(sandbox_dir):
+    res, _ = run_py(sandbox_dir, "import os; print(os.getuid(), os.getgid())")
+    assert res.output.split()[-2:] == ["10001", "10001"]
+
+
+def test_timeout_kills_and_cleans_up(sandbox_dir):
+    res, rid = run_py(sandbox_dir, "while True: pass", timeout=5)
+    assert res.timed_out and res.returncode is None
+    assert leftovers(rid, sandbox_dir) == ([], [])
+
+
+def test_pass_regression_and_cleanup(sandbox_dir, tmp_path):
+    proj = make_project(tmp_path / "p1")
+    rid = uuid.uuid4().hex[:12]
+    ok = dr.run_project_tests(proj, "pkg/mod.py", MOD, MOD.replace("a + b", "b + a"), SPEC, request_id=rid)
+    assert ok.verdict == "pass" and ok.sandbox == "docker" and ok.returncode_before == 0 and ok.output_tail == ""
+    bad = dr.run_project_tests(proj, "pkg/mod.py", MOD, MOD.replace("a + b", "a - b"), SPEC, request_id=rid,
+                               attempt=2)
+    assert bad.verdict == "regression" and bad.returncode_after not in (0, None)
+    assert "assert" in bad.output_tail and len(bad.output_tail) <= 1500
+    assert leftovers(rid, sandbox_dir) == ([], [])
+
+
+def test_timeout_in_suite_is_error(sandbox_dir, tmp_path):
+    proj = make_project(tmp_path / "p2")
+    rid = uuid.uuid4().hex[:12]
+    r = dr.run_project_tests(proj, "pkg/mod.py", MOD, "while True:\n    pass\n", SPEC, request_id=rid, timeout=8)
+    assert r.verdict == "error" and r.timed_out
+    assert leftovers(rid, sandbox_dir) == ([], [])
+
+
+def test_clean_copy_unchanged_by_patched_run(sandbox_dir, tmp_path):
+    proj = make_project(tmp_path / "p3")
+    clean, digest = dr.clean_copy(proj)
+    before = {str(p.relative_to(clean)): p.read_bytes() for p in clean.rglob("*") if p.is_file()}
+    r = dr.run_project_tests(proj, "pkg/mod.py", MOD, MOD.replace("a + b", "(a + b) * 1"), SPEC)
+    assert r.verdict == "pass"
+    after = {str(p.relative_to(clean)): p.read_bytes() for p in clean.rglob("*") if p.is_file()}
+    assert after == before and dr.content_hash(clean) == digest
+
+
+def test_original_failing_is_inconclusive(sandbox_dir, tmp_path):
+    proj = make_project(tmp_path / "p4", test=TEST.replace("== 5", "== 6"))
+    r = dr.run_project_tests(proj, "pkg/mod.py", MOD, MOD, SPEC)
+    assert r.verdict == "inconclusive" and r.returncode_before not in (0, None)
+
+
+def _sdist(dst: Path, name="nodus_nowheel_pkg", version="1.0"):
+    """A source-only distribution: with --only-binary=:all: pip must refuse it."""
+    dst.mkdir(parents=True)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for fname, text in {f"{name}-{version}/setup.py": "from setuptools import setup\nsetup()\n",
+                            f"{name}-{version}/PKG-INFO": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"}.items():
+            data = text.encode()
+            info = tarfile.TarInfo(fname)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    (dst / f"{name}-{version}.tar.gz").write_bytes(buf.getvalue())
+    return dst
+
+
+def test_dependency_without_wheel_is_inconclusive(sandbox_dir, tmp_path):
+    proj = make_project(tmp_path / "p5", extra={"requirements.txt": "nodus-nowheel-pkg==1.0\n"})
+    wheelhouse = _sdist(tmp_path / "wheelhouse")
+    dep = dr.ensure_dependency_image(proj, wheelhouse=wheelhouse)
+    assert not dep.ok and "ERROR" in dep.error and "nodus" in dep.error.lower()
+    r = dr.run_project_tests(proj, "pkg/mod.py", MOD, MOD, SPEC, wheelhouse=wheelhouse)
+    assert r.verdict == "inconclusive" and "dependency image build failed" in r.output_tail
+
+
+def test_compiled_project_rejected(sandbox_dir, tmp_path):
+    proj = make_project(tmp_path / "p6", extra={"pkg/_speedups.c": "int x;\n"})
+    r = dr.run_project_tests(proj, "pkg/mod.py", MOD, MOD, SPEC)
+    assert r.verdict == "error" and "pure-Python" in r.output_tail
+
+
+def test_unsandboxed_fallback_policy(sandbox_dir, tmp_path, monkeypatch):
+    proj = make_project(tmp_path / "p7")
+    spec = dr.TestSpec.from_command("python -m pytest -q tests")
+    monkeypatch.setenv("NODUS_SANDBOX", "none")
+    monkeypatch.delenv("NODUS_ALLOW_UNSANDBOXED", raising=False)
+    r = dr.run_behaviour_tests(proj, "pkg/mod.py", MOD, MOD, spec, trusted=True)
+    assert r.verdict == "error" and "NODUS_ALLOW_UNSANDBOXED" in r.output_tail
+    monkeypatch.setenv("NODUS_ALLOW_UNSANDBOXED", "1")
+    r = dr.run_behaviour_tests(proj, "pkg/mod.py", MOD, MOD, spec, trusted=False)
+    assert r.verdict == "error" and "never runs unsandboxed" in r.output_tail
+
+
+def test_spec_from_command():
+    s = dr.TestSpec.from_command("env PYTHONPATH=src /usr/bin/python3 -m pytest -q -x -p no:cacheprovider "
+                                 "tests/test_utils.py tests/test_hooks.py")
+    assert s.source_root == "src" and s.pytest_args == ["-q", "-x", "tests/test_utils.py", "tests/test_hooks.py"]
+    assert s.container_argv()[-3:] == ["no:cacheprovider", "--basetemp=/tmp/pytest", "--timeout=60"]
+    with pytest.raises(ValueError):
+        dr.TestSpec.from_command("make test")

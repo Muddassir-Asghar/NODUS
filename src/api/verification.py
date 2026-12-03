@@ -164,6 +164,446 @@ def _defined_names(code: str) -> Set[str]:
 
 
 # ------------------------------------------------------------------------------------------
+# syntax gate / "no change"
+# ------------------------------------------------------------------------------------------
+def syntax_error(code: str) -> Optional[str]:
+    """None if ``code`` parses, else 'line N: message'."""
+    try:
+        ast.parse(code)
+        return None
+    except SyntaxError as e:
+        return f"line {e.lineno}: {e.msg}"
+    except (ValueError, RecursionError) as e:
+        return f"{type(e).__name__}: {e}"
+
+
+def ast_unchanged(original: str, patched: str) -> bool:
+    """True when the two modules have the same AST (only formatting / comments differ)."""
+    try:
+        return ast.dump(ast.parse(original)) == ast.dump(ast.parse(patched))
+    except SyntaxError:
+        return False
+
+
+# ------------------------------------------------------------------------------------------
+# external callers (other files of the repository)
+# ------------------------------------------------------------------------------------------
+_FN = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _bound_names(body: List[ast.stmt]) -> Dict[str, ast.AST]:
+    """Names bound at the top level of a module (definitions, assignments, imports), including
+    inside top-level if / try / with blocks."""
+    out: Dict[str, ast.AST] = {}
+
+    def targets(t, node):
+        if isinstance(t, ast.Name):
+            out[t.id] = node
+        elif isinstance(t, (ast.Tuple, ast.List)):
+            for e in t.elts:
+                targets(e, node)
+        elif isinstance(t, ast.Starred):
+            targets(t.value, node)
+
+    def visit(stmts):
+        for n in stmts:
+            if isinstance(n, _FN + (ast.ClassDef,)):
+                out[n.name] = n
+            elif isinstance(n, ast.Assign):
+                for t in n.targets:
+                    targets(t, n)
+            elif isinstance(n, (ast.AnnAssign, ast.AugAssign)):
+                targets(n.target, n)
+            elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                for a in n.names:
+                    if a.name != "*":
+                        out[(a.asname or a.name).split(".")[0]] = n
+            elif isinstance(n, (ast.If, ast.Try, ast.With, ast.For, ast.While)) or \
+                    type(n).__name__ == "TryStar":
+                for field_name in ("body", "orelse", "finalbody"):
+                    visit(getattr(n, field_name, []) or [])
+                for h in getattr(n, "handlers", []) or []:
+                    visit(h.body)
+    visit(body)
+    return out
+
+
+def _class_members(cls: ast.ClassDef) -> Dict[str, ast.AST]:
+    out: Dict[str, ast.AST] = {}
+    for n in cls.body:
+        if isinstance(n, _FN):
+            out[n.name] = n
+        elif isinstance(n, ast.Assign):
+            for t in n.targets:
+                if isinstance(t, ast.Name):
+                    out[t.id] = n
+        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+            out[n.target.id] = n
+    return out
+
+
+def _decorators(fn) -> Set[str]:
+    out = set()
+    for d in getattr(fn, "decorator_list", []):
+        node = d.func if isinstance(d, ast.Call) else d
+        out.add(node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", ""))
+    return out
+
+
+class _ModuleAPI:
+    """What a module defines: top-level names and per-class members (with in-module bases)."""
+
+    def __init__(self, code: str):
+        tree = ast.parse(code)
+        self.names = _bound_names(tree.body)
+        self.classes = {n: v for n, v in self.names.items() if isinstance(v, ast.ClassDef)}
+
+    def member(self, cls: str, name: str, _seen: Optional[Set[str]] = None) -> Optional[ast.AST]:
+        """The member ``name`` of class ``cls``, following bases defined in this module. None if
+        not found here (it may still be inherited from a base outside the module)."""
+        seen = _seen or set()
+        c = self.classes.get(cls)
+        if c is None or cls in seen:
+            return None
+        m = _class_members(c).get(name)
+        if m is not None:
+            return m
+        for b in c.bases:
+            if isinstance(b, ast.Name) and b.id in self.classes:
+                found = self.member(b.id, name, seen | {cls})
+                if found is not None:
+                    return found
+        return None
+
+    def has_external_base(self, cls: str) -> bool:
+        c = self.classes.get(cls)
+        return c is not None and any(not (isinstance(b, ast.Name) and b.id in self.classes) and
+                                     ast.unparse(b) != "object" for b in c.bases)
+
+
+def _signature(fn, drop_first: bool):
+    import inspect
+    P = inspect.Parameter
+    a = fn.args
+    params = []
+    positional = [(x.arg, P.POSITIONAL_ONLY) for x in a.posonlyargs] + [(x.arg, P.POSITIONAL_OR_KEYWORD) for x in a.args]
+    n_def = len(a.defaults)
+    for i, (name, kind) in enumerate(positional):
+        has_default = i >= len(positional) - n_def
+        params.append(P(name, kind, default=None if has_default else P.empty))
+    if a.vararg:
+        params.append(P(a.vararg.arg, P.VAR_POSITIONAL))
+    for k, d in zip(a.kwonlyargs, a.kw_defaults):
+        params.append(P(k.arg, P.KEYWORD_ONLY, default=P.empty if d is None else None))
+    if a.kwarg:
+        params.append(P(a.kwarg.arg, P.VAR_KEYWORD))
+    if drop_first and params and params[0].kind in (P.POSITIONAL_ONLY, P.POSITIONAL_OR_KEYWORD):
+        params = params[1:]
+    return inspect.Signature(params)
+
+
+def _binds(fn, call: ast.Call, drop_first: bool) -> Optional[bool]:
+    """Whether the call's arguments (as written) bind to ``fn``'s signature. None when the call
+    uses *args / **kwargs (the arguments are unknown) or fn is not a function."""
+    if not isinstance(fn, _FN):
+        return None
+    if any(isinstance(x, ast.Starred) for x in call.args) or any(k.arg is None for k in call.keywords):
+        return None
+    try:
+        _signature(fn, drop_first).bind(*([None] * len(call.args)), **{k.arg: None for k in call.keywords})
+        return True
+    except TypeError:
+        return False
+
+
+def _drop_for(member, via_instance: bool) -> bool:
+    decos = _decorators(member)
+    if "staticmethod" in decos:
+        return False
+    if "classmethod" in decos:
+        return True
+    return via_instance
+
+
+def _ctor(api: _ModuleAPI, cls: str) -> Tuple[Optional[ast.AST], bool]:
+    """(the __init__ that a call of ``cls`` binds to, whether its signature is known)."""
+    c = api.classes.get(cls)
+    if c is None or "dataclass" in _decorators(c):
+        return None, False
+    init = api.member(cls, "__init__")
+    if init is None:
+        return None, not api.has_external_base(cls)      # no __init__ anywhere: object() takes no args
+    return init, True
+
+
+def _dotted(node) -> Optional[str]:
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+        return ".".join(reversed(parts))
+    return None
+
+
+def _import_base(index, rel: str, node: ast.ImportFrom) -> str:
+    pkg = index.mod[rel].split(".")
+    if not rel.endswith("__init__.py"):
+        pkg = pkg[:-1]
+    if node.level:
+        base = pkg[:len(pkg) - (node.level - 1)] if node.level > 1 else pkg
+        return ".".join(base + ([node.module] if node.module else []))
+    return node.module or ""
+
+
+def external_breaks(sources: Dict[str, str], rel: str, original: str, patched: str,
+                    collect: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Uses, in *other* files of the project, of names defined in module ``rel``, and the ones the
+    patch breaks: a used name that no longer exists, or a call whose arguments (positional count and
+    keyword names as written) no longer bind to the new signature. Private names count too.
+
+    Calls through receivers that cannot be resolved to a class of the module are counted in
+    ``external_callers`` but not checked (``resolved`` is the checked share). With ``collect``,
+    every resolved use is appended as {file, line, symbol, text} (graph_summary's repository level)."""
+    from src.api.projects import ModuleIndex
+    if not sources or rel not in sources:
+        return {"external_callers": 0, "resolved": 0, "breaks": [], "files": 0}
+    index = ModuleIndex(sources.keys())
+    before, after = _ModuleAPI(original), _ModuleAPI(patched)
+    method_names = {m for c in before.classes.values() for m in _class_members(c)}
+    trees: Dict[str, ast.Module] = {}
+    for f, code in sources.items():
+        if f == rel or not f.endswith(".py"):
+            continue
+        try:
+            trees[f] = ast.parse(code)
+        except SyntaxError:
+            continue
+
+    def resolve(dotted: str) -> Optional[str]:
+        return index.resolve(dotted) if dotted else None
+
+    # names re-exported from the module (e.g. pkg/__init__.py: from .sessions import Session)
+    exports: Dict[Tuple[str, str], str] = {}          # (file, local name) -> symbol of `rel`
+    for _ in range(3):
+        changed = False
+        for f, tree in trees.items():
+            for n in tree.body:
+                if not isinstance(n, ast.ImportFrom):
+                    continue
+                src = resolve(_import_base(index, f, n))
+                for a in n.names:
+                    if a.name == "*":
+                        continue
+                    sym = a.name if src == rel else exports.get((src, a.name)) if src else None
+                    key = (f, a.asname or a.name)
+                    if sym and key not in exports:
+                        exports[key] = sym
+                        changed = True
+        if not changed:
+            break
+
+    uses = resolved = 0
+    breaks: List[str] = []
+    files_using = set()
+
+    def report(f: str, node, text: str) -> None:
+        breaks.append(f"{f}:{getattr(node, 'lineno', '?')} {text}")
+
+    def note(f: str, node, symbol: str) -> None:
+        if collect is not None:
+            collect.append({"file": f, "line": getattr(node, "lineno", 0), "symbol": symbol,
+                            "text": " ".join(ast.unparse(node)[:160].split())})
+
+    def check_name(f: str, node, sym: str, what: str) -> None:
+        nonlocal uses, resolved
+        uses += 1
+        resolved += 1
+        files_using.add(f)
+        note(f, node, sym)
+        if sym in before.names and sym not in after.names:
+            report(f, node, f"{what} '{sym}', which the patch removes")
+
+    def check_call(f: str, call: ast.Call, sym: str) -> None:
+        nonlocal uses, resolved
+        uses += 1
+        files_using.add(f)
+        note(f, call, sym)
+        if sym not in after.names:
+            resolved += 1
+            if sym in before.names:
+                report(f, call, f"calls {ast.unparse(call)[:120]}: '{sym}' was removed")
+            return
+        if sym in before.classes:
+            old, known_old = _ctor(before, sym)
+            new, known_new = _ctor(after, sym)
+            if not (known_old and known_new):
+                return
+            resolved += 1
+            ok_old = _binds(old, call, True) if old is not None else (not call.args and not call.keywords)
+            ok_new = _binds(new, call, True) if new is not None else (not call.args and not call.keywords)
+        else:
+            resolved += 1
+            ok_old = _binds(before.names[sym], call, False) if sym in before.names else None
+            ok_new = _binds(after.names[sym], call, False)
+        if ok_old and ok_new is False:
+            report(f, call, f"calls {ast.unparse(call)[:120]}: the arguments no longer fit the new signature")
+
+    def check_member(f: str, node, cls: str, name: str, call: Optional[ast.Call], via_instance: bool) -> None:
+        nonlocal uses, resolved
+        uses += 1
+        resolved += 1
+        files_using.add(f)
+        note(f, node, f"{cls}.{name}")
+        old_m, new_m = before.member(cls, name), after.member(cls, name)
+        if old_m is None:
+            return                                   # inherited from outside the module: not ours
+        if new_m is None:
+            if not after.has_external_base(cls) or cls not in after.classes:
+                report(f, node, f"uses {cls}.{name}, which the patch removes")
+            return
+        if call is not None and isinstance(old_m, _FN) and "property" not in _decorators(old_m):
+            ok_old = _binds(old_m, call, _drop_for(old_m, via_instance))
+            ok_new = _binds(new_m, call, _drop_for(new_m, via_instance))
+            if ok_old and ok_new is False:
+                report(f, call, f"calls {ast.unparse(call)[:120]}: the arguments no longer fit "
+                                f"{cls}.{name}'s new signature")
+
+    def nonlocal_count():
+        nonlocal uses
+        uses += 1
+
+    for f, tree in trees.items():
+        names: Dict[str, str] = {}                   # local name -> symbol of rel
+        aliases: Dict[str, str] = {}                 # dotted alias -> project file
+        imports_rel = False
+        for n in ast.walk(tree):
+            if isinstance(n, ast.ImportFrom):
+                base = _import_base(index, f, n)
+                src = resolve(base)
+                for a in n.names:
+                    if a.name == "*":
+                        if src == rel:
+                            imports_rel = True
+                        continue
+                    local = a.asname or a.name
+                    sub = resolve(f"{base}.{a.name}" if base else a.name)
+                    if sub is not None and sub != src:
+                        aliases[local] = sub             # from pkg import module
+                        imports_rel |= sub == rel
+                        continue
+                    sym = a.name if src == rel else exports.get((src, a.name)) if src else None
+                    if sym:
+                        names[local] = sym
+                        imports_rel = True
+                        check_name(f, n, sym, f"imports {a.name} as {local}" if a.asname else "imports")
+            elif isinstance(n, ast.Import):
+                for a in n.names:
+                    target = resolve(a.name)
+                    if target is None:
+                        continue
+                    aliases[a.asname or a.name] = target
+                    imports_rel |= target == rel
+        if not names and not aliases:
+            continue
+
+        def symbol_of(expr) -> Optional[str]:
+            if isinstance(expr, ast.Name) and expr.id in names:
+                return names[expr.id]
+            if isinstance(expr, ast.Attribute):
+                d = _dotted(expr.value)
+                tgt = aliases.get(d) if d else None
+                if tgt == rel:
+                    return expr.attr
+                if tgt is not None:
+                    return exports.get((tgt, expr.attr))
+            return None
+
+        handled: Set[int] = set()
+
+        def scan(body_nodes, inst_vars: Dict[str, str], cls_ctx: Optional[Tuple[str, Set[str]]]):
+            """inst_vars: variable -> class symbol; cls_ctx: (base class symbol, own members) inside a
+            class of this file that subclasses a class of the module."""
+            local_vars = dict(inst_vars)
+            for stmt in body_nodes:
+                if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name) \
+                        and isinstance(stmt.value, ast.Call):
+                    s = symbol_of(stmt.value.func)
+                    if s in before.classes:
+                        local_vars[stmt.targets[0].id] = s
+                elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                    s = symbol_of(stmt.annotation)
+                    if s in before.classes:
+                        local_vars[stmt.target.id] = s
+            for stmt in body_nodes:
+                if isinstance(stmt, ast.ClassDef):
+                    base = next((symbol_of(b) for b in stmt.bases if symbol_of(b) in before.classes), None)
+                    own = set(_class_members(stmt))
+                    for b in stmt.bases:
+                        visit_expr(b, local_vars, None)
+                    scan(stmt.body, local_vars, (base, own) if base else None)
+                    continue
+                if isinstance(stmt, _FN):
+                    fvars = dict(local_vars)
+                    for arg in stmt.args.posonlyargs + stmt.args.args + stmt.args.kwonlyargs:
+                        s = symbol_of(arg.annotation) if arg.annotation is not None else None
+                        if s in before.classes:
+                            fvars[arg.arg] = s
+                    for d in stmt.decorator_list + stmt.args.defaults + [x for x in stmt.args.kw_defaults if x]:
+                        visit_expr(d, local_vars, cls_ctx)
+                    scan(stmt.body, fvars, cls_ctx)
+                    continue
+                visit_expr(stmt, local_vars, cls_ctx)
+
+        def visit_expr(root, inst_vars, cls_ctx):
+            for node in ast.walk(root):
+                if id(node) in handled:
+                    continue
+                if isinstance(node, (ast.ClassDef,) + _FN) and node is not root:
+                    continue
+                if isinstance(node, ast.Call):
+                    func = node.func
+                    s = symbol_of(func)
+                    if s is not None:
+                        handled.add(id(func))
+                        check_call(f, node, s)
+                        continue
+                    if isinstance(func, ast.Attribute):
+                        recv, m = func.value, func.attr
+                        cls, via_instance = None, True
+                        if isinstance(recv, ast.Call) and symbol_of(recv.func) in before.classes:
+                            cls = symbol_of(recv.func)
+                        elif isinstance(recv, ast.Name) and recv.id in inst_vars:
+                            cls = inst_vars[recv.id]
+                        elif symbol_of(recv) in before.classes:
+                            cls, via_instance = symbol_of(recv), False
+                            handled.add(id(recv))
+                        elif cls_ctx and isinstance(recv, ast.Name) and recv.id in ("self", "cls") \
+                                and m not in cls_ctx[1]:
+                            cls = cls_ctx[0]
+                        elif cls_ctx and isinstance(recv, ast.Call) and isinstance(recv.func, ast.Name) \
+                                and recv.func.id == "super":
+                            cls = cls_ctx[0]
+                        if cls is not None:
+                            handled.add(id(func))
+                            check_member(f, node, cls, m, node, via_instance)
+                        elif m in method_names and imports_rel:
+                            nonlocal_count()
+                elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+                    s = symbol_of(node)
+                    if s is not None and isinstance(node.value, (ast.Name, ast.Attribute)):
+                        d = _dotted(node.value)
+                        if d in aliases:
+                            handled.add(id(node))
+                            check_name(f, node, s, "uses")
+
+        scan(tree.body, {}, None)
+
+    return {"external_callers": uses, "resolved": resolved, "breaks": breaks, "files": len(files_using)}
+
+
+# ------------------------------------------------------------------------------------------
 # tests
 # ------------------------------------------------------------------------------------------
 def _run_tests(root: Path, rel: str, code: str, cmd: List[str], timeout: int) -> Tuple[Optional[int], str]:

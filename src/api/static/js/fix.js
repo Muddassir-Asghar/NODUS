@@ -24,7 +24,8 @@ export async function fixWithAI(path, issue = null) {
     const f = await api.file(pid, path);
     b.setStep(1);
     const res = await api.refactor({
-      source_code: f.source, file_path: path, scope: "auto", apply_to_file: false, repair_attempts: 1,
+      // project_id: the server also checks that callers in the project's other files keep working
+      source_code: f.source, file_path: path, project_id: pid, scope: "auto", apply_to_file: false, repair_attempts: 1,
       smell_title: issue ? issue.type : "General improvement",
       smell_description: issue ? `${issue.title} (lines ${issue.line}-${issue.end_line}). ${issue.why} Suggested fix: ${issue.how}`
         : "Improve readability and structure of this file without changing what it does.",
