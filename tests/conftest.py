@@ -17,6 +17,18 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+
+def pytest_collection_modifyitems(config, items):
+    """NODUS_REQUIRE_DOCKER=1: the Docker sandbox tests fail instead of being skipped when Docker
+    is unavailable (use it before reporting results, so "all passed" includes the sandbox)."""
+    if os.environ.get("NODUS_REQUIRE_DOCKER") != "1":
+        return
+    for item in items:
+        for m in item.iter_markers("skipif"):
+            if "Docker is not available" in str(m.kwargs.get("reason", "")) and any(bool(a) for a in m.args):
+                raise RuntimeError("NODUS_REQUIRE_DOCKER=1 but Docker is not available "
+                                   f"(first affected test: {item.nodeid})")
+
 SAMPLE = '''
 import os
 

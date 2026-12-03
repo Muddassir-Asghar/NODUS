@@ -104,6 +104,32 @@ def test_pass_regression_and_cleanup(sandbox_dir, tmp_path):
     assert leftovers(rid, sandbox_dir) == ([], [])
 
 
+def test_a_failing_patch_run_is_confirmed_once(sandbox_dir, tmp_path, monkeypatch):
+    """A flaky failure (fails once, passes on the rerun) is a pass; a real one fails twice."""
+    proj = make_project(tmp_path / "p_flaky")
+    real, names = dr.run_container, []
+
+    def flaky_once(image, run_dir, argv, *, name, **kw):
+        names.append(name)
+        if name.endswith("-patch"):              # the first patched run fails, as a flaky test would
+            return dr.ContainerResult(1, "FAILED tests/test_mod.py::test_add - ConnectionResetError", False, 10.0)
+        return real(image, run_dir, argv, name=name, **kw)
+
+    monkeypatch.setattr(dr, "run_container", flaky_once)
+    neutral = MOD.replace("a + b", "b + a")
+    r = dr.run_project_tests(proj, "pkg/mod.py", MOD, neutral, SPEC, request_id=uuid.uuid4().hex[:12])
+    # (the original's result may already be cached from another test)
+    assert r.verdict == "pass" and [n.rsplit("-", 1)[-1] for n in names if not n.endswith("orig")] == ["patch", "patch2"]
+    names.clear()
+    bad = dr.run_project_tests(proj, "pkg/mod.py", MOD, MOD.replace("a + b", "a - b"), SPEC,
+                               request_id=uuid.uuid4().hex[:12])
+    assert bad.verdict == "regression" and [n.rsplit("-", 1)[-1] for n in names] == ["patch", "patch2"]
+    monkeypatch.setattr(dr, "CONFIRM_REGRESSIONS", False)
+    names.clear()
+    once = dr.run_project_tests(proj, "pkg/mod.py", MOD, neutral, SPEC, request_id=uuid.uuid4().hex[:12])
+    assert once.verdict == "regression" and len(names) == 1      # original cached, no rerun
+
+
 def test_timeout_in_suite_is_error(sandbox_dir, tmp_path):
     proj = make_project(tmp_path / "p2")
     rid = uuid.uuid4().hex[:12]

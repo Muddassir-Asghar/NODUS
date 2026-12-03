@@ -1,0 +1,417 @@
+{
+  "summary": {
+    "core": {
+      "targets": 18,
+      "detects_breaking": 9,
+      "neutral_pass": 18,
+      "median_breaking_s": 3.7,
+      "command": "python -m pytest -q -x tests/test_utils.py tests/test_structures.py tests/test_hooks.py tests/test_adapters.py tests/test_packages.py -p no:cacheprovider --basetemp=/tmp/pytest --timeout=60"
+    },
+    "extended": {
+      "targets": 18,
+      "detects_breaking": 18,
+      "neutral_pass": 18,
+      "median_breaking_s": 8.3,
+      "command": "python -m pytest -q -x -n 2 -k 'not test_connect_timeout and not test_total_timeout_connect' tests/test_requests.py tests/test_lowlevel.py tests/test_testserver.py tests/test_help.py tests/test_utils.py tests/test_structures.py tests/test_hooks.py tests/test_adapters.py tests/test_packages.py -p no:cacheprovider --basetemp=/tmp/pytest --timeout=60"
+    }
+  },
+  "rows": [
+    {
+      "module": "src/requests/utils.py",
+      "target": "super_len",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 3.5,
+      "breaking": "regression",
+      "breaking_s": 3.7,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/utils.py",
+      "target": "super_len",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 52.3,
+      "breaking": "regression",
+      "breaking_s": 10.2,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/utils.py",
+      "target": "should_bypass_proxies",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 3.1,
+      "breaking": "regression",
+      "breaking_s": 3.9,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/utils.py",
+      "target": "should_bypass_proxies",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 52.0,
+      "breaking": "regression",
+      "breaking_s": 8.4,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/utils.py",
+      "target": "get_netrc_auth",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.7,
+      "breaking": "regression",
+      "breaking_s": 3.9,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/utils.py",
+      "target": "get_netrc_auth",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 52.2,
+      "breaking": "regression",
+      "breaking_s": 8.2,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "HTTPAdapter",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.6,
+      "breaking": "regression",
+      "breaking_s": 4.1,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "HTTPAdapter",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 53.1,
+      "breaking": "regression",
+      "breaking_s": 8.0,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "_urllib3_request_context",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.6,
+      "breaking": "pass",
+      "breaking_s": 2.5,
+      "detects": false,
+      "stable": true
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "_urllib3_request_context",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 51.7,
+      "breaking": "regression",
+      "breaking_s": 7.9,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "BaseAdapter",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.6,
+      "breaking": "regression",
+      "breaking_s": 3.8,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "BaseAdapter",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 51.7,
+      "breaking": "regression",
+      "breaking_s": 7.8,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "merge_cookies",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.6,
+      "breaking": "pass",
+      "breaking_s": 2.7,
+      "detects": false,
+      "stable": true
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "merge_cookies",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 51.9,
+      "breaking": "regression",
+      "breaking_s": 8.3,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "create_cookie",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.6,
+      "breaking": "regression",
+      "breaking_s": 3.8,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "create_cookie",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 51.9,
+      "breaking": "regression",
+      "breaking_s": 8.9,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "RequestsCookieJar",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.8,
+      "breaking": "regression",
+      "breaking_s": 4.2,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "RequestsCookieJar",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 52.2,
+      "breaking": "regression",
+      "breaking_s": 7.9,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "RequestEncodingMixin",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.7,
+      "breaking": "regression",
+      "breaking_s": 3.9,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "RequestEncodingMixin",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 52.8,
+      "breaking": "regression",
+      "breaking_s": 9.0,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "PreparedRequest",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.9,
+      "breaking": "regression",
+      "breaking_s": 4.6,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "PreparedRequest",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 51.9,
+      "breaking": "regression",
+      "breaking_s": 8.1,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "Response",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 3.2,
+      "breaking": "pass",
+      "breaking_s": 3.6,
+      "detects": false,
+      "stable": true
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "Response",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 52.6,
+      "breaking": "regression",
+      "breaking_s": 8.3,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "SessionRedirectMixin",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.6,
+      "breaking": "pass",
+      "breaking_s": 2.6,
+      "detects": false,
+      "stable": true
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "SessionRedirectMixin",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 51.7,
+      "breaking": "regression",
+      "breaking_s": 7.5,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "Session",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.6,
+      "breaking": "pass",
+      "breaking_s": 2.5,
+      "detects": false,
+      "stable": true
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "Session",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 51.7,
+      "breaking": "regression",
+      "breaking_s": 7.7,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "merge_setting",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.5,
+      "breaking": "pass",
+      "breaking_s": 2.5,
+      "detects": false,
+      "stable": true
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "merge_setting",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 51.4,
+      "breaking": "regression",
+      "breaking_s": 7.6,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "HTTPDigestAuth",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.5,
+      "breaking": "pass",
+      "breaking_s": 2.5,
+      "detects": false,
+      "stable": true
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "HTTPDigestAuth",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 51.7,
+      "breaking": "regression",
+      "breaking_s": 8.3,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "_basic_auth_str",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.4,
+      "breaking": "pass",
+      "breaking_s": 2.5,
+      "detects": false,
+      "stable": true
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "_basic_auth_str",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 51.6,
+      "breaking": "regression",
+      "breaking_s": 10.1,
+      "detects": true,
+      "stable": true
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "HTTPBasicAuth",
+      "oracle": "core",
+      "neutral": "pass",
+      "neutral_s": 2.7,
+      "breaking": "pass",
+      "breaking_s": 2.7,
+      "detects": false,
+      "stable": true
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "HTTPBasicAuth",
+      "oracle": "extended",
+      "neutral": "pass",
+      "neutral_s": 52.3,
+      "breaking": "regression",
+      "breaking_s": 8.3,
+      "detects": true,
+      "stable": true
+    }
+  ],
+  "finished": "2026-12-03 21:57:17"
+}

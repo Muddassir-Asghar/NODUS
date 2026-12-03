@@ -1,0 +1,760 @@
+{
+ "cases": [
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 870,
+   "file": "src/requests/utils.py",
+   "findings": [
+    "function should_bypass_proxies (lines 810-870): P(smelly) max 1.00; Complex Conditional (65%), Duplicate Code (52%), Long Method (33%); loc=61, params=2, branches=17"
+   ],
+   "id": "20745cb1058d",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": "60-200",
+   "source_sha256": "b879cb3f671cf1c28e8ff9b2b02151bcdb8974b4820a514cfdd1f5a038443cd2",
+   "start": 810,
+   "target": "should_bypass_proxies",
+   "target_lines": 61,
+   "target_smells": [
+    "Complex Method @ should_bypass_proxies",
+    "Long Method @ should_bypass_proxies"
+   ],
+   "writable_workspace": false
+  },
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 354,
+   "file": "src/requests/auth.py",
+   "findings": [
+    "function build_digest_header (lines 157-266): P(smelly) max 1.00; Long Method (100%), Complex Method (97%), Long Parameter List (73%); loc=110, params=2, branches=22",
+    "function handle_401 (lines 273-319): P(smelly) max 1.00; Long Method (100%), Long Parameter List (81%), Complex Method (77%); loc=47, params=2, branches=6",
+    "class HTTPDigestAuth (lines 124-354): P(smelly) max 1.00; Temporary Field (99%), Large Class (99%), Data Class (96%); loc=231, methods=10"
+   ],
+   "id": "b88a2a562fcc",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": ">200",
+   "source_sha256": "fdc8bb34a8a5a088b169ca13277d107b0bc94ee63ed5e89dd4f5569d9b2bb04c",
+   "start": 124,
+   "target": "HTTPDigestAuth",
+   "target_lines": 231,
+   "target_smells": [
+    "Complex Method @ HTTPDigestAuth.build_digest_header",
+    "Feature Envy @ HTTPDigestAuth.handle_401",
+    "Long Method @ HTTPDigestAuth.build_digest_header"
+   ],
+   "writable_workspace": false
+  },
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 251,
+   "file": "src/requests/models.py",
+   "findings": [
+    "function _encode_files (lines 182-251): P(smelly) max 1.00; Switch Statements (72%), Complex Conditional (67%), Complex Container Comprehension (49%); loc=70, params=2, branches=20",
+    "class RequestEncodingMixin (lines 108-251): P(smelly) max 0.99; Large Class (99%), Temporary Field (99%), Data Class (96%); loc=144, methods=7",
+    "function _encode_params (lines 150-180): P(smelly) max 0.99; Switch Statements (74%), Complex Conditional (73%), Long Lambda Function (48%); loc=31, params=1, branches=10",
+    "function path_url (lines 111-130): P(smelly) max 0.90; Long Method (99%), Long Parameter List (72%), Complex Method (62%); loc=20, params=0, branches=2"
+   ],
+   "id": "22cec064de01",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": "60-200",
+   "source_sha256": "a3351c3c12a86bf5ed211533875350bc4791e9327a685f8c19ba54343e471e26",
+   "start": 108,
+   "target": "RequestEncodingMixin",
+   "target_lines": 144,
+   "target_smells": [
+    "Complex Method @ RequestEncodingMixin._encode_files",
+    "Long Method @ RequestEncodingMixin._encode_files"
+   ],
+   "writable_workspace": false
+  },
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 748,
+   "file": "src/requests/adapters.py",
+   "findings": [
+    "function send (lines 634-748): P(smelly) max 1.00; Switch Statements (94%); loc=115, params=6, branches=14",
+    "function cert_verify (lines 307-363): P(smelly) max 1.00; Long Method (100%), Long Parameter List (94%), Complex Method (88%); loc=57, params=4, branches=13",
+    "function build_connection_pool_key_attributes (lines 403-453): P(smelly) max 1.00; Long Method (99%), Long Parameter List (93%), Complex Method (61%); loc=51, params=3, branches=0",
+    "function get_connection_with_tls_context (lines 455-510): P(smelly) max 1.00; Long Method (100%), Long Parameter List (97%), Complex Method (86%); loc=56, params=4, branches=3",
+    "class HTTPAdapter (lines 158-748): P(smelly) max 1.00; Large Class (99%), Temporary Field (99%), Low Cohesion (96%); loc=591, methods=15",
+    "function get_connection (lines 512-553): P(smelly) max 1.00; Long Method (100%), Long Parameter List (91%), Complex Method (80%); loc=42, params=2, branches=2",
+    "function build_response (lines 365-401): P(smelly) max 1.00; Long Method (100%), Long Parameter List (90%), Complex Method (68%); loc=37, params=2, branches=1",
+    "function proxy_manager_for (lines 269-305): P(smelly) max 1.00; Long Method (100%), Complex Method (79%), Long Parameter List (76%); loc=37, params=2, branches=2",
+    "function request_url (lines 565-597): P(smelly) max 0.99; Long Method (99%), Long Parameter List (89%), Complex Method (63%); loc=33, params=2, branches=4",
+    "function init_poolmanager (lines 239-267): P(smelly) max 0.99; Long Method (99%), Long Parameter List (94%), Complex Method (33%); loc=29, params=4, branches=0",
+    "function __init__ (lines 201-221): P(smelly) max 0.94; Long Parameter List (99%), Long Method (91%); loc=21, params=4, branches=1"
+   ],
+   "id": "211747b03819",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": ">200",
+   "source_sha256": "cc9b1b02694fee0353481fbad84fe3ddbedec4441dba54df7914c63f2aa85937",
+   "start": 158,
+   "target": "HTTPAdapter",
+   "target_lines": 591,
+   "target_smells": [
+    "Complex Method @ HTTPAdapter.send",
+    "Data Clumps @ HTTPAdapter.build_connection_pool_key_attributes",
+    "Data Clumps @ HTTPAdapter.get_connection_with_tls_context",
+    "Data Clumps @ HTTPAdapter.send",
+    "Feature Envy @ HTTPAdapter.build_response",
+    "Feature Envy @ HTTPAdapter.cert_verify",
+    "Feature Envy @ HTTPAdapter.send",
+    "Large Class @ HTTPAdapter",
+    "Long Method @ HTTPAdapter.send",
+    "Long Parameter List @ HTTPAdapter.send"
+   ],
+   "writable_workspace": false
+  },
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 228,
+   "file": "src/requests/utils.py",
+   "findings": [
+    "function super_len (lines 160-228): P(smelly) max 1.00; Long Method (50%), Complex Conditional (50%), Complex Method (49%); loc=69, params=1, branches=15"
+   ],
+   "id": "69c5da3cc70f",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": "60-200",
+   "source_sha256": "b879cb3f671cf1c28e8ff9b2b02151bcdb8974b4820a514cfdd1f5a038443cd2",
+   "start": 160,
+   "target": "super_len",
+   "target_lines": 69,
+   "target_smells": [
+    "Complex Method @ super_len",
+    "Long Method @ super_len"
+   ],
+   "writable_workspace": false
+  },
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 1184,
+   "file": "src/requests/models.py",
+   "findings": [
+    "function iter_content (lines 914-977): P(smelly) max 1.00; Long Method (100%), Long Parameter List (84%), Complex Method (80%); loc=64, params=2, branches=10",
+    "class Response (lines 732-1184): P(smelly) max 1.00; Large Class (99%), Temporary Field (99%), Low Cohesion (95%); loc=453, methods=26",
+    "function __init__ (lines 765-810): P(smelly) max 1.00; Long Method (100%), Complex Method (68%), Long Parameter List (45%); loc=46, params=0, branches=0",
+    "function text (lines 1053-1089): P(smelly) max 1.00; Long Method (100%), Complex Method (72%), Long Parameter List (42%); loc=37, params=0, branches=4",
+    "function iter_lines (lines 994-1032): P(smelly) max 1.00; Complex Container Comprehension (77%), Complex Conditional (69%), Long Lambda Function (68%); loc=39, params=3, branches=6",
+    "function json (lines 1091-1124): P(smelly) max 0.99; Long Method (100%), Complex Method (81%), Long Parameter List (51%); loc=34, params=1, branches=5",
+    "function raise_for_status (lines 1144-1171): P(smelly) max 0.95; Complex Container Comprehension (63%), Switch Statements (60%), Message Chains (52%); loc=28, params=0, branches=5"
+   ],
+   "id": "be080f3e74f1",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": ">200",
+   "source_sha256": "a3351c3c12a86bf5ed211533875350bc4791e9327a685f8c19ba54343e471e26",
+   "start": 732,
+   "target": "Response",
+   "target_lines": 453,
+   "target_smells": [
+    "Data Clumps @ Response.iter_lines",
+    "Large Class @ Response",
+    "Long Method @ Response.iter_content"
+   ],
+   "writable_workspace": false
+  },
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 905,
+   "file": "src/requests/sessions.py",
+   "findings": [
+    "function send (lines 752-829): P(smelly) max 1.00; Long Method (100%), Complex Method (90%), Long Parameter List (75%); loc=78, params=2, branches=9",
+    "function __init__ (lines 442-503): P(smelly) max 1.00; Long Method (100%), Complex Method (77%), Long Parameter List (38%); loc=62, params=0, branches=0",
+    "function request (lines 557-653): P(smelly) max 1.00; Long Parameter List (100%), Long Method (100%), Complex Method (88%); loc=97, params=16, branches=4",
+    "function prepare_request (lines 511-555): P(smelly) max 1.00; Long Method (100%), Long Parameter List (79%), Complex Method (79%); loc=45, params=1, branches=4",
+    "function merge_environment_settings (lines 831-868): P(smelly) max 1.00; Long Method (100%), Long Parameter List (98%), Complex Method (77%); loc=38, params=5, branches=7",
+    "class Session (lines 395-905): P(smelly) max 1.00; Large Class (99%), Temporary Field (99%), Low Cohesion (96%); loc=511, methods=19"
+   ],
+   "id": "417ed08b41c1",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": ">200",
+   "source_sha256": "3d2089736ced93b2b405624a943f866d22652b17df06a85eb010f86272fc3e7d",
+   "start": 395,
+   "target": "Session",
+   "target_lines": 511,
+   "target_smells": [
+    "Data Clumps @ Session.merge_environment_settings",
+    "Data Clumps @ Session.request",
+    "Large Class @ Session",
+    "Long Method @ Session.__init__",
+    "Long Method @ Session.request",
+    "Long Method @ Session.send",
+    "Long Parameter List @ Session.request"
+   ],
+   "writable_workspace": false
+  },
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 155,
+   "file": "src/requests/adapters.py",
+   "findings": [
+    "class BaseAdapter (lines 122-155): P(smelly) max 0.97; Data Class (96%), Lazy Class (95%), Temporary Field (95%); loc=34, methods=3",
+    "function send (lines 128-151): P(smelly) max 0.96; Long Parameter List (99%), Long Method (93%), Complex Method (40%); loc=24, params=6, branches=0"
+   ],
+   "id": "85af1dd7173b",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": "<60",
+   "source_sha256": "cc9b1b02694fee0353481fbad84fe3ddbedec4441dba54df7914c63f2aa85937",
+   "start": 122,
+   "target": "BaseAdapter",
+   "target_lines": 34,
+   "target_smells": [
+    "Data Clumps @ BaseAdapter.send",
+    "Long Parameter List @ BaseAdapter.send",
+    "Speculative Generality @ BaseAdapter"
+   ],
+   "writable_workspace": false
+  },
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 392,
+   "file": "src/requests/sessions.py",
+   "findings": [
+    "function resolve_redirects (lines 186-307): P(smelly) max 1.00; Long Method (100%), Complex Method (97%), Long Parameter List (96%); loc=122, params=9, branches=14",
+    "class SessionRedirectMixin (lines 127-392): P(smelly) max 1.00; Large Class (99%), Temporary Field (99%), Data Class (96%); loc=266, methods=7",
+    "function rebuild_proxies (lines 334-368): P(smelly) max 0.99; Long Method (99%), Long Parameter List (89%), Complex Method (72%); loc=35, params=2, branches=4",
+    "function should_strip_auth (lines 154-184): P(smelly) max 0.99; Message Chains (57%), Complex Container Comprehension (54%), Long Lambda Function (44%); loc=31, params=2, branches=6",
+    "function rebuild_auth (lines 309-332): P(smelly) max 0.94; Long Method (98%), Long Parameter List (95%), Complex Method (59%); loc=24, params=2, branches=4",
+    "function rebuild_method (lines 370-392): P(smelly) max 0.88; Long Method (99%), Long Parameter List (95%), Complex Method (61%); loc=23, params=2, branches=6"
+   ],
+   "id": "6b46d58bec4f",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": ">200",
+   "source_sha256": "3d2089736ced93b2b405624a943f866d22652b17df06a85eb010f86272fc3e7d",
+   "start": 127,
+   "target": "SessionRedirectMixin",
+   "target_lines": 266,
+   "target_smells": [
+    "Data Clumps @ SessionRedirectMixin.resolve_redirects",
+    "Feature Envy @ SessionRedirectMixin.rebuild_auth",
+    "Feature Envy @ SessionRedirectMixin.should_strip_auth",
+    "Inappropriate Intimacy @ SessionRedirectMixin",
+    "Long Method @ SessionRedirectMixin.resolve_redirects",
+    "Long Parameter List @ SessionRedirectMixin.resolve_redirects"
+   ],
+   "writable_workspace": false
+  },
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 476,
+   "file": "src/requests/cookies.py",
+   "findings": [
+    "function _find_no_duplicates (lines 423-452): P(smelly) max 1.00; Complex Conditional (82%), Duplicate Code (67%); loc=30, params=3, branches=8",
+    "class RequestsCookieJar (lines 191-476): P(smelly) max 0.99; Temporary Field (98%), Large Class (98%), Data Class (95%); loc=286, methods=25",
+    "function get_dict (lines 331-346): P(smelly) max 0.99; Complex Container Comprehension (80%), Long Lambda Function (73%), Complex Conditional (68%); loc=16, params=2, branches=5",
+    "function _find (lines 401-421): P(smelly) max 0.97; Duplicate Code (81%), Complex Conditional (75%); loc=21, params=3, branches=6",
+    "function set (lines 229-248): P(smelly) max 0.93; Long Method (99%), Long Parameter List (94%), Complex Method (30%); loc=20, params=3, branches=2",
+    "function get (lines 211-227): P(smelly) max 0.89; Long Parameter List (99%), Long Method (98%); loc=17, params=4, branches=1"
+   ],
+   "id": "15840c735b73",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": ">200",
+   "source_sha256": "05d12b965c76f229803e17aef1c9969d712e4f4d0f6a06c05e0a47212fd5b417",
+   "start": 191,
+   "target": "RequestsCookieJar",
+   "target_lines": 286,
+   "target_smells": [
+    "Data Clumps @ RequestsCookieJar._find",
+    "Data Clumps @ RequestsCookieJar._find_no_duplicates",
+    "Data Clumps @ RequestsCookieJar.get",
+    "Feature Envy @ RequestsCookieJar._find",
+    "Feature Envy @ RequestsCookieJar._find_no_duplicates",
+    "Feature Envy @ RequestsCookieJar.get_dict",
+    "Large Class @ RequestsCookieJar"
+   ],
+   "writable_workspace": false
+  },
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 280,
+   "file": "src/requests/utils.py",
+   "findings": [
+    "function get_netrc_auth (lines 231-280): P(smelly) max 1.00; Long Method (100%), Complex Method (96%), Long Parameter List (44%); loc=50, params=2, branches=14"
+   ],
+   "id": "0be03af3e4ab",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": "<60",
+   "source_sha256": "b879cb3f671cf1c28e8ff9b2b02151bcdb8974b4820a514cfdd1f5a038443cd2",
+   "start": 231,
+   "target": "get_netrc_auth",
+   "target_lines": 50,
+   "target_smells": [
+    "Complex Method @ get_netrc_auth"
+   ],
+   "writable_workspace": false
+  },
+  {
+   "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+   "dependency_files": [
+    "pyproject.toml",
+    "setup.py",
+    "requirements-dev.txt"
+   ],
+   "end": 729,
+   "file": "src/requests/models.py",
+   "findings": [
+    "function prepare_url (lines 483-563): P(smelly) max 1.00; Long Method (100%), Complex Method (94%), Long Parameter List (82%); loc=81, params=2, branches=17",
+    "function prepare_body (lines 576-652): P(smelly) max 1.00; Switch Statements (65%), Complex Conditional (58%), Complex Container Comprehension (50%); loc=77, params=3, branches=18",
+    "class PreparedRequest (lines 378-729): P(smelly) max 1.00; Large Class (98%), Temporary Field (98%), Low Cohesion (92%); loc=352, methods=13",
+    "function prepare (lines 424-451): P(smelly) max 0.99; Long Parameter List (100%), Long Method (98%), Complex Method (59%); loc=28, params=10, branches=0",
+    "function prepare_auth (lines 670-697): P(smelly) max 0.98; Long Method (100%), Long Parameter List (87%), Complex Method (69%); loc=28, params=2, branches=5"
+   ],
+   "id": "b0cfacab6f99",
+   "oracle": {
+    "detects_breaking_variant": true,
+    "extras": [
+     "test"
+    ],
+    "kind": "tests",
+    "name": "extended",
+    "pytest_args": [
+     "-q",
+     "-x",
+     "-n",
+     "2",
+     "-k",
+     "not test_connect_timeout and not test_total_timeout_connect",
+     "tests/test_requests.py",
+     "tests/test_lowlevel.py",
+     "tests/test_testserver.py",
+     "tests/test_help.py",
+     "tests/test_utils.py",
+     "tests/test_structures.py",
+     "tests/test_hooks.py",
+     "tests/test_adapters.py",
+     "tests/test_packages.py"
+    ],
+    "python": "3.13",
+    "requirement_files": [],
+    "source_root": "src",
+    "writable_workspace": false
+   },
+   "project_root": "data/raw/requests",
+   "python": "3.13",
+   "repository": "requests",
+   "set": "R",
+   "size_bucket": ">200",
+   "source_sha256": "a3351c3c12a86bf5ed211533875350bc4791e9327a685f8c19ba54343e471e26",
+   "start": 378,
+   "target": "PreparedRequest",
+   "target_lines": 352,
+   "target_smells": [
+    "Complex Method @ PreparedRequest.prepare_body",
+    "Complex Method @ PreparedRequest.prepare_url",
+    "Data Clumps @ PreparedRequest.prepare",
+    "Data Clumps @ PreparedRequest.prepare_body",
+    "Large Class @ PreparedRequest",
+    "Long Method @ PreparedRequest.prepare_body",
+    "Long Method @ PreparedRequest.prepare_url",
+    "Long Parameter List @ PreparedRequest.prepare"
+   ],
+   "writable_workspace": false
+  }
+ ],
+ "schema": 1
+}

@@ -31,6 +31,10 @@ CUDA_VISIBLE_DEVICES= python -m pytest -q        # pytest.ini restricts collecti
 Do not point pytest at the project root without `pytest.ini`: `data/raw/` holds the cloned corpus
 (django, numpy, ...) and pytest would try to collect their own test suites.
 
+The Docker sandbox tests (and the Joern tests) skip when Docker (Joern) is missing; `pytest.ini`
+lists every skipped test with its reason. Before reporting results, run with
+`NODUS_REQUIRE_DOCKER=1`: the run then fails instead of skipping the sandbox tests.
+
 ## 3. Dashboard + API
 
 ```bash
@@ -375,6 +379,13 @@ The original run's result is cached.
 | `NODUS_ALLOW_UNSANDBOXED` | `0` | must be `1` for `NODUS_SANDBOX=none` (trusted server-workspace code only; uploads and GitHub imports never run unsandboxed) |
 | `NODUS_SANDBOX_DIR` | `~/.cache/nodus/sandbox` | clean copies, run directories, cached results, characterization suites |
 | `NODUS_TEST_CMD` / `NODUS_TEST_ROOT` / `NODUS_TEST_TIMEOUT` | - / workspace root / 300 | as in §7; in Docker the command must be a pytest command |
+| `NODUS_CONFIRM_REGRESSIONS` | `1` | a patched suite that fails (after passing on the original) is run once more; only a second failure is a regression. Some suites (local test servers, timeouts) fail intermittently under load |
+
+Uploaded and GitHub projects never get a server test command. If such a project ships its own tests
+(`test_*.py` / `*_test.py`), Nodus runs them with `pytest -q` in the sandbox (`src/api/refactoring.py`,
+`discovered_tests`). Otherwise a fix limited to one function or class is checked with
+characterization. A whole-file fix without tests is `not_checked`, and the dashboard says "Not
+tested" instead of showing it as safe.
 
 `evaluate_refactoring.py` sets `NODUS_SANDBOX=none` + `NODUS_ALLOW_UNSANDBOXED=1` by default, so
 the step-2 numbers stay reproducible. Set `NODUS_SANDBOX=docker` to use the container instead.
@@ -382,8 +393,9 @@ the step-2 numbers stay reproducible. Set `NODUS_SANDBOX=docker` to use the cont
 Parity check (`venv/bin/python -m src.evaluation.sandbox_parity`,
 `reports/sandbox_parity.md`): 18 `requests` targets x 2 variants (neutral rewrite, every function
 raises). **The Docker and subprocess verdicts agree in 36 of 36 runs** (27 pass, 9 regression).
-The median is 3.0 s per pair in Docker and 10.6 s for the subprocess runner. In 9 of the breaking
-variants the suite still passes: its 5 test files do not exercise those targets.
+The median is 3.0 s per pair in Docker and 10.6 s for the subprocess runner. **In 9 of the 18
+breaking variants the suite still passes**: its 5 test files never execute those targets, so for
+them "tests pass" says nothing about a patch. See §10 for the stronger oracle the benchmark uses.
 
 ### Characterization (`src/sandbox/characterize.py`, `src/sandbox/snapshot.py`)
 
@@ -413,7 +425,8 @@ API:
   `patch_review`. It returns the full `RefactoringResponse` (status, plan, debate, every attempt,
   token usage) and never writes to disk.
 * `/refactor-smell` gains `pipeline` (default `single`), `project_id` (callers in the project are
-  checked; the dashboard sends it) and `behaviour` (default `tests`). `verification` keeps its
+  checked; the dashboard sends it) and `behaviour` (default `tests` for existing clients; the
+  dashboard sends `auto`: project tests, else characterization). `verification` keeps its
   Iteration 1 keys and adds `status` (improved / verified / safe / unverified / rejected /
   no_change), `safe`, `verified_strict`, `improved`, `behaviour_status` and the external-caller
   counts.
@@ -434,3 +447,69 @@ Compatibility notes for `/refactor-smell`:
 * The `single` pipeline still uses the Iteration 1 prompts. The new prompts (task block with the
   "smallest change" rule, graph block, roles) are used by `/agents/refactor` and `pipeline=agents`.
   The benchmark (§5.6 of the spec) decides the default.
+* The dashboard's verdict badge uses `status`: "Passed every check" needs passing tests or
+  characterization; a fix that was never run says "Not tested". Saving a fix that did not pass every
+  check asks for confirmation. Reviews saved before Iteration 2 (no `status`) fall back to the old
+  flag, labelled "No check failed (saved before behaviour checks)".
+
+## 10. Agent ablation benchmark (Iteration 2, step 6)
+
+The code and the tests need no GPU (`tests/test_agent_benchmark.py`, and
+`tests/test_agent_benchmark_e2e.py`, which runs the whole benchmark with a fake model, the real
+analysis and the Docker sandbox). Only the runs below that call the model need the pod.
+
+### Behaviour oracle of set R (`src/evaluation/oracle_strength.py`, `reports/oracle_strength.md`)
+
+The 5 unit-test files used since Iteration 1 never execute 9 of the 18 `requests` targets (their
+"breaking" variant, where every function raises, still passes). Set R therefore uses requests'
+whole offline suite (`extended`: about 615 tests, including the local httpbin / test-server tests
+of `test_requests.py` and `test_lowlevel.py`, with the `test` dependency group installed in the
+sandbox image and the 4 connect-timeout tests, which need a routable network, deselected). It
+catches all 18 breaking variants. It takes about 50 s per run with pytest-xdist on the
+container's 2 CPUs (the original's run is cached), against about 3 s for the 5 files. Under load
+its local-server tests occasionally fail, which is why a failing patched run is confirmed once
+(`NODUS_CONFIRM_REGRESSIONS`).
+
+### Commands
+
+```bash
+# 1. freeze the cases (set R needs Docker only; sets C and E need the model for characterization)
+venv/bin/python src/evaluation/build_agent_cases.py --sets R
+venv/bin/python src/evaluation/build_agent_cases.py --sets R,C,E --overwrite        # pod up
+# 2. run (pod up, tunnel open); resumable: rerun the same command after an interruption
+venv/bin/python src/evaluation/agent_benchmark.py --conditions B3,S3,A3,D3,F3,SN --seeds 0 --concurrency 4
+venv/bin/python src/evaluation/agent_benchmark.py --limit 2 --conditions S3,F3 --phases 1 \
+    --out reports/agent_smoke.json                                                   # smoke run
+venv/bin/python src/evaluation/agent_benchmark.py --report-only                     # rebuild the reports
+# 3. human review (both raters, blind), then the analysis
+venv/bin/python src/evaluation/review_sheet.py make
+venv/bin/python src/evaluation/review_sheet.py analyze reports/review/ratings_rater1.csv reports/review/ratings_rater2.csv
+```
+
+* Set R (built 2026-12-03): 12 of the 18 targets are eligible. The other 6 have no target smell by
+  `smell_delta`'s rules, so "improved" is impossible for them. 12 paired cases only detect very
+  large differences (see each comparison's detectable difference); sets C and E are what give the
+  benchmark its power.
+* `data/eval/agent_cases.json` is written once, and its SHA-256 is recorded in
+  `agent_cases.meta.json` together with the selection funnel and a cost estimate. The hash is
+  checked on every load.
+* Phases: 1 = seed 0, F3 first and then S3, B3, A3, D3, case by case; 2 = SN, with N chosen from
+  phase 1 (the smallest N with N x median S1 tokens >= median F3 tokens); 3 = S3 and F3 with
+  seeds 1 and 2 on a fixed random subset of 30 cases.
+* Files: `reports/agent_benchmark.records.jsonl` (one line per run, with the full response;
+  kept local because of its size), `.manifest.json` (argv, git commit, case hash, prompt version
+  and template hash, model, vLLM version, sampling; a run with a different case file, prompt set
+  or model is refused), `.traces.jsonl` (every agent message), `.cache_metrics.jsonl` (vLLM
+  prefix-cache counters after each case block), and `agent_benchmark.json` / `.md` / `.csv`
+  (generated from the records only).
+* LLM responses are cached in `data/eval/llm_cache.sqlite`, so a lost pod costs only the runs
+  that were in flight.
+* Statistics (`src/evaluation/agent_stats.py`, fixed before the run): exact McNemar with a Holm
+  correction over the 7 comparisons; TOST (±5 points) for any "equivalent" claim; 95% paired
+  bootstrap CI (10,000 resamples); the detectable difference at 80% power is reported for each
+  comparison.
+* Differences from the spec text: the records are JSON Lines next to the summary JSON (so a
+  resumed run appends instead of rewriting a ~100 MB file); the prefix-cache counters are read per
+  case block, because the conditions of a case run interleaved (per-condition hit rates come from
+  each response's `usage`); in the human review each version is rated on its own (the order is
+  blind), and design improvement = design(patched) - design(original).

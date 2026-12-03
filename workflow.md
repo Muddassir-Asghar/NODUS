@@ -299,6 +299,14 @@ improved / verified / safe / rejected
 **Decision:** `agents` becomes the default only if F3 beats S3 significantly, is not rated worse by
 the raters, and is at most 2.5× slower.
 
+- **Status (2026-12-03):** the case builder, the benchmark runner (resumable, with manifest checks
+  and traces), the statistics, the report generator and the review sheet are implemented and tested
+  without the pod, including an end-to-end run with a fake model in the Docker sandbox
+  (`src/evaluation/{build_agent_cases,agent_cases,agent_benchmark,agent_report,agent_stats,review_sheet}.py`).
+  Set R's oracle is requests' whole offline suite: the original 5 test files never execute 9 of
+  the 18 targets (`reports/oracle_strength.md`). The model runs, sets C and E (their
+  characterization suites need the model) and the human review are still to do; see README_RUN §10.
+
 ### 8.5 Order of work
 0. **Platform checks:** pod disk, VRAM and prefix-cache metrics; the tunnel; Docker in WSL.
 1. **LLM client and RunPod scripts.**

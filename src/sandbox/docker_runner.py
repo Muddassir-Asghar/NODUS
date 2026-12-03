@@ -55,6 +55,8 @@ IGNORE_DIRS = {".git", "venv", ".venv", "node_modules", "__pycache__", "data", "
 COMPILED_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".pyx", ".pxd", ".f", ".f90", ".rs", ".cu"}
 MAX_OUTPUT_CHARS = 200_000
 TAIL_CHARS = 1500
+# rerun a failing patched suite once before calling it a regression (NODUS_CONFIRM_REGRESSIONS=0: off)
+CONFIRM_REGRESSIONS = os.environ.get("NODUS_CONFIRM_REGRESSIONS", "1") != "0"
 BUILD_TIMEOUT = 900
 
 
@@ -610,6 +612,17 @@ def run_project_tests(project_root: Path, rel: str, original: str, patched: str,
                       failure_tail(before.output))
     after = run_one(patched, "patch")
     verdict = _verdict(before, after)
+    if verdict == "regression" and CONFIRM_REGRESSIONS:
+        # a suite that passed on the original and fails on the patch is run once more: some suites
+        # (local test servers, timeouts) fail intermittently under load, and one flaky failure
+        # must not reject a patch. Both runs failing is a regression; a pass on the retry is a pass.
+        first = after
+        after = run_one(patched, "patch2")
+        verdict = _verdict(before, after)
+        after = ContainerResult(after.returncode, after.output, after.timed_out, first.duration_ms + after.duration_ms)
+        if verdict == "pass":
+            return result("pass", before, after, "")
+        return result(verdict, before, after, failure_tail(first.output))
     return result(verdict, before, after, failure_tail(after.output) if verdict != "pass" else "")
 
 

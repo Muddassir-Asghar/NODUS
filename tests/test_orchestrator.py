@@ -309,6 +309,9 @@ def test_refactor_smell_matches_pre_orchestrator_response(name, tmp_path, monkey
     monkeypatch.delenv("NODUS_TEST_ROOT", raising=False)
     fake = LegacyFake(case["answers"])
     monkeypatch.setattr(main_api.state, "ollama_client", fake)
+    # the golden responses were captured without a lifespan run (no model-loading warnings);
+    # another test may have run the lifespan in this process
+    monkeypatch.setattr(main_api.state, "warnings", [])
     r = TestClient(main_api.app).post("/refactor-smell", json=case["request"])
     assert r.status_code == case["status"], r.text
     expected = json.loads(json.dumps(case["response"]))

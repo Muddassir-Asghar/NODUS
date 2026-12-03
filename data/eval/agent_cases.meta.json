@@ -1,0 +1,40 @@
+{
+  "built": "2026-12-03 22:08:59",
+  "sets": [
+    "R"
+  ],
+  "selection_seed": 0,
+  "limits": {
+    "R": null
+  },
+  "r_oracle": "extended",
+  "funnel": {
+    "R": {
+      "candidates": 18,
+      "drawn": 18,
+      "dropped": {
+        "no target smell (smell_delta rules)": 6
+      },
+      "kept": 12,
+      "by_bucket": {
+        "60-200": 3,
+        ">200": 7,
+        "<60": 2
+      }
+    }
+  },
+  "estimate": {
+    "runs": 120,
+    "concurrency": 4,
+    "pod_hours_estimate": 1.1
+  },
+  "seconds": 701.8,
+  "argv": [
+    "--sets",
+    "R",
+    "--r-oracle",
+    "extended"
+  ],
+  "sha256": "414f0a309fd2c37159ba7d0e272db221c609fa6686746d0b65f37f061f5ecdfd",
+  "cases": 12
+}
