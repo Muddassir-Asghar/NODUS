@@ -1,0 +1,26 @@
+# ==============================================================================
+# Nodus - test sandbox base image (docker/Dockerfile.sandbox)
+#
+# Tag: nodus-sandbox:<python>-1   (built by src/sandbox/docker_runner.py, or by hand:)
+#   docker build -f docker/Dockerfile.sandbox --build-arg PYTHON=3.13 -t nodus-sandbox:3.13-1 docker/
+#
+# Runs a project's test suite (or the characterization harness) against a read-only copy of the
+# project. Project dependencies are added in a per-project layer (nodus-sandbox-dep:<hash>, wheels
+# only); the project itself is never installed - its source is on PYTHONPATH.
+# Bump the "-1" suffix (docker_runner.BASE_IMAGE_REVISION) whenever this file changes.
+# ==============================================================================
+ARG PYTHON=3.13
+FROM python:${PYTHON}-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONUNBUFFERED=1
+
+# test tooling, pinned (wheels only: no build step runs here either)
+RUN pip install --only-binary=:all: pytest==9.2.0 pytest-timeout==2.4.0 coverage==7.18.0 \
+ && groupadd --gid 10001 sandbox \
+ && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /tmp --shell /usr/sbin/nologin sandbox
+
+WORKDIR /workspace
+USER 10001:10001

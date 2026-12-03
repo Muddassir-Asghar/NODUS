@@ -49,6 +49,10 @@ def configure_env(subject: Path) -> None:
     os.environ["NODUS_TEST_CMD"] = (f"env PYTHONPATH=src {py} -m pytest -q -x -p no:cacheprovider "
                                     + " ".join(TESTS))
     os.environ.setdefault("NODUS_TEST_TIMEOUT", "300")
+    # the step-2 numbers came from the host-interpreter runner on this trusted, pinned checkout; keep
+    # it reproducible (set NODUS_SANDBOX=docker to run the same suite in the Docker sandbox instead)
+    os.environ.setdefault("NODUS_SANDBOX", "none")
+    os.environ.setdefault("NODUS_ALLOW_UNSANDBOXED", "1")
 
 
 def top_level_targets(findings, code, k):

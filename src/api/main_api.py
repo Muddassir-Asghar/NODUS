@@ -28,6 +28,7 @@ inference is serialised with a lock.
 from __future__ import annotations
 
 import ast
+import contextvars
 import gc
 import logging
 import os
@@ -36,6 +37,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -49,18 +51,24 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.api.compression import compress_cpg, render_prompt_context  # noqa: E402
-from src.agents.llm_client import RefactorClient, make_refactor_client  # noqa: E402
+from src.agents import graph_summary as hcgs  # noqa: E402
+from src.agents.behaviour import Characterization, ProjectTests, test_spec  # noqa: E402
+from src.agents.llm_client import Completion, LLMClient, LLMError, RefactorClient, make_refactor_client  # noqa: E402
+from src.agents.orchestrator import (ERR_NO_CODE, ERR_TRUNCATED, PRESETS, RefactoringOrchestrator,  # noqa: E402
+                                     TaskInput, extract_code)
+from src.agents.schemas import AttemptRecord, RefactoringResponse  # noqa: E402
+from src.sandbox import docker_runner as dr  # noqa: E402
 from src.api.ollama_client import OllamaClient  # noqa: E402
 from src.api import projects as proj  # noqa: E402
-from src.api.scoping import RefactorScope, choose_scope, splice  # noqa: E402
-from src.api.verification import repair_feedback, verify_patch  # noqa: E402
+from src.api.scoping import RefactorScope, choose_scope  # noqa: E402
+from src.api.verification import repair_feedback, smell_delta  # noqa: E402
 from src.common.cpg_schema import NODE_TYPE_TO_IDX, edge_relations, node_text  # noqa: E402
 from src.data_prep.graph_converter import CPGGraphConverter, load_joern_target  # noqa: E402
 from src.data_prep.legacy_v1 import build_legacy_graph, legacy_tensors  # noqa: E402
@@ -69,8 +77,21 @@ from src.gnn.embedder import CodeEmbedder  # noqa: E402
 from src.gnn.gnn_model import NodusGNN  # noqa: E402
 from src.common.io_utils import file_sha256  # noqa: E402
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-                    handlers=[logging.StreamHandler(sys.stdout)])
+REQUEST_ID: contextvars.ContextVar[str] = contextvars.ContextVar("nodus_request_id", default="-")
+_RID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+class RequestIdFilter(logging.Filter):
+    """Adds the current request's id to every log record (%(request_id)s)."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = REQUEST_ID.get()
+        return True
+
+
+_handler = logging.StreamHandler(sys.stdout)
+_handler.addFilter(RequestIdFilter())
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] [%(request_id)s] %(name)s: %(message)s",
+                    handlers=[_handler])
 logger = logging.getLogger("nodus.api")
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() and os.environ.get("NODUS_DEVICE", "") != "cpu"
@@ -106,6 +127,9 @@ class PipelineState:
         # the LLM the refactoring endpoints use: OllamaClient (default) or RefactorClient
         # (NODUS_LLM_BACKEND=openai, e.g. vLLM on RunPod); the attribute name is kept for tests
         self.ollama_client: Optional[Union[OllamaClient, RefactorClient]] = None
+        # the agents' client (per-role endpoints, JSON schemas): /agents/refactor, pipeline="agents",
+        # the Characterizer
+        self.llm: Optional[LLMClient] = None
         self.joern_extractor = None
         self.lock = threading.Lock()
         self.warnings: List[str] = []
@@ -115,6 +139,7 @@ class PipelineState:
         if self.is_loaded:
             return
         self.ollama_client = make_refactor_client()
+        self.llm = self.ollama_client.client if isinstance(self.ollama_client, RefactorClient) else LLMClient()
         ckpt = torch.load(WEIGHTS_PATH, map_location=DEVICE, weights_only=False) if WEIGHTS_PATH.exists() else None
         emb_path = EMBEDDER_PATH
         if ckpt is not None:
@@ -175,9 +200,17 @@ state = PipelineState()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await run_in_threadpool(state.load_resources)
+    try:
+        removed = await run_in_threadpool(dr.cleanup_stale)
+        if any(removed.values()):
+            logger.info(f"sandbox clean-up: {removed}")
+    except Exception as e:  # noqa: BLE001 - a clean-up failure must not stop the API
+        logger.warning(f"sandbox clean-up failed: {e}")
     yield
     if isinstance(state.ollama_client, RefactorClient):
         await state.ollama_client.client.aclose()
+    if state.llm is not None:
+        await state.llm.aclose()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
     gc.collect()
@@ -187,7 +220,8 @@ app = FastAPI(title="Nodus Architecture-Aware Refactoring API", version="2.0.0",
               description="CPG + GNN smell localisation, context compression and local LLM refactoring",
               lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_credentials=False,
-                   allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"])
+                   allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type", "X-Request-ID"],
+                   expose_headers=["X-Request-ID"])
 
 
 @app.middleware("http")
@@ -201,6 +235,22 @@ async def reject_foreign_origins(request: Request, call_next):
     # never runs half old, half new code
     if request.url.path == "/" or request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.middleware("http")
+async def request_id(request: Request, call_next):
+    """Every request gets an id: X-Request-ID header, response bodies of the refactoring endpoints,
+    every log line, sandbox container names. A well-formed client-supplied id is kept."""
+    rid = request.headers.get("x-request-id") or ""
+    if not _RID_RE.match(rid):
+        rid = uuid.uuid4().hex
+    token = REQUEST_ID.set(rid)
+    try:
+        response = await call_next(request)
+    finally:
+        REQUEST_ID.reset(token)
+    response.headers["X-Request-ID"] = rid
     return response
 
 
@@ -219,6 +269,78 @@ async def serve_dashboard():
 # ============================================================================
 # Schemas
 # ============================================================================
+class _Open(BaseModel):
+    """A typed response part that keeps any further keys (older / newer clients)."""
+    model_config = ConfigDict(extra="allow")
+
+
+class Finding(_Open):
+    """One flagged region (summarize_findings)."""
+    kind: str                               # module | class | function
+    name: str
+    line: int
+    end_line: int
+    flagged_nodes: int
+    max_probability: float
+    mean_probability: float
+    detector: str
+    metrics: Dict[str, Any] = {}
+
+
+class CompressionSummary(_Open):
+    total_nodes_original: int
+    total_edges_original: int
+    nodes_retained: int
+    edges_retained: int
+    k_hop: int
+    compression_ratio: float
+
+
+class LLMMetrics(_Open):
+    model: Optional[str] = None
+    prompt_tokens: Optional[int] = None
+    eval_tokens: Optional[int] = None
+    duration_seconds: Optional[float] = None
+    num_ctx: Optional[int] = None
+
+
+class TestsResult(_Open):
+    __test__ = False
+    command: str
+    returncode_before: Optional[int]
+    returncode_after: Optional[int]
+    verdict: str
+    output_tail: str = ""
+
+
+class InterfaceDelta(_Open):
+    removed: List[str]
+    changed: List[str]
+
+
+class SmellDelta(_Open):
+    target: str
+    target_missing: bool
+    before: int
+    resolved: List[str]
+    remaining: List[str]
+    introduced: List[str]
+    resolution_rate: Optional[float]
+
+
+class LegacyVerification(_Open):
+    """/refactor-smell's ``verification`` (Iteration 1 shape + the §4.2 levels)."""
+    interface: InterfaceDelta
+    smells: SmellDelta
+    tests: Optional[TestsResult]
+    interface_preserved: bool
+    behaviour: str
+    problems: List[str]
+    verified: bool
+    attempts: List[Dict[str, Any]]           # {attempt, verified, problems, behaviour} or {attempt, error}
+    chosen_attempt: int
+
+
 class AnalyzeRequest(BaseModel):
     source_code: str = Field(..., max_length=MAX_SOURCE_CHARS, description="Python source to analyse.")
     file_name: Optional[str] = Field("snippet.py", max_length=255)
@@ -236,13 +358,13 @@ class AnalyzeResponse(BaseModel):
     graph_pipeline: str
     threshold: float
     flagged_smelly_nodes: List[Dict[str, Any]]
-    findings: List[Dict[str, Any]] = []
-    compression_summary: Dict[str, Any]
+    findings: List[Finding] = []
+    compression_summary: CompressionSummary
     compressed_graph_context: str
     compressed_graph_nodes: Optional[List[Dict[str, Any]]] = None
     compressed_graph_edges: Optional[List[Dict[str, Any]]] = None
     refactored_code_patch: Optional[str] = None
-    llm_metrics: Optional[Dict[str, Any]] = None
+    llm_metrics: Optional[LLMMetrics] = None
     warnings: List[str] = []
     execution_time_seconds: float
     error_message: Optional[str] = None
@@ -270,6 +392,16 @@ class RefactorSmellRequest(BaseModel):
                                                       "breaks public names, introduces smells or fails tests")
     repair_attempts: int = Field(1, ge=0, le=3, description="re-prompts with the verifier's findings "
                                                             "(removed names, failing tests) when a patch fails")
+    pipeline: str = Field("single", pattern="^(single|agents)$",
+                          description="single: one Programmer (Iteration 1 prompts); agents: plan, debate, "
+                                      "write, patch review (instructions_iteration_2.md §4.3)")
+    project_id: Optional[str] = Field(None, max_length=40,
+                                      description="the dashboard project the file belongs to: callers in its other "
+                                                  "files are checked")
+    behaviour: str = Field("tests", pattern="^(tests|characterization|auto|none)$",
+                           description="tests: NODUS_TEST_CMD on workspace files; characterization: a frozen "
+                                       "LLM-written suite (Docker); auto: tests, else characterization")
+    seed: int = Field(0, ge=0, le=1_000_000)
 
 
 class RefactorSmellResponse(BaseModel):
@@ -282,8 +414,9 @@ class RefactorSmellResponse(BaseModel):
     target_written_path: Optional[str] = None
     bytes_written: Optional[int] = None
     applied_to_disk: bool = False
-    llm_metrics: Optional[Dict[str, Any]] = None
-    verification: Optional[Dict[str, Any]] = None
+    llm_metrics: Optional[LLMMetrics] = None
+    verification: Optional[LegacyVerification] = None
+    request_id: Optional[str] = None
     warnings: List[str] = []
     execution_time_seconds: float
     error_message: Optional[str] = None
@@ -646,7 +779,6 @@ def llm_context(an: Analysis, scope: Optional[RefactorScope], k_hop: int) -> Tup
 # ============================================================================
 # LLM output handling
 # ============================================================================
-_BLOCK_RE = re.compile(r"```[ \t]*(?:python|py|python3)?[ \t]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 
 
 def extract_refactored_code_and_explanation(response_text: str, original_code: str = "") -> Tuple[str, str, str]:
@@ -654,16 +786,12 @@ def extract_refactored_code_and_explanation(response_text: str, original_code: s
     Returns (code, full response, explanation). Picks the longest fenced code block; if the
     whole response is itself valid Python it is used as is. Returns code="" when no
     usable code is present - callers must treat that as a failure (never guess).
+    Same rules as the orchestrator (orchestrator.extract_code).
     """
-    blocks = [m for m in _BLOCK_RE.finditer(response_text)]
-    if blocks:
-        best = max(blocks, key=lambda m: len(m.group(1)))
-        code = best.group(1).strip("\n")
-        explanation = (response_text[:blocks[0].start()] + response_text[best.end():]).strip()
-        return code, response_text, explanation or "Refactored code generated by Qwen2.5-Coder."
-    if response_text.strip() and validate_python(response_text) is None:
-        return response_text.strip("\n"), response_text, "Refactored code generated by Qwen2.5-Coder."
-    return "", response_text, response_text.strip()
+    code, explanation = extract_code(response_text)
+    if not code:
+        return "", response_text, response_text.strip()
+    return code, response_text, explanation or "Refactored code generated by the Coder Agent."
 
 
 def public_api_warnings(original: str, refactored: str) -> List[str]:
@@ -682,8 +810,21 @@ def public_api_warnings(original: str, refactored: str) -> List[str]:
 # ============================================================================
 # Endpoints
 # ============================================================================
+async def _components() -> Dict[str, Any]:
+    gnn = {"loaded": state.model is not None, "embedder_loaded": state.embedder is not None,
+           "detector": "gnn" if state.model is not None and state.embedder is not None else "heuristic",
+           "graph_pipeline": state.pipeline, "device": str(DEVICE), "checkpoint": state.checkpoint_info}
+    llm = await state.llm.health() if state.llm is not None else {}
+    try:
+        sandbox = await run_in_threadpool(dr.sandbox_status)
+    except Exception as e:  # noqa: BLE001
+        sandbox = {"available": False, "error": str(e)[:200]}
+    return {"gnn": gnn, "llm": llm, "sandbox": sandbox}
+
+
 @app.get("/health")
 async def health_check():
+    """Always 200: per-component status (``components``) plus the Iteration 1 keys."""
     ollama_status = await state.ollama_client.check_health() if state.ollama_client else {"status": "uninitialized"}
     return {
         "status": "healthy",
@@ -698,7 +839,19 @@ async def health_check():
         "warnings": state.warnings,
         "ollama": ollama_status,          # kept for existing clients; same content as "llm"
         "llm": ollama_status,
+        "components": await _components(),
     }
+
+
+@app.get("/health/ready")
+async def health_ready():
+    """503 unless every LLM endpoint is reachable and the behaviour sandbox is available (the
+    benchmark calls this first; analysis and graphs work without either)."""
+    c = await _components()
+    llm_ok = bool(c["llm"]) and all(e.get("reachable") for e in c["llm"].values())
+    sandbox_ok = bool(c["sandbox"].get("available"))
+    body = {"ready": llm_ok and sandbox_ok, "llm": llm_ok, "sandbox": sandbox_ok, "components": c}
+    return JSONResponse(status_code=200 if body["ready"] else 503, content=body)
 
 
 @app.post("/analyze-and-refactor", response_model=AnalyzeResponse)
@@ -733,6 +886,180 @@ async def analyze_and_refactor(req: AnalyzeRequest):
         execution_time_seconds=round(time.time() - start, 3))
 
 
+# ---------------------------------------------------------------------------- refactoring
+EXTRA_TEST_FILE = "test_nodus_request.py"
+
+
+@dataclass
+class _Where:
+    """Where the module lives, for the caller check, the tests and characterization."""
+    rel: str                                # repository-relative path (import name, caller check)
+    sources: Optional[Dict[str, str]]       # the project (None: a single file)
+    root: Optional[Path]                    # directory holding the file (None: build one on demand)
+    trusted: bool                           # a server workspace file (the unsandboxed runner may run it)
+    test_root: Optional[Path] = None        # NODUS_TEST_CMD applies here
+
+
+def _locate(file_path: Optional[str], project_id: Optional[str], code: str) -> _Where:
+    if project_id:
+        p = _project(project_id)
+        rel = (file_path or "").replace("\\", "/")
+        if rel not in p.paths():
+            raise HTTPException(404, "File not found in this project.")
+        return _Where(rel, {**p.sources(), rel: code}, p.files_dir, trusted=False)
+    if file_path and os.environ.get("NODUS_TEST_CMD"):
+        tgt, _, root = resolve_workspace_path(file_path)
+        test_root = Path(os.environ.get("NODUS_TEST_ROOT") or (PROJECT_ROOT / root)).resolve()
+        if test_root in tgt.parents:
+            return _Where(tgt.relative_to(test_root).as_posix(), None, test_root, trusted=True, test_root=test_root)
+    return _Where(_safe_name(file_path), None, None, trusted=False)
+
+
+def _single_root(rel: str, code: str) -> Path:
+    """A private directory holding one uploaded file (for characterization / request tests)."""
+    import hashlib
+    d = dr.sandbox_dir() / "single" / hashlib.sha256(f"{rel}\n{code}".encode("utf-8")).hexdigest()[:16]
+    f = d / rel
+    if not f.exists():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(code, encoding="utf-8")
+    return d
+
+
+def _behaviour(kind: str, where: _Where, code: str, scope: RefactorScope, *, rid: str, seed: int,
+               test_code: Optional[str] = None):
+    """The behaviour check for a request (None: not checked)."""
+    cmd = os.environ.get("NODUS_TEST_CMD", "").strip()
+
+    def tests():
+        if test_code:
+            root = where.root or _single_root(where.rel, code)
+            spec = test_spec(cmd) if (cmd and where.test_root is not None) else dr.TestSpec(pytest_args=["-q"])
+            spec.pytest_args = [*spec.pytest_args, EXTRA_TEST_FILE]
+            return ProjectTests(root, where.rel, spec, trusted=False, request_id=rid,
+                                extra_files={EXTRA_TEST_FILE: test_code})
+        if cmd and where.test_root is not None:
+            return ProjectTests(where.test_root, where.rel, test_spec(cmd), trusted=where.trusted, request_id=rid)
+        return None
+
+    def characterization():
+        if (scope.mode != "entity" or state.llm is None or dr.sandbox_mode() != "docker"
+                or not dr.docker_available()):
+            return None
+        return Characterization(state.llm, where.root or _single_root(where.rel, code), where.rel, seed=seed,
+                                request_id=rid)
+
+    if kind == "tests":
+        return tests()
+    if kind == "characterization":
+        return characterization()
+    if kind == "auto":
+        return tests() or characterization()
+    return None
+
+
+def _finding_lines(an: Analysis, scope: RefactorScope) -> List[str]:
+    out = []
+    for f in an.findings:
+        if scope.mode == "entity" and not (scope.start <= int(f["line"]) <= scope.end):
+            continue
+        smells = ", ".join(f"{s['type']} ({s['probability']:.0%})" for s in f.get("predicted_smells", []))
+        m = f.get("metrics") or {}
+        metrics = ", ".join(f"{k}={v}" for k, v in m.items())
+        out.append(f"{f['kind']} {f['name']} (lines {f['line']}-{f['end_line']}): P(smelly) max "
+                   f"{f['max_probability']:.2f}" + (f"; {smells}" if smells else "") + (f"; {metrics}" if metrics else ""))
+    return out
+
+
+def _task(an: Analysis, code: str, where: _Where, scope: RefactorScope, context: str,
+          focus: List[str]) -> TaskInput:
+    entity = scope.mode == "entity"
+    summary = hcgs.build(where.sources, where.rel, code, target=scope.name if entity else None,
+                         target_src=scope.target, outline=scope.outline if entity else "", entity_text=context,
+                         entity_nodes=sum(1 for ln in context.splitlines() if ln.startswith("  #")))
+    return TaskInput(source=code, rel=where.rel, scope=scope, findings=focus + _finding_lines(an, scope),
+                     summary=summary, sources=where.sources)
+
+
+def _legacy_writer(code: str, context: str, context_small: str, smell_details: str, scope: RefactorScope,
+                   metrics: Dict[int, Dict[str, Any]]):
+    """The Iteration 1 Programmer (legacy prompts via state.ollama_client) as an orchestrator writer;
+    a repair re-sends the findings plus the verifier's feedback on the previous attempt."""
+    async def write(n: int, last: Optional[AttemptRecord]) -> Completion:
+        details = smell_details
+        if last is not None and last.verification is not None:
+            v, run = last.verification, last.verification.behaviour
+            details = smell_details + "\n\n" + repair_feedback(
+                {"problems": v.problems, "tests": {"verdict": run.verdict, "output_tail": run.output_tail} if run else None})
+        res = await state.ollama_client.generate_refactoring(code, context, details, fallback_graph_str=context_small,
+                                                             scope=scope)
+        if not res.get("success"):
+            raise LLMError(str(res.get("error")), status=413 if res.get("too_long") else 503)
+        metrics[n] = res
+        return Completion(text=res.get("refactored_patch") or "", role="programmer", model=str(res.get("model") or ""),
+                          prompt_tokens=int(res.get("prompt_tokens") or 0),
+                          completion_tokens=int(res.get("eval_tokens") or 0),
+                          cached_prompt_tokens=res.get("cached_prompt_tokens"), reasoning_tokens=0, estimated=False,
+                          latency_ms=float(res.get("duration_seconds") or 0.0) * 1000.0,
+                          finish_reason="length" if res.get("truncated") else "stop", sampling={})
+    return write
+
+
+def _http_failure(resp: RefactoringResponse) -> HTTPException:
+    """The Iteration 1 HTTP error for a request whose first attempt produced no usable code."""
+    a = resp.attempts[0] if resp.attempts else None
+    err = (a.error if a is not None else None) or "no attempt produced code"
+    if err.startswith("LLM call failed: "):
+        return HTTPException(resp.failure_status or 503, f"Coder Agent (Ollama) failed: {err[len('LLM call failed: '):]}")
+    if err == ERR_TRUNCATED:
+        return HTTPException(422, "The model's answer was cut off at the generation limit; nothing was written. "
+                                  "Try a smaller file or class.")
+    if err == ERR_NO_CODE:
+        return HTTPException(422, "The model did not return a Python code block; nothing was written.")
+    if err.startswith("invalid Python ("):
+        return HTTPException(422, f"The model returned invalid Python ({err[len('invalid Python ('):-1]}); "
+                                  "nothing was written.")
+    return HTTPException(resp.failure_status or 422, err)
+
+
+def _legacy_ok(a: AttemptRecord) -> bool:
+    """Iteration 1 ``verified``: no verifier problem and no failing / inconclusive behaviour check
+    (without a configured check it stays True; ``status`` carries the §4.2 level)."""
+    v = a.verification
+    return (v is not None and a.module is not None and not v.problems
+            and v.behaviour_status in ("tests_pass", "characterized_pass", "not_checked"))
+
+
+def _legacy_verification(code: str, resp: RefactoringResponse, chosen: AttemptRecord,
+                         scope: RefactorScope) -> Dict[str, Any]:
+    v = chosen.verification
+    run = v.behaviour
+    tests = None if run is None else {"command": run.command, "returncode_before": run.returncode_before,
+                                      "returncode_after": run.returncode_after, "verdict": run.verdict,
+                                      "output_tail": run.output_tail}
+    history: List[Dict[str, Any]] = []
+    for a in resp.attempts:
+        if a.module is None:
+            history.append({"attempt": a.number, "error": (a.error or "")[:200]})
+        else:
+            b = a.verification.behaviour
+            history.append({"attempt": a.number, "verified": _legacy_ok(a), "problems": a.verification.problems,
+                            "behaviour": b.verdict if b is not None else "not_checked"})
+    return {
+        "interface": {"removed": v.removed, "changed": v.incompatible},
+        "smells": smell_delta(code, chosen.module, scope.name if scope.mode == "entity" else None),
+        "tests": tests, "interface_preserved": v.interface_preserved,
+        "behaviour": run.verdict if run is not None else "not_checked", "problems": v.problems,
+        "verified": _legacy_ok(chosen), "attempts": history, "chosen_attempt": chosen.number,
+        # Iteration 2 (instructions_iteration_2.md §4.2)
+        "status": resp.status, "safe": v.safe, "verified_strict": v.verified, "improved": v.improved,
+        "behaviour_status": v.behaviour_status, "external_callers": v.external_callers,
+        "external_resolved": v.external_resolved, "external_breaks": v.external_breaks,
+        "target_smells": resp.target_smells, "target_smells_resolved": v.target_smells_resolved,
+        "pipeline": resp.pipeline, "notes": resp.warnings,
+    }
+
+
 @app.post("/refactor-smell", response_model=RefactorSmellResponse)
 @app.post("/refactor-code", response_model=RefactorSmellResponse)
 async def refactor_smell(req: RefactorSmellRequest):
@@ -762,64 +1089,33 @@ async def refactor_smell(req: RefactorSmellRequest):
     # the context is rebuilt server-side from the same analysis (compact format, scoped to the
     # target); a client-supplied compressed_graph_context is only an echo of /analyze output
     context, context_small = await run_in_threadpool(llm_context, an, scope, req.k_hop)
+    rid = REQUEST_ID.get()
+    where = await run_in_threadpool(_locate, req.file_path, req.project_id, code)
+    task = await run_in_threadpool(_task, an, code, where, scope, context, focus)
+    behaviour = _behaviour(req.behaviour, where, code, scope, rid=rid, seed=req.seed)
 
-    test_root, test_rel = None, None
-    if req.file_path and os.environ.get("NODUS_TEST_CMD"):
-        tgt, _, root = resolve_workspace_path(req.file_path)
-        test_root = Path(os.environ.get("NODUS_TEST_ROOT") or (PROJECT_ROOT / root)).resolve()
-        if test_root in tgt.parents:
-            test_rel = str(tgt.relative_to(test_root))
-    target_name = scope.name if scope.mode == "entity" else None
-
-    # generate -> verify -> (repair with the verifier's feedback) ; the first attempt's failures
-    # are fatal (422/413/503), a failed repair attempt just keeps the best earlier candidate
-    best = None                   # (n_problems, attempt, new_code, patch, explanation, notes, verif, res)
-    history: List[Dict[str, Any]] = []
-    details = smell_details
-    for attempt in range(1 + req.repair_attempts):
-        res = await state.ollama_client.generate_refactoring(code, context, details,
-                                                             fallback_graph_str=context_small, scope=scope)
-        fail = None
-        if not res.get("success"):
-            fail = (413 if res.get("too_long") else 503, f"Coder Agent (Ollama) failed: {res.get('error')}")
-        elif res.get("truncated"):
-            fail = (422, "The model's answer was cut off at the generation limit; nothing was written. "
-                         "Try a smaller file or class.")
-        snippet = patch = explanation = ""
-        if fail is None:
-            snippet, patch, explanation = extract_refactored_code_and_explanation(
-                res.get("refactored_patch", ""), code)
-            if not snippet:
-                fail = (422, "The model did not return a Python code block; nothing was written.")
-        notes: List[str] = []
-        new_code = snippet
-        if fail is None and scope.mode == "entity":
-            err = validate_python(snippet)
-            if err:
-                fail = (422, f"The model returned invalid Python ({err}); nothing was written.")
-            else:
-                new_code, notes = splice(code, scope, snippet)
-        if fail is None:
-            err = validate_python(new_code)
-            if err:
-                fail = (422, f"The model returned invalid Python ({err}); nothing was written.")
-        if fail is not None:
-            history.append({"attempt": attempt + 1, "error": fail[1][:200]})
-            if best is None and attempt == 0:
-                raise HTTPException(*fail)
-            break
-        verif = await run_in_threadpool(verify_patch, code, new_code, target_name, test_root, test_rel)
-        history.append({"attempt": attempt + 1, "verified": verif["verified"], "problems": verif["problems"],
-                        "behaviour": verif["behaviour"]})
-        if best is None or len(verif["problems"]) < best[0]:
-            best = (len(verif["problems"]), attempt + 1, new_code, patch, explanation, notes, verif, res)
-        if verif["verified"]:
-            break
-        details = smell_details + "\n\n" + repair_feedback(verif)
-
-    _, chosen, new_code, patch, explanation, scope_notes, verification, res = best
-    verification = {**verification, "attempts": history, "chosen_attempt": chosen}
-    warnings = an.warnings + scope_notes
+    # write -> verify -> repair with the verifier's feedback, in the orchestrator; the first
+    # attempt's failures are fatal (422/413/503), a failed repair keeps the best earlier attempt
+    metrics: Dict[int, Dict[str, Any]] = {}
+    if req.pipeline == "single":
+        orch = RefactoringOrchestrator(state.llm, model=getattr(state.ollama_client, "model", None),
+                                       writer=_legacy_writer(code, context, context_small, smell_details, scope,
+                                                             metrics))
+        resp = await orch.run(task, pipeline="single", **PRESETS["single"], max_attempts=1 + req.repair_attempts,
+                              behaviour=behaviour, seed=req.seed, request_id=rid, exhaustive=True,
+                              stop_on_unusable=True)
+    else:
+        if state.llm is None:
+            raise HTTPException(503, "The agents' LLM client is not initialised.")
+        resp = await RefactoringOrchestrator(state.llm).run(
+            task, pipeline="agents", **PRESETS["agents"], max_attempts=1 + req.repair_attempts, behaviour=behaviour,
+            seed=req.seed, request_id=rid)
+    if resp.final_code is None or resp.chosen_attempt is None:
+        raise _http_failure(resp)
+    chosen = next(a for a in resp.attempts if a.number == resp.chosen_attempt)
+    new_code = resp.final_code
+    verification = _legacy_verification(code, resp, chosen, scope)
+    warnings = an.warnings + chosen.notes
     if new_code.strip() == code.strip():
         warnings.append("The model returned the code unchanged.")
     warnings += [f"Verification: {p}" for p in verification["problems"]]
@@ -828,21 +1124,95 @@ async def refactor_smell(req: RefactorSmellRequest):
                                   "verification": verification})
 
     written = None
-    if req.apply_to_file and req.file_path:
+    if req.apply_to_file and req.file_path and not req.project_id:
         target, rel, _ = resolve_workspace_path(req.file_path)
         explicit = PurePosixPath(req.file_path.replace("\\", "/")).parts[0] in WORKSPACE_ROOTS
         if target.exists() or explicit:
             written = await run_in_threadpool(execute_file_write, req.file_path, new_code, req.backup)
         else:
             warnings.append(f"Not written: {rel} does not exist (pass a path under {DEFAULT_ROOT}/ to create it).")
+    if req.pipeline == "single":
+        res = metrics.get(chosen.number, {})
+        llm_metrics = {k: res.get(k) for k in ("model", "prompt_tokens", "eval_tokens", "duration_seconds", "num_ctx")}
+    else:
+        llm_metrics = {"model": resp.model, "prompt_tokens": resp.total_prompt_tokens,
+                       "eval_tokens": resp.total_completion_tokens,
+                       "cached_prompt_tokens": resp.total_cached_prompt_tokens,
+                       "duration_seconds": round(resp.total_latency_ms / 1000.0, 3),
+                       "num_ctx": getattr(getattr(state.llm, "endpoint", None), "max_ctx", None),
+                       "pipeline": "agents", "plan": resp.plan.model_dump() if resp.plan else None,
+                       "debate_rounds": len(resp.debate)}
     return RefactorSmellResponse(
-        success=True, smell_id=req.smell_id, refactored_code=new_code, refactored_patch=patch,
-        architectural_explanation=explanation, file_path=req.file_path,
+        success=True, smell_id=req.smell_id, refactored_code=new_code, refactored_patch=chosen.raw_answer or "",
+        architectural_explanation=chosen.explanation or "Refactored code generated by the Coder Agent.",
+        file_path=req.file_path,
         target_written_path=written["target_written_path"] if written else None,
         bytes_written=written["bytes_written"] if written else None, applied_to_disk=written is not None,
-        llm_metrics={**{k: res.get(k) for k in ("model", "prompt_tokens", "eval_tokens", "duration_seconds",
-                                                "num_ctx")}, "scope": scope.as_dict()},
-        verification=verification, warnings=warnings, execution_time_seconds=round(time.time() - start, 3))
+        llm_metrics={**llm_metrics, "scope": scope.as_dict()}, verification=verification, warnings=warnings,
+        request_id=rid, execution_time_seconds=round(time.time() - start, 3))
+
+
+class AgentRefactorRequest(BaseModel):
+    source_code: str = Field(..., max_length=MAX_SOURCE_CHARS)
+    file_path: Optional[str] = Field("snippet.py", max_length=512)
+    project_id: Optional[str] = Field(None, max_length=40)
+    target: Optional[str] = Field(None, max_length=200,
+                                  description="top-level function or class (or Class.method) to refactor; "
+                                              "default: the GNN's choice")
+    pipeline: str = Field("agents", pattern="^(single|agents|custom)$")
+    max_attempts: int = Field(3, ge=1, le=4)
+    graph_context: Optional[bool] = Field(None, description="pipeline=custom only")
+    plan: Optional[bool] = Field(None, description="pipeline=custom only")
+    debate_rounds: Optional[int] = Field(None, ge=0, le=2, description="pipeline=custom only")
+    patch_review: Optional[bool] = Field(None, description="pipeline=custom only")
+    behaviour: str = Field("auto", pattern="^(tests|characterization|auto|none)$")
+    test_code: Optional[str] = Field(None, max_length=200_000,
+                                     description="an extra pytest file; runs only in the Docker sandbox")
+    seed: int = Field(0, ge=0, le=1_000_000)
+    scope: str = Field("auto", pattern="^(auto|entity|file)$")
+    k_hop: int = Field(2, ge=1, le=4)
+    custom_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
+
+
+def _target_lines(code: str, target: str) -> List[int]:
+    top = target.split(".", 1)[0]
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        raise HTTPException(422, f"The source is not valid Python (line {e.lineno}: {e.msg}).")
+    for n in tree.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == top:
+            return [n.lineno]
+    raise HTTPException(400, f"target '{target}' is not a top-level function or class of this file")
+
+
+@app.post("/agents/refactor", response_model=RefactoringResponse)
+async def agents_refactor(req: AgentRefactorRequest):
+    """The multi-agent pipeline (instructions_iteration_2.md §4.3). Never writes to disk."""
+    code = req.source_code
+    if not code.strip():
+        raise HTTPException(400, "Source code string cannot be empty for refactoring.")
+    if state.llm is None:
+        raise HTTPException(503, "The agents' LLM client is not initialised.")
+    overrides = {k: getattr(req, k) for k in ("graph_context", "plan", "debate_rounds", "patch_review")
+                 if getattr(req, k) is not None}
+    if overrides and req.pipeline != "custom":
+        raise HTTPException(400, f"{', '.join(overrides)}: only with pipeline='custom'")
+    params = dict(PRESETS.get(req.pipeline, PRESETS["agents"]))
+    params.update(overrides)
+    an = await run_in_threadpool(analyse, code, req.file_path or "snippet.py", req.k_hop, "yaml",
+                                 req.custom_threshold)
+    focus_lines = _target_lines(code, req.target) if req.target else []
+    scope = choose_scope(code, an.findings, "entity" if req.target else req.scope, focus_lines)
+    context, _ = await run_in_threadpool(llm_context, an, scope, req.k_hop)
+    rid = REQUEST_ID.get()
+    where = await run_in_threadpool(_locate, req.file_path, req.project_id, code)
+    task = await run_in_threadpool(_task, an, code, where, scope, context, [])
+    task.warnings += an.warnings
+    behaviour = _behaviour(req.behaviour, where, code, scope, rid=rid, seed=req.seed, test_code=req.test_code)
+    return await RefactoringOrchestrator(state.llm).run(
+        task, pipeline=req.pipeline, **params, max_attempts=req.max_attempts, behaviour=behaviour, seed=req.seed,
+        request_id=rid)
 
 
 @app.post("/apply-refactor", response_model=ApplyRefactorResponse)

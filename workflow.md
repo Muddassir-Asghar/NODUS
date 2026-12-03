@@ -243,6 +243,11 @@ improved / verified / safe / rejected
 - **Wording:** "verified" means *empirically* verified against tests, never "mathematically".
 - **API:** new `POST /agents/refactor`. `/refactor-smell` keeps its contract and gains
   `pipeline=single|agents`; `agents` means plan + debate + patch review.
+- **Status (2026-12-03):** steps 3-5 are implemented and tested offline with a fake LLM, without
+  the pod: Docker sandbox, characterization, external-caller check, HCGS, orchestrator and API.
+  Modules: `src/sandbox/`, `src/agents/{graph_summary,orchestrator,behaviour,prompts,schemas}.py`.
+  `/refactor-smell`'s `single` pipeline still uses the Iteration 1 prompts, because the §5.6
+  benchmark decides the default. `/agents/refactor` and `pipeline=agents` use the new prompts.
 
 ### 8.4 Ablation benchmark
 **Cases** (frozen in `data/eval/agent_cases.json`), pure-Python only:

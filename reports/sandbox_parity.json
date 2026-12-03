@@ -1,0 +1,413 @@
+{
+  "summary": {
+    "pairs": 36,
+    "agree": 36,
+    "targets": 18,
+    "verdicts": {
+      "pass": 27,
+      "regression": 9,
+      "inconclusive": 0,
+      "error": 0
+    },
+    "median_subprocess_s": 10.6,
+    "median_docker_s": 3.0
+  },
+  "rows": [
+    {
+      "module": "src/requests/utils.py",
+      "target": "super_len",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 12.0,
+      "docker_s": 14.5,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/utils.py",
+      "target": "super_len",
+      "variant": "breaking",
+      "subprocess": "regression",
+      "docker": "regression",
+      "agree": true,
+      "subprocess_s": 12.8,
+      "docker_s": 3.2,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/utils.py",
+      "target": "should_bypass_proxies",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 11.5,
+      "docker_s": 3.3,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/utils.py",
+      "target": "should_bypass_proxies",
+      "variant": "breaking",
+      "subprocess": "regression",
+      "docker": "regression",
+      "agree": true,
+      "subprocess_s": 12.6,
+      "docker_s": 3.0,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/utils.py",
+      "target": "get_netrc_auth",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 11.0,
+      "docker_s": 3.0,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/utils.py",
+      "target": "get_netrc_auth",
+      "variant": "breaking",
+      "subprocess": "regression",
+      "docker": "regression",
+      "agree": true,
+      "subprocess_s": 12.0,
+      "docker_s": 2.7,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "HTTPAdapter",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 10.6,
+      "docker_s": 5.4,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "HTTPAdapter",
+      "variant": "breaking",
+      "subprocess": "regression",
+      "docker": "regression",
+      "agree": true,
+      "subprocess_s": 13.6,
+      "docker_s": 3.6,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "_urllib3_request_context",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 10.9,
+      "docker_s": 3.2,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "_urllib3_request_context",
+      "variant": "breaking",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 11.0,
+      "docker_s": 3.0,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "BaseAdapter",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.6,
+      "docker_s": 2.8,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/adapters.py",
+      "target": "BaseAdapter",
+      "variant": "breaking",
+      "subprocess": "regression",
+      "docker": "regression",
+      "agree": true,
+      "subprocess_s": 13.8,
+      "docker_s": 2.8,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "merge_cookies",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.5,
+      "docker_s": 3.7,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "merge_cookies",
+      "variant": "breaking",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.3,
+      "docker_s": 2.5,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "create_cookie",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.2,
+      "docker_s": 3.0,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "create_cookie",
+      "variant": "breaking",
+      "subprocess": "regression",
+      "docker": "regression",
+      "agree": true,
+      "subprocess_s": 10.1,
+      "docker_s": 2.4,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "RequestsCookieJar",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.3,
+      "docker_s": 2.6,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/cookies.py",
+      "target": "RequestsCookieJar",
+      "variant": "breaking",
+      "subprocess": "regression",
+      "docker": "regression",
+      "agree": true,
+      "subprocess_s": 11.1,
+      "docker_s": 2.8,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "RequestEncodingMixin",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.4,
+      "docker_s": 4.0,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "RequestEncodingMixin",
+      "variant": "breaking",
+      "subprocess": "regression",
+      "docker": "regression",
+      "agree": true,
+      "subprocess_s": 10.6,
+      "docker_s": 2.6,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "PreparedRequest",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.2,
+      "docker_s": 2.8,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "PreparedRequest",
+      "variant": "breaking",
+      "subprocess": "regression",
+      "docker": "regression",
+      "agree": true,
+      "subprocess_s": 10.9,
+      "docker_s": 2.7,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "Response",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.4,
+      "docker_s": 2.5,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/models.py",
+      "target": "Response",
+      "variant": "breaking",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 10.9,
+      "docker_s": 3.5,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "SessionRedirectMixin",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 10.3,
+      "docker_s": 4.1,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "SessionRedirectMixin",
+      "variant": "breaking",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 11.4,
+      "docker_s": 3.0,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "Session",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.6,
+      "docker_s": 3.3,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "Session",
+      "variant": "breaking",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.7,
+      "docker_s": 2.6,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "merge_setting",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 10.6,
+      "docker_s": 3.0,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/sessions.py",
+      "target": "merge_setting",
+      "variant": "breaking",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 10.7,
+      "docker_s": 2.9,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "HTTPDigestAuth",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.2,
+      "docker_s": 3.6,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "HTTPDigestAuth",
+      "variant": "breaking",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.0,
+      "docker_s": 2.4,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "_basic_auth_str",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 8.9,
+      "docker_s": 2.7,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "_basic_auth_str",
+      "variant": "breaking",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.1,
+      "docker_s": 2.5,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "HTTPBasicAuth",
+      "variant": "neutral",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.1,
+      "docker_s": 2.4,
+      "docker_tail": ""
+    },
+    {
+      "module": "src/requests/auth.py",
+      "target": "HTTPBasicAuth",
+      "variant": "breaking",
+      "subprocess": "pass",
+      "docker": "pass",
+      "agree": true,
+      "subprocess_s": 9.1,
+      "docker_s": 2.7,
+      "docker_tail": ""
+    }
+  ]
+}

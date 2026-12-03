@@ -339,16 +339,98 @@ Iteration 2 results are compared with this run, not with the 7B numbers.
 
 The bigger model is *not* better in this pipeline:
 
-* **Small targets (< 70 lines):** 27B verified 9 of 10, including `super_len` and
-  `should_bypass_proxies`, which 7B failed. One of the 9 (`super_len`) was unchanged.
-* **Large classes (230-510 lines):** 27B verified 0 of 6; 7B verified 4. 27B splits classes into
-  new helper classes (`_CookieView`, `_BodyPreparer`, `RedirectExecutor`, ...). The design rules
-  then flag the new classes (Data Clumps, Middle Man, Feature Envy), and the patch fails
-  verification. `Session` regressed the tests. `HTTPAdapter` (591 lines) was cut off at the
-  6,144-token output cap.
+* **Small targets (22-69 lines, 10 targets):** 27B passed all 10, but 3 of those were unchanged
+  code. That leaves 7 real verified changes, including `should_bypass_proxies`, which 7B failed.
+  `RequestEncodingMixin` (144 lines) is the 8th.
+* **Large classes (231-591 lines, 7 targets):** 27B verified none; 7B verified 3 changes (plus 1
+  unchanged). 27B splits classes into new helper classes (`_CookieView`, `_BodyPreparer`,
+  `RedirectExecutor`, ...). The design rules then flag the new classes (Data Clumps, Middle Man,
+  Feature Envy), and the patch fails verification. `Session` regressed the tests. `HTTPAdapter`
+  (591 lines) was cut off at the 6,144-token output cap.
 * **Repairs:** two repair rounds returned the original code unchanged (`BaseAdapter`,
   `HTTPBasicAuth`). No repair produced a verified change.
 
 This is the over-engineering seen in step 1. The Iteration 2 changes address it: a larger output
 cap on vLLM, a "smallest change that removes the smell" rule in the task block, and the Architect's
 plan with the Evaluator's critique.
+
+## 9. Sandbox, characterization and the agents (Iteration 2, steps 3-5)
+
+Everything here runs on the laptop (WSL2 + Docker). The tests use a fake LLM, so none of it
+needs the pod.
+
+### Docker sandbox (`docker/Dockerfile.sandbox`, `src/sandbox/docker_runner.py`)
+
+Behaviour checks run the project's pytest suite twice, on the original and on the patch, in a
+container with `--network none --read-only` (tmpfs `/tmp`), 2 GB memory, 2 CPUs, 256 pids, all
+capabilities dropped, `no-new-privileges` and uid 10001. The base image `nodus-sandbox:3.13-1`
+(pytest 9.2.0, pytest-timeout 2.4.0, coverage 7.18.0) is built on first use. A project's
+dependencies go into a cached `nodus-sandbox-dep:<hash>` image, installed from wheels only, so no
+dependency's `setup.py` runs. Run directories are hard-linked copies (`cp -al`) mounted read-only.
+The original run's result is cached.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NODUS_SANDBOX` | `docker` | `docker`, or `none` for the host-interpreter runner |
+| `NODUS_ALLOW_UNSANDBOXED` | `0` | must be `1` for `NODUS_SANDBOX=none` (trusted server-workspace code only; uploads and GitHub imports never run unsandboxed) |
+| `NODUS_SANDBOX_DIR` | `~/.cache/nodus/sandbox` | clean copies, run directories, cached results, characterization suites |
+| `NODUS_TEST_CMD` / `NODUS_TEST_ROOT` / `NODUS_TEST_TIMEOUT` | - / workspace root / 300 | as in §7; in Docker the command must be a pytest command |
+
+`evaluate_refactoring.py` sets `NODUS_SANDBOX=none` + `NODUS_ALLOW_UNSANDBOXED=1` by default, so
+the step-2 numbers stay reproducible. Set `NODUS_SANDBOX=docker` to use the container instead.
+
+Parity check (`venv/bin/python -m src.evaluation.sandbox_parity`,
+`reports/sandbox_parity.md`): 18 `requests` targets x 2 variants (neutral rewrite, every function
+raises). **The Docker and subprocess verdicts agree in 36 of 36 runs** (27 pass, 9 regression).
+The median is 3.0 s per pair in Docker and 10.6 s for the subprocess runner. In 9 of the breaking
+variants the suite still passes: its 5 test files do not exercise those targets.
+
+### Characterization (`src/sandbox/characterize.py`, `src/sandbox/snapshot.py`)
+
+These are for targets without project tests. The Characterizer role (temperature 0, JSON) proposes
+up to 12 call cases. The model never writes expected values. Each case is recorded on the original
+twice, with `PYTHONHASHSEED` 0 and 1, in its own forked child (5 s limit), inside the sandbox.
+Cases that differ between the two runs, fail in setup, or cannot be snapshotted are dropped. A
+suite counts only with at least 3 cases and at least 50 % target-line coverage; otherwise the
+behaviour is `not_checked`. Suites are frozen per (file hash, target) and reused for every patch.
+
+### Agents (`src/agents/`)
+
+* `graph_summary.py`: the HCGS repository level, capped at 400 tokens. It lists imports,
+  importers, external call sites and other-file definitions, nearest first.
+* `verification.external_breaks`: callers in other files (imports, calls, constructors,
+  methods via resolvable receivers) must still exist and bind. Private names are included.
+  Unresolvable receivers are counted, not flagged.
+* `orchestrator.py`: plan -> debate -> write -> evaluate -> repair. It stops at the first failed
+  check, and the patch review runs only after every deterministic check has passed.
+* `behaviour.py`: project tests or characterization. `auto` tries tests, then characterization.
+
+API:
+
+* `POST /agents/refactor`. Body: `source_code`, `file_path`, `project_id`, `target`,
+  `pipeline` (`single` / `agents` / `custom`), `max_attempts` (1-4), `behaviour`, `test_code`
+  (Docker only), `seed`, `scope`; with `custom` also `graph_context`, `plan`, `debate_rounds`,
+  `patch_review`. It returns the full `RefactoringResponse` (status, plan, debate, every attempt,
+  token usage) and never writes to disk.
+* `/refactor-smell` gains `pipeline` (default `single`), `project_id` (callers in the project are
+  checked; the dashboard sends it) and `behaviour` (default `tests`). `verification` keeps its
+  Iteration 1 keys and adds `status` (improved / verified / safe / unverified / rejected /
+  no_change), `safe`, `verified_strict`, `improved`, `behaviour_status` and the external-caller
+  counts.
+* Every response carries `X-Request-ID`; it also appears in every log line and in the sandbox
+  container names.
+* `GET /health` adds `components` {gnn, llm per role, sandbox}. `GET /health/ready` returns 503
+  unless the LLM and the sandbox are available.
+
+Compatibility notes for `/refactor-smell`:
+
+* With the fake LLM, the responses match the pre-orchestrator implementation on the three captured
+  cases (`tests/fixtures/refactor_smell_golden.json`, `tests/test_orchestrator.py`).
+* Code that comes back AST-identical now adds the problem "the code is unchanged", so it is no
+  longer `verified`.
+* `verification.verified` keeps its Iteration 1 meaning (no verifier problem and no failing
+  behaviour check). Without a configured behaviour check it can still be true. `status` and
+  `verified_strict` give the §4.2 level, which always needs a passing behaviour check.
+* The `single` pipeline still uses the Iteration 1 prompts. The new prompts (task block with the
+  "smallest change" rule, graph block, roles) are used by `/agents/refactor` and `pipeline=agents`.
+  The benchmark (§5.6 of the spec) decides the default.

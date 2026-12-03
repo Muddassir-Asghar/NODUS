@@ -495,6 +495,10 @@ every response and benchmark row, and changing any template bumps it.
 **Dependency images** `nodus-sandbox-dep:<sha1(python, dependency files, pip flags)>`:
 - **Contents.** The project's *declared* dependencies: its `requirements*.txt` files and the
   `[project.dependencies]` / test extras named in the case or project config.
+  *As implemented:* `requirements.txt` always counts. Other `requirements*.txt` files (dev, docs,
+  lint) count only when the case names them in `requirement_files`, because they often pin heavy
+  or wheel-less tools the tests do not need. Editable and local references (`-e .`, paths) are
+  skipped, and a self-reference such as `requests[socks]` becomes that extra.
 - **The project itself is never pip-installed.** Its source goes on `PYTHONPATH`, so the patched copy
   is the code that runs.
 - **Wheels only** (`--only-binary=:all:`), so no `setup.py` of any dependency runs. A dependency without

@@ -1,0 +1,246 @@
+{
+ "class_entity": {
+  "answers": [
+   "```python\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email, \"adult\": age > 18}\n        user[\"n\"] = 1\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n```\n- flattened create"
+  ],
+  "request": {
+   "affected_nodes": [
+    "7"
+   ],
+   "apply_to_file": false,
+   "file_path": "samples/s.py",
+   "scope": "entity",
+   "source_code": "\nimport os\n\n\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email}\n        if age > 18:\n            user[\"adult\"] = True\n        else:\n            user[\"adult\"] = False\n        for i in range(3):\n            if i == 2:\n                break\n            user[\"n\"] = i\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n\n\ndef helper(x):\n    y = x + 1\n    y = y * 2\n    return y\n\n\ndef main():\n    m = UserManager(None, None)\n    return helper(m)\n"
+  },
+  "response": {
+   "applied_to_disk": false,
+   "architectural_explanation": "- flattened create",
+   "bytes_written": null,
+   "error_message": null,
+   "file_path": "samples/s.py",
+   "llm_metrics": {
+    "eval_tokens": 50,
+    "model": "fake",
+    "num_ctx": 8192,
+    "prompt_tokens": 100,
+    "scope": {
+     "end_line": 26,
+     "mode": "entity",
+     "name": "UserManager",
+     "reason": "flagged definition",
+     "start_line": 5
+    }
+   },
+   "refactored_code": "\nimport os\n\n\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email, \"adult\": age > 18}\n        user[\"n\"] = 1\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n\n\ndef helper(x):\n    y = x + 1\n    y = y * 2\n    return y\n\n\ndef main():\n    m = UserManager(None, None)\n    return helper(m)\n",
+   "refactored_patch": "```python\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email, \"adult\": age > 18}\n        user[\"n\"] = 1\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n```\n- flattened create",
+   "smell_id": null,
+   "success": true,
+   "target_written_path": null,
+   "verification": {
+    "attempts": [
+     {
+      "attempt": 1,
+      "behaviour": "pass",
+      "problems": [],
+      "verified": true
+     }
+    ],
+    "behaviour": "pass",
+    "chosen_attempt": 1,
+    "interface": {
+     "changed": [],
+     "removed": []
+    },
+    "interface_preserved": true,
+    "problems": [],
+    "smells": {
+     "before": 1,
+     "introduced": [],
+     "remaining": [
+      "Long Parameter List @ UserManager.create"
+     ],
+     "resolution_rate": 0.0,
+     "resolved": [],
+     "target": "UserManager",
+     "target_missing": false
+    },
+    "tests": {
+     "command": "/mnt/c/Users/Muddassir/Desktop/FYP/__NODUS/venv/bin/python -c pass",
+     "output_tail": "",
+     "returncode_after": 0,
+     "returncode_before": 0,
+     "verdict": "pass"
+    },
+    "verified": true
+   },
+   "warnings": [
+    "GNN checkpoint or embedder missing; heuristic size rule used."
+   ]
+  },
+  "status": 200
+ },
+ "helper_first_try": {
+  "answers": [
+   "```python\nimport os\n\n\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email}\n        if age > 18:\n            user[\"adult\"] = True\n        else:\n            user[\"adult\"] = False\n        for i in range(3):\n            if i == 2:\n                break\n            user[\"n\"] = i\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n\n\ndef helper(x):\n    return (x + 1) * 2\n\n\ndef main():\n    m = UserManager(None, None)\n    return helper(m)\n```\n- simplified helper"
+  ],
+  "request": {
+   "apply_to_file": false,
+   "file_path": "samples/s.py",
+   "scope": "file",
+   "source_code": "\nimport os\n\n\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email}\n        if age > 18:\n            user[\"adult\"] = True\n        else:\n            user[\"adult\"] = False\n        for i in range(3):\n            if i == 2:\n                break\n            user[\"n\"] = i\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n\n\ndef helper(x):\n    y = x + 1\n    y = y * 2\n    return y\n\n\ndef main():\n    m = UserManager(None, None)\n    return helper(m)\n"
+  },
+  "response": {
+   "applied_to_disk": false,
+   "architectural_explanation": "- simplified helper",
+   "bytes_written": null,
+   "error_message": null,
+   "file_path": "samples/s.py",
+   "llm_metrics": {
+    "eval_tokens": 50,
+    "model": "fake",
+    "num_ctx": 8192,
+    "prompt_tokens": 100,
+    "scope": {
+     "end_line": 37,
+     "mode": "file",
+     "name": "<module>",
+     "reason": "requested",
+     "start_line": 1
+    }
+   },
+   "refactored_code": "import os\n\n\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email}\n        if age > 18:\n            user[\"adult\"] = True\n        else:\n            user[\"adult\"] = False\n        for i in range(3):\n            if i == 2:\n                break\n            user[\"n\"] = i\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n\n\ndef helper(x):\n    return (x + 1) * 2\n\n\ndef main():\n    m = UserManager(None, None)\n    return helper(m)",
+   "refactored_patch": "```python\nimport os\n\n\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email}\n        if age > 18:\n            user[\"adult\"] = True\n        else:\n            user[\"adult\"] = False\n        for i in range(3):\n            if i == 2:\n                break\n            user[\"n\"] = i\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n\n\ndef helper(x):\n    return (x + 1) * 2\n\n\ndef main():\n    m = UserManager(None, None)\n    return helper(m)\n```\n- simplified helper",
+   "smell_id": null,
+   "success": true,
+   "target_written_path": null,
+   "verification": {
+    "attempts": [
+     {
+      "attempt": 1,
+      "behaviour": "pass",
+      "problems": [],
+      "verified": true
+     }
+    ],
+    "behaviour": "pass",
+    "chosen_attempt": 1,
+    "interface": {
+     "changed": [],
+     "removed": []
+    },
+    "interface_preserved": true,
+    "problems": [],
+    "smells": {
+     "before": 1,
+     "introduced": [],
+     "remaining": [
+      "Long Parameter List @ UserManager.create"
+     ],
+     "resolution_rate": 0.0,
+     "resolved": [],
+     "target": "<module>",
+     "target_missing": false
+    },
+    "tests": {
+     "command": "/mnt/c/Users/Muddassir/Desktop/FYP/__NODUS/venv/bin/python -c pass",
+     "output_tail": "",
+     "returncode_after": 0,
+     "returncode_before": 0,
+     "verdict": "pass"
+    },
+    "verified": true
+   },
+   "warnings": [
+    "GNN checkpoint or embedder missing; heuristic size rule used."
+   ]
+  },
+  "status": 200
+ },
+ "helper_repaired": {
+  "answers": [
+   "```python\nimport os\n\n\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email}\n        if age > 18:\n            user[\"adult\"] = True\n        else:\n            user[\"adult\"] = False\n        for i in range(3):\n            if i == 2:\n                break\n            user[\"n\"] = i\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n\n\ndef helper2(x):\n    y = x + 1\n    y = y * 2\n    return y\n\n\ndef main():\n    m = UserManager(None, None)\n    return helper2(m)\n```\n- renamed",
+   "```python\nimport os\n\n\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email}\n        if age > 18:\n            user[\"adult\"] = True\n        else:\n            user[\"adult\"] = False\n        for i in range(3):\n            if i == 2:\n                break\n            user[\"n\"] = i\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n\n\ndef helper(x):\n    return (x + 1) * 2\n\n\ndef main():\n    m = UserManager(None, None)\n    return helper(m)\n```\n- simplified helper"
+  ],
+  "request": {
+   "apply_to_file": false,
+   "file_path": "samples/s.py",
+   "repair_attempts": 1,
+   "scope": "file",
+   "source_code": "\nimport os\n\n\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email}\n        if age > 18:\n            user[\"adult\"] = True\n        else:\n            user[\"adult\"] = False\n        for i in range(3):\n            if i == 2:\n                break\n            user[\"n\"] = i\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n\n\ndef helper(x):\n    y = x + 1\n    y = y * 2\n    return y\n\n\ndef main():\n    m = UserManager(None, None)\n    return helper(m)\n"
+  },
+  "response": {
+   "applied_to_disk": false,
+   "architectural_explanation": "- simplified helper",
+   "bytes_written": null,
+   "error_message": null,
+   "file_path": "samples/s.py",
+   "llm_metrics": {
+    "eval_tokens": 50,
+    "model": "fake",
+    "num_ctx": 8192,
+    "prompt_tokens": 100,
+    "scope": {
+     "end_line": 37,
+     "mode": "file",
+     "name": "<module>",
+     "reason": "requested",
+     "start_line": 1
+    }
+   },
+   "refactored_code": "import os\n\n\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email}\n        if age > 18:\n            user[\"adult\"] = True\n        else:\n            user[\"adult\"] = False\n        for i in range(3):\n            if i == 2:\n                break\n            user[\"n\"] = i\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n\n\ndef helper(x):\n    return (x + 1) * 2\n\n\ndef main():\n    m = UserManager(None, None)\n    return helper(m)",
+   "refactored_patch": "```python\nimport os\n\n\nclass UserManager:\n    \"\"\"Manages users.\"\"\"\n\n    def __init__(self, db, mailer):\n        self.db = db\n        self.mailer = mailer\n\n    def create(self, name, email, age, city, phone, country):\n        user = {\"name\": name, \"email\": email}\n        if age > 18:\n            user[\"adult\"] = True\n        else:\n            user[\"adult\"] = False\n        for i in range(3):\n            if i == 2:\n                break\n            user[\"n\"] = i\n        self.save(user)\n        return user\n\n    def save(self, user):\n        self.db.insert(user)\n\n\ndef helper(x):\n    return (x + 1) * 2\n\n\ndef main():\n    m = UserManager(None, None)\n    return helper(m)\n```\n- simplified helper",
+   "smell_id": null,
+   "success": true,
+   "target_written_path": null,
+   "verification": {
+    "attempts": [
+     {
+      "attempt": 1,
+      "behaviour": "pass",
+      "problems": [
+       "public names removed: helper"
+      ],
+      "verified": false
+     },
+     {
+      "attempt": 2,
+      "behaviour": "pass",
+      "problems": [],
+      "verified": true
+     }
+    ],
+    "behaviour": "pass",
+    "chosen_attempt": 2,
+    "interface": {
+     "changed": [],
+     "removed": []
+    },
+    "interface_preserved": true,
+    "problems": [],
+    "smells": {
+     "before": 1,
+     "introduced": [],
+     "remaining": [
+      "Long Parameter List @ UserManager.create"
+     ],
+     "resolution_rate": 0.0,
+     "resolved": [],
+     "target": "<module>",
+     "target_missing": false
+    },
+    "tests": {
+     "command": "/mnt/c/Users/Muddassir/Desktop/FYP/__NODUS/venv/bin/python -c pass",
+     "output_tail": "",
+     "returncode_after": 0,
+     "returncode_before": 0,
+     "verdict": "pass"
+    },
+    "verified": true
+   },
+   "warnings": [
+    "GNN checkpoint or embedder missing; heuristic size rule used."
+   ]
+  },
+  "status": 200
+ }
+}
