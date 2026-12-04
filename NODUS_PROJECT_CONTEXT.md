@@ -23,7 +23,7 @@
 
 ## 2. Problem Statement & Why Nodus Exists
 
-Modern generative AI coding assistants (GitHub Copilot, Cursor, ChatGPT, Claude Code) accelerate code generation but create an escalating **"AI Quality Tax"** (*Volume-Quality Inverse Law*): generated code often introduces bloat, tight coupling, God Classes, and architectural decay. Maintaining poor software architecture consumes an estimated **20%–40%** of enterprise IT budgets.
+Modern generative AI coding assistants (GitHub Copilot, Cursor, ChatGPT) accelerate code generation but create an escalating **"AI Quality Tax"** (*Volume-Quality Inverse Law*): generated code often introduces bloat, tight coupling, God Classes, and architectural decay. Maintaining poor software architecture consumes an estimated **20%–40%** of enterprise IT budgets.
 
 ### Why Existing Tools Fall Short
 1. **Flat Text (RAG/grep) vs. Mathematical Graphs:** Standard LLMs and retrieval agents (`RepoCoder`, `AutoCodeRover`) treat source files as flat text or local AST snippets, missing cross-node control/dependency topology and yielding ~40% success on compound refactoring tasks (`SWE-Refactor` / `RefactorBench`). Nodus parses Python into **Code Property Graphs (CPGs)** (AST, CFG, CDG, DDG/REACHING_DEF, CALL, ARGUMENT, REF, etc.).
@@ -46,7 +46,7 @@ Modern generative AI coding assistants (GitHub Copilot, Cursor, ChatGPT, Claude 
 3. **Hybrid AI Compute Strategy (QLoRA Deferred).**
    - **Local PyTorch GNN:** Custom-trained 3-layer GATv2 (`NodusGNN`) for node-level smell probability scoring.
    - **Local Programmer Agent:** `qwen2.5-coder:7b-instruct-q4_K_M` served locally via **Ollama** (~4.5 GB VRAM). *Note: QLoRA fine-tuning (originally planned for Weeks 5–8) was formally deferred in Mid-Eval 1 (`main.tex` Table 3.4) because 4-bit quantized Qwen2.5-Coder-7B with structured compressed-CPG prompting already meets the 8 GB VRAM budget and latency targets.*
-   - **API-Based Reasoning Personas (Planned for Iteration 3 MAD):** Frontier reasoning models (e.g., Claude / GPT-4o) as Architect & Validator personas debating the local Qwen2.5-Coder Programmer Agent.
+   - **API-Based Reasoning Personas (Planned for Iteration 3 MAD):** Frontier reasoning models (e.g., GPT-4o) as Architect & Validator personas debating the local Qwen2.5-Coder Programmer Agent.
 
 ---
 

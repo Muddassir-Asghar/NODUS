@@ -191,7 +191,7 @@ $$\text{Sum} = 710,590 + 131,366 + 17,314 + 555,156 = \mathbf{1,414,426} \quad (
 | **Ch. 7 / Table 7.1** | Test cases TC-01 to TC-08 | Automated test runner outcomes | **YES** | All test procedures pass |
 | **Ch. 8 / Table 8.1** | Member contributions: 50% each | Commit distribution & modules | **YES** | Equitable contribution |
 | **Ch. 8 / Table 8.2** | Milestone timeline dates | Project schedule | **YES** | Consistent |
-| **Ch. 8 / Table 8.3** | Tools & AI disclosure (Gemini 3.8 Flash, Claude Opus 5.5, Qwen2.5-Coder) | Methodology disclosures | **YES** | Fully transparent |
+| **Ch. 8 / Table 8.3** | Tools & AI disclosure (Gemini 3.8 Flash, a general-purpose AI assistant, Qwen2.5-Coder) | Methodology disclosures | **YES** | Fully transparent |
 | **Appendix C** | Detailed test procedures TC-01..TC-08 | System evaluation logs | **YES** | Verified |
 | **Appendix D** | Repository milestone commits (`5789d9f`, `2e1edd8`, `9185ca2`, `fa29938`, `0d6c182`) | `git log` output | **YES** | Exact commit hashes verified |
 | **Appendix F** | Supervisor meeting log dates (Sep 18, Oct 02, Oct 12, 2026) | Meeting records | **YES** | Consistent with progress phases |
