@@ -79,7 +79,7 @@ This document details all technical, architectural, empirical, and project-manag
 ### 3.4 Tools and AI Disclosure
 * **Values inserted:**
   * **Gemini 3.8 Flash:** Used as an AI coding pair assistant for code scaffolding, evaluation script generation, and LaTeX documentation formatting.
-  * **Claude Opus 5.5:** Used for high-level proposal architecture design and GNN mathematical review.
+  * **General-purpose AI assistant:** Used for high-level proposal architecture design and GNN mathematical review.
   * **Qwen2.5-Coder-7B-Instruct (via Ollama):** Serving as the core local code refactoring generator inside the Nodus pipeline.
 * **Why this assumption:** Directly corresponds to the models specified in the report skeleton (Section 8.5) and the project configuration.
 
