@@ -1,0 +1,393 @@
+{
+  "B3": {
+    "n": 76,
+    "status": {
+      "improved": 23,
+      "unverified": 18,
+      "verified": 29,
+      "no_change": 6
+    },
+    "improved": 23,
+    "verified_not_improved": 29,
+    "verified_not_improved_attempts": {
+      "1": 13,
+      "2": 14,
+      "3": 2
+    },
+    "problems_not_improved": {
+      "none: verified, but no target smell resolved": 29,
+      "new smells": 16,
+      "code unchanged": 6,
+      "behaviour regression": 2
+    },
+    "improved_by_smell": {
+      "Long Method": [
+        18,
+        30
+      ],
+      "Data Clumps": [
+        4,
+        25
+      ],
+      "Long Parameter List": [
+        1,
+        22
+      ],
+      "Complex Method": [
+        13,
+        18
+      ],
+      "Large Class": [
+        3,
+        16
+      ],
+      "Feature Envy": [
+        3,
+        8
+      ],
+      "Inappropriate Intimacy": [
+        0,
+        6
+      ],
+      "Speculative Generality": [
+        0,
+        4
+      ],
+      "Parallel Inheritance Hierarchies": [
+        0,
+        4
+      ],
+      "Refused Bequest": [
+        2,
+        2
+      ]
+    }
+  },
+  "S3": {
+    "n": 76,
+    "status": {
+      "improved": 20,
+      "unverified": 21,
+      "verified": 29,
+      "no_change": 6
+    },
+    "improved": 20,
+    "verified_not_improved": 29,
+    "verified_not_improved_attempts": {
+      "1": 14,
+      "2": 12,
+      "3": 3
+    },
+    "problems_not_improved": {
+      "none: verified, but no target smell resolved": 29,
+      "new smells": 14,
+      "behaviour regression": 7,
+      "code unchanged": 6
+    },
+    "improved_by_smell": {
+      "Long Method": [
+        15,
+        30
+      ],
+      "Data Clumps": [
+        3,
+        25
+      ],
+      "Long Parameter List": [
+        2,
+        22
+      ],
+      "Complex Method": [
+        12,
+        18
+      ],
+      "Large Class": [
+        4,
+        16
+      ],
+      "Feature Envy": [
+        4,
+        8
+      ],
+      "Inappropriate Intimacy": [
+        1,
+        6
+      ],
+      "Speculative Generality": [
+        0,
+        4
+      ],
+      "Parallel Inheritance Hierarchies": [
+        0,
+        4
+      ],
+      "Refused Bequest": [
+        0,
+        2
+      ]
+    }
+  },
+  "A3": {
+    "n": 76,
+    "status": {
+      "improved": 24,
+      "unverified": 17,
+      "verified": 31,
+      "rejected": 3,
+      "no_change": 1
+    },
+    "improved": 24,
+    "verified_not_improved": 31,
+    "verified_not_improved_attempts": {
+      "1": 23,
+      "2": 7,
+      "3": 1
+    },
+    "problems_not_improved": {
+      "none: verified, but no target smell resolved": 31,
+      "new smells": 15,
+      "public names removed": 3,
+      "behaviour regression": 2,
+      "code unchanged": 1
+    },
+    "improved_by_smell": {
+      "Long Method": [
+        19,
+        30
+      ],
+      "Data Clumps": [
+        4,
+        25
+      ],
+      "Long Parameter List": [
+        3,
+        22
+      ],
+      "Complex Method": [
+        13,
+        18
+      ],
+      "Large Class": [
+        4,
+        16
+      ],
+      "Feature Envy": [
+        4,
+        8
+      ],
+      "Inappropriate Intimacy": [
+        1,
+        6
+      ],
+      "Speculative Generality": [
+        0,
+        4
+      ],
+      "Parallel Inheritance Hierarchies": [
+        0,
+        4
+      ],
+      "Refused Bequest": [
+        0,
+        2
+      ]
+    }
+  },
+  "D3": {
+    "n": 76,
+    "status": {
+      "unverified": 23,
+      "improved": 21,
+      "verified": 28,
+      "rejected": 3,
+      "no_change": 1
+    },
+    "improved": 21,
+    "verified_not_improved": 28,
+    "verified_not_improved_attempts": {
+      "1": 19,
+      "2": 7,
+      "3": 2
+    },
+    "problems_not_improved": {
+      "none: verified, but no target smell resolved": 28,
+      "new smells": 18,
+      "behaviour regression": 5,
+      "public names removed": 2,
+      "incompatible signature": 1,
+      "code unchanged": 1
+    },
+    "improved_by_smell": {
+      "Long Method": [
+        17,
+        30
+      ],
+      "Data Clumps": [
+        4,
+        25
+      ],
+      "Long Parameter List": [
+        2,
+        22
+      ],
+      "Complex Method": [
+        11,
+        18
+      ],
+      "Large Class": [
+        4,
+        16
+      ],
+      "Feature Envy": [
+        4,
+        8
+      ],
+      "Inappropriate Intimacy": [
+        0,
+        6
+      ],
+      "Speculative Generality": [
+        0,
+        4
+      ],
+      "Parallel Inheritance Hierarchies": [
+        0,
+        4
+      ],
+      "Refused Bequest": [
+        0,
+        2
+      ]
+    }
+  },
+  "F3": {
+    "n": 76,
+    "status": {
+      "improved": 22,
+      "unverified": 22,
+      "safe": 6,
+      "rejected": 6,
+      "verified": 20
+    },
+    "improved": 22,
+    "verified_not_improved": 20,
+    "verified_not_improved_attempts": {
+      "1": 14,
+      "2": 4,
+      "3": 2
+    },
+    "problems_not_improved": {
+      "none: verified, but no target smell resolved": 20,
+      "new smells": 19,
+      "public names removed": 6,
+      "behaviour regression": 3,
+      "patch review rejected": 3,
+      "code unchanged": 2,
+      "patch review failed": 1
+    },
+    "improved_by_smell": {
+      "Long Method": [
+        17,
+        30
+      ],
+      "Data Clumps": [
+        3,
+        25
+      ],
+      "Long Parameter List": [
+        1,
+        22
+      ],
+      "Complex Method": [
+        11,
+        18
+      ],
+      "Large Class": [
+        4,
+        16
+      ],
+      "Feature Envy": [
+        4,
+        8
+      ],
+      "Inappropriate Intimacy": [
+        0,
+        6
+      ],
+      "Speculative Generality": [
+        0,
+        4
+      ],
+      "Parallel Inheritance Hierarchies": [
+        0,
+        4
+      ],
+      "Refused Bequest": [
+        0,
+        2
+      ]
+    }
+  },
+  "SN": {
+    "n": 76,
+    "status": {
+      "no_change": 18,
+      "improved": 21,
+      "unverified": 17,
+      "verified": 20
+    },
+    "improved": 21,
+    "verified_not_improved": 20,
+    "verified_not_improved_attempts": {
+      "1": 20
+    },
+    "problems_not_improved": {
+      "none: verified, but no target smell resolved": 20,
+      "code unchanged": 18,
+      "new smells": 15,
+      "behaviour regression": 2
+    },
+    "improved_by_smell": {
+      "Long Method": [
+        16,
+        30
+      ],
+      "Data Clumps": [
+        4,
+        25
+      ],
+      "Long Parameter List": [
+        2,
+        22
+      ],
+      "Complex Method": [
+        12,
+        18
+      ],
+      "Large Class": [
+        4,
+        16
+      ],
+      "Feature Envy": [
+        4,
+        8
+      ],
+      "Inappropriate Intimacy": [
+        0,
+        6
+      ],
+      "Speculative Generality": [
+        0,
+        4
+      ],
+      "Parallel Inheritance Hierarchies": [
+        0,
+        4
+      ],
+      "Refused Bequest": [
+        0,
+        2
+      ]
+    }
+  }
+}
