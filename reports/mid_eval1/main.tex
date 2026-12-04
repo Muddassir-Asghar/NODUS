@@ -200,7 +200,7 @@ Nodus is a research-oriented framework for automated repository-level refactorin
 Generative coding assistants speed up development but introduce what the proposal calls an ``AI Quality Tax'': machine-generated technical debt, tight coupling, and architectural degradation \cite{sharma2026}. They lack the structural comprehension needed to refactor enterprise-scale repositories safely. Three limitations drive the project:
 \begin{itemize}
 \item \textbf{Text-based retrieval} captures semantic similarity but not dependencies and data lifecycles across files, which leads to high failure rates in cross-file refactoring \cite{xu2026}.
-\item \textbf{Context compaction and memory bottlenecks} cause agents that process whole repositories to repeatedly forget project rules and architectural boundaries \cite{anthropic2026}.
+\item \textbf{Context compaction and memory bottlenecks} cause agents that process whole repositories to repeatedly forget project rules and architectural boundaries.
 \item \textbf{Multi-agent cost compounding} arises when verbose context histories are passed between agents (token snowballing), which makes autonomous maintenance expensive \cite{chen2026}.
 \end{itemize}
 
@@ -271,7 +271,7 @@ M8: SaaS Dashboard & React/Node.js dashboard and GitHub integration & In Progres
 \item Hardware: a single NVIDIA RTX 5060 Laptop GPU with 8~GB VRAM under WSL2 Ubuntu, shared with a local quantized LLM (about 4.5~GiB).
 \item Labels are produced by static-analysis tools and therefore reflect syntactic and metric-based smells; they are pseudo-ground-truth rather than human annotation.
 \item Only Python repositories are considered.
-\item API-based Architect/Validator personas are assumed to be accessible; budget and provider: Anthropic Claude 3.5 Sonnet / OpenAI GPT-4o for debate personas, with local Qwen2.5-Coder-7B served via Ollama as the zero-cost local programmer.
+\item API-based Architect/Validator personas are assumed to be accessible; budget and provider: OpenAI GPT-4o or a comparable frontier model for debate personas, with local Qwen2.5-Coder-7B served via Ollama as the zero-cost local programmer.
 \end{itemize}
 
 \section{Ethical, Legal and DEI Considerations}
@@ -938,7 +938,7 @@ MAD and TDD & December 2026 & Planned\\
 \textbf{Tool} & \textbf{Use in project} & \textbf{Scope of use}\\
 \midrule
 Gemini 3.8 Flash & Code assistance, script scaffolding, and LaTeX documentation formatting & AI coding pair assistant\\
-Claude Opus 5.5 & Proposal architecture design and GNN mathematical formulation review & Architectural review\\
+General-purpose AI assistant & Proposal architecture design and GNN mathematical formulation review & Architectural review\\
 Qwen2.5-Coder-7B-Instruct (via Ollama) & Local code patch generation within the Nodus pipeline & Pipeline component\\
 \bottomrule
 \end{tabularx}
@@ -1254,8 +1254,6 @@ Repository URL: \url{https://github.com/Muddassir-Asghar/NODUS.git}
 \bibitem{sharma2026} A. Sharma and R. Gupta, ``AI-Generated Smells: An Analysis of Code and Architecture in LLM and Agent-Driven Development,'' in \textit{Proc. IEEE/ACM Int. Conf. Software Engineering}, 2026.
 
 \bibitem{xu2026} Y. Xu, J. Yang, and T.-H. Chen, ``SWE-Refactor: A Repository-Level Benchmark for Real-World LLM-Based Code Refactoring,'' arXiv:2602.03712, 2026.
-
-\bibitem{anthropic2026} Anthropic, ``Claude 4.5, 4.8 and 5 System Cards and Technical Reports,'' Anthropic, 2026.
 
 \bibitem{li2025} Y. Li, Z. Wang, and H. Liu, ``Code Graph Model (CGM): A Graph-Integrated Large Language Model for Repository-Level Software Engineering Tasks,'' in \textit{Advances in Neural Information Processing Systems}, vol. 38, 2025.
 
