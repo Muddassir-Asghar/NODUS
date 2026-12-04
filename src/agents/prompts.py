@@ -8,7 +8,8 @@ the stable parts come first and are byte-identical across roles and attempts of 
   2. task block        target, findings, measured smells, target source, module outline, code rules
                        -> identical in every benchmark condition
   3. graph block       repository level + entity level (only with graph context)
-  4. role part         Architect / PlanCritique / Revise / Programmer / Repair / PatchReview
+  4. role part         Architect / PlanCritique / Revise / Programmer / Repair / PatchReview, and
+                       (agents v2) ArchitectOptions / Diagnosis
 
 The Characterizer has its own prefix (it runs once per target, before any condition).
 
@@ -29,7 +30,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from src.agents.schemas import RefactoringPlan
     from src.api.scoping import RefactorScope
 
-PROMPT_VERSION = "agents-v1"
+PROMPT_VERSION = "agents-v2"
 FENCE = "```"
 
 SYSTEM = (
@@ -152,14 +153,50 @@ def role_programmer(plan: Optional["RefactoringPlan"]) -> str:
               "short bullet points describing the change.")
 
 
-def role_repair(plan: Optional["RefactoringPlan"], last_code: str, problems: Sequence[str], failing_tail: str) -> str:
+def role_repair(plan: Optional["RefactoringPlan"], last_code: str, problems: Sequence[str], failing_tail: str,
+                diagnosis: Optional[str] = None) -> str:
+    """``diagnosis`` (agents v2): the Evaluator's cause / change; without it the text is the v1 text."""
     probs = "\n".join(f"- {p}" for p in problems) or "- (no details)"
     tail = f"\n\nFailing output (tail):\n{FENCE}text\n{failing_tail.strip()[-1200:]}\n{FENCE}" if failing_tail.strip() else ""
+    diag = f"\n\nThe Evaluator's diagnosis:\n{diagnosis.strip()}" if diagnosis and diagnosis.strip() else ""
     return ("=== ROLE: PROGRAMMER (repair) ===\n" + _plan_section(plan)
             + f"Your previous code:\n{FENCE}python\n{last_code.strip(chr(10))}\n{FENCE}\n\n"
-              f"It was rejected by the automatic checks:\n{probs}{tail}\n\n"
+              f"It was rejected by the automatic checks:\n{probs}{tail}{diag}\n\n"
               f"Fix these problems and follow the rules of the task. Output the complete code again as one "
               f"{FENCE}python block, then at most 3 short bullet points.")
+
+
+# ------------------------------------------------------------------------------------------
+# agents v2 (instructions_agents_v2.md §3)
+# ------------------------------------------------------------------------------------------
+NOT_IMPROVED = ("Behaviour, interface and callers were kept, but no measured smell of the target was removed. "
+                "Still measured:")
+
+
+def role_architect_options(k: int) -> str:
+    return ("=== ROLE: ARCHITECT (alternatives) ===\n"
+            f"Propose {k} alternative plans for the refactoring of the target. Each plan must use a DIFFERENT "
+            "strategy (for example: extract method, introduce parameter object, replace conditional with a "
+            "table or polymorphism, move method, split class), and each must remove at least one measured smell "
+            "without introducing another. A new helper with more than 5 parameters is itself a Long Parameter "
+            "List, and a helper taking a recurring parameter group again is another Data Clump: plan helpers "
+            "that take self or one object instead. Return one JSON object with the field plans: a list of "
+            f"{k} objects, each with the fields strategy, target, root_cause, target_smells (smell types from "
+            "the measured smells or the findings that the plan removes), steps (1-8 concrete edits), invariants "
+            "(behaviour and interface that must not change, including the external call sites), new_helpers "
+            "(names) and helper_signatures (one signature per new helper, e.g. \"_build_header(self, realm)\"). "
+            "No code.")
+
+
+def role_diagnosis(plan: Optional["RefactoringPlan"], diff: str, problems: Sequence[str], failing_tail: str) -> str:
+    probs = "\n".join(f"- {p}" for p in problems) or "- (no details)"
+    tail = f"\n\nFailing output (tail):\n{FENCE}text\n{failing_tail.strip()[-1200:]}\n{FENCE}" if failing_tail.strip() else ""
+    return ("=== ROLE: EVALUATOR (diagnosis) ===\n" + _plan_section(plan)
+            + f"Unified diff of the Programmer's attempt:\n{FENCE}diff\n{diff.strip() or '(no change)'}\n{FENCE}\n\n"
+              f"The automatic checks reported:\n{probs}{tail}\n\n"
+              "Explain why the attempt failed, in terms of this code, and state the one concrete change the next "
+              "attempt must make so that every check passes and at least one measured smell is removed. Do not "
+              "write the code. Return one JSON object with the fields: cause, change.")
 
 
 def role_patch_review(plan: Optional["RefactoringPlan"], diff: str, behaviour: str) -> str:

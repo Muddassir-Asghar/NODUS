@@ -138,6 +138,24 @@ def test_per_role_override(monkeypatch):
     assert c.for_role("programmer").model == "nodus-coder"
     ev = c.for_role("evaluator")
     assert ev.model == "judge-model" and ev.base_url == "http://other/v1"
+    assert ev.max_ctx == 32768 and ev.api_key is None
+
+
+def test_per_role_context_and_key(monkeypatch):
+    monkeypatch.setenv("NODUS_LLM_BACKEND", "openai")
+    monkeypatch.setenv("NODUS_LLM_API_KEY", "shared")
+    monkeypatch.setenv("NODUS_LLM_EVALUATOR_BASE_URL", "http://127.0.0.1:8002/v1")
+    monkeypatch.setenv("NODUS_LLM_EVALUATOR_MAX_CTX", "16384")
+    monkeypatch.setenv("NODUS_LLM_EVALUATOR_API_KEY", "second")
+    c = LLMClient()
+    ev, pr = c.for_role("evaluator"), c.for_role("programmer")
+    assert (ev.max_ctx, ev.api_key) == (16384, "second")
+    assert (pr.max_ctx, pr.api_key) == (32768, "shared")
+    same = c.routed({"evaluator": "programmer"})          # M-v2-same: the Evaluator on the Programmer's model
+    assert same.for_role("evaluator") == pr and same.http is c.http and same.cache is c.cache
+    assert c.for_role("evaluator") == ev                  # the original is unchanged
+    run(same.aclose())
+    assert not c.http.is_closed
 
 
 def test_ollama_transport_uses_native_chat():

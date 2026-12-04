@@ -37,8 +37,9 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol, Seq
 from src.agents import prompts
 from src.agents.graph_summary import GraphSummary
 from src.agents.llm_client import Completion, LLMError
-from src.agents.schemas import (AttemptRecord, BehaviourRun, ContextMetrics, DebateRound, LLMUsage, PatchVerdict,
-                                PlanCritique, RefactoringPlan, RefactoringResponse, Verification)
+from src.agents.schemas import (AttemptRecord, BehaviourRun, ContextMetrics, DebateRound, Diagnosis, LLMUsage,
+                                PatchVerdict, PlanCritique, PlanOption, PlanOptions, RefactoringPlan,
+                                RefactoringResponse, Verification)
 from src.api import verification as ver
 from src.api.compression import estimate_tokens
 from src.api.ollama_client import plan_generation
@@ -217,12 +218,35 @@ class RefactoringOrchestrator:
                   debate_rounds: int = 0, patch_review: bool = False, max_attempts: int = 1,
                   behaviour: Optional[Behaviour] = None, seed: int = 0, request_id: Optional[str] = None,
                   exhaustive: bool = False, stop_on_unusable: bool = False,
-                  attempt_seed_offset: int = 0) -> RefactoringResponse:
+                  attempt_seed_offset: int = 0, stop_at: str = "verified", explain_smells: bool = False,
+                  review_mode: str = "veto", plan_candidates: int = 0,
+                  diagnose: bool = False) -> RefactoringResponse:
         """``exhaustive`` runs every deterministic check on every attempt instead of stopping at
         the first failure, and ``stop_on_unusable`` ends the loop at an attempt without usable code
         (truncated, no block, invalid Python): both are the Iteration 1 /refactor-smell semantics.
         ``attempt_seed_offset`` shifts the Programmer seeds to s*100+offset+n (the benchmark's
-        equal-compute control draws sample i with offset 69+i, i.e. seed s*100+70+i)."""
+        equal-compute control draws sample i with offset 69+i, i.e. seed s*100+70+i).
+
+        Agents v2 (instructions_agents_v2.md; the defaults keep the Iteration 2 behaviour):
+          stop_at          "verified" (Iteration 2) or "improved": a verified attempt that removed no
+                           target smell gets a repair round asking for it (S1)
+          explain_smells   new / remaining smells carry the rule that fired and a hint (S2)
+          review_mode      "veto" (Iteration 2: a rejecting review fails the attempt) or "advise":
+                           verified is deterministic only, and a rejection sends the patch back with
+                           the review's concerns (M2)
+          plan_candidates  K > 0: the Architect proposes K plans with different strategies, a
+                           deterministic pre-check drops plans whose helpers would trip a smell
+                           rule, the Programmer writes each surviving plan and repairs go to the
+                           best attempt; replaces plan / debate (M3)
+          diagnose         before each repair the Evaluator explains the failure and names the change
+                           to make (M4)
+        With K plans an attempt budget of max_attempts means K initial writes + (max_attempts - 1)
+        repairs."""
+        if stop_at not in ("verified", "improved"):
+            raise ValueError(f"stop_at must be 'verified' or 'improved', not {stop_at!r}")
+        if review_mode not in ("veto", "advise"):
+            raise ValueError(f"review_mode must be 'veto' or 'advise', not {review_mode!r}")
+        plan_candidates = max(0, min(4, int(plan_candidates)))
         t_start = time.perf_counter()
         rid = request_id or uuid.uuid4().hex
         behaviour = behaviour or NoBehaviour()
@@ -246,10 +270,20 @@ class RefactoringOrchestrator:
         def msgs(role_part: str):
             return prompts.messages(prompts.SYSTEM, task_text, graph_text, role_part)
 
-        # ---- plan + debate
+        # ---- plan + debate, or (v2) alternative plans
         the_plan: Optional[RefactoringPlan] = None
         debate: List[DebateRound] = []
-        if plan:
+        options: List[PlanOption] = []
+        rejected: List[str] = []
+        survivors: List[Tuple[int, PlanOption]] = []
+        if plan_candidates > 0:
+            options = await self._plan_options(msgs(prompts.role_architect_options(plan_candidates)),
+                                               seed * 100 + 50, target_smells, task.findings, planning_usage,
+                                               warnings)
+            survivors, rejected = self._precheck(options)
+            if options and not survivors:
+                warnings.append("every plan failed the deterministic pre-check; writing without a plan")
+        elif plan:
             the_plan = await self._plan(msgs(prompts.role_architect()), "plan", seed * 100 + 50, target_smells,
                                         task.findings, planning_usage, warnings)
             for r in range(1, debate_rounds + 1):
@@ -277,22 +311,49 @@ class RefactoringOrchestrator:
         failure_status: Optional[int] = None
         last: Optional[AttemptRecord] = None
         out_basis = scope.target if scope.mode == "entity" else task.source
-        for n in range(1, max_attempts + 1):
-            kind_n = "initial" if n == 1 else "repair"
-            step = "write" if n == 1 else "repair"
+        # initial writes: one per surviving plan (v2), else one with the (optional) single plan
+        initial: List[Tuple[Optional[int], Optional[RefactoringPlan]]] = (
+            [(i, p) for i, p in survivors] if survivors else [(None, the_plan)])
+        plan_of: Dict[Optional[int], Optional[RefactoringPlan]] = dict(initial)
+        total = len(initial) - 1 + max_attempts
+
+        def done(rec: AttemptRecord) -> bool:
+            v = rec.verification
+            if v is None:
+                return False
+            ok = v.improved if (stop_at == "improved" and target_smells) else v.verified
+            if ok and review_mode == "advise" and v.patch_review is not None and not v.patch_review.approve:
+                ok = False
+            return ok
+
+        for n in range(1, total + 1):
+            is_initial = n <= len(initial)
+            kind_n = "initial" if is_initial else "repair"
+            step = "write" if is_initial else "repair"
             a_seed = seed * 100 + attempt_seed_offset + n
+            # a repair continues the previous attempt; with several plans, the best one so far
+            base = None if is_initial else (self._choose(attempts) if len(initial) > 1 else last)
+            p_idx = initial[n - 1][0] if is_initial else (base.plan_index if base is not None else None)
+            cur_plan = plan_of.get(p_idx, the_plan)
+            diagnosis: Optional[Diagnosis] = None
+            extra_usage: List[LLMUsage] = []
             try:
                 if self.writer is not None:
                     comp = await self.writer(n, last)
                     usage = _usage(comp, "programmer", step)
                 else:
-                    if last is None or last.code is None:
-                        role_part = prompts.role_programmer(the_plan)
+                    if base is None or base.code is None:
+                        role_part = prompts.role_programmer(cur_plan)
                     else:
-                        v = last.verification
-                        tail = (v.behaviour.output_tail if v and v.behaviour else "") or ""
-                        probs = (v.problems if v else []) or ([last.error] if last.error else [])
-                        role_part = prompts.role_repair(the_plan, last.code, probs, tail)
+                        probs, tail = self._repair_problems(base, stop_at, review_mode, explain_smells,
+                                                            target_smells)
+                        if diagnose:
+                            diagnosis, du = await self._diagnose(task, base, cur_plan, probs, tail, msgs,
+                                                                 seed * 100 + 60 + n, warnings)
+                            extra_usage += du
+                        diag_text = (f"Cause: {diagnosis.cause}\nChange: {diagnosis.change}"
+                                     if diagnosis is not None else None)
+                        role_part = prompts.role_repair(cur_plan, base.code, probs, tail, diag_text)
                     m = msgs(role_part)
                     max_tokens, est = self._write_budget(m, out_basis)
                     if est + 256 > self.max_ctx:
@@ -301,20 +362,26 @@ class RefactoringOrchestrator:
                     comp, usage = await self._call(m, role="programmer", step=step, temperature=0.2,
                                                    max_tokens=max_tokens, seed=a_seed)
             except LLMError as e:
-                attempts.append(AttemptRecord(number=n, kind=kind_n, seed=a_seed, usage=[], truncated=False,
-                                              verification=None, error=f"LLM call failed: {e}"))
+                attempts.append(AttemptRecord(number=n, kind=kind_n, seed=a_seed, usage=extra_usage, truncated=False,
+                                              verification=None, error=f"LLM call failed: {e}", plan_index=p_idx,
+                                              diagnosis=diagnosis))
                 failure_status = failure_status or (413 if e.status == 413 else 503)
                 break
             rec = await self._evaluate(task, n, kind_n, a_seed, comp, usage, target, target_smells,
-                                       behaviour, the_plan, patch_review, exhaustive, (task_text, graph_text))
+                                       behaviour, cur_plan, patch_review, exhaustive, (task_text, graph_text),
+                                       explain_smells=explain_smells, review_mode=review_mode)
+            rec.plan_index, rec.diagnosis = p_idx, diagnosis
+            rec.usage = extra_usage + rec.usage
             attempts.append(rec)
             last = rec
-            if rec.verification is not None and rec.verification.verified:
+            if done(rec):
                 break
             if stop_on_unusable and rec.module is None:
                 break
 
         chosen = self._choose(attempts)
+        if options and chosen is not None and chosen.plan_index is not None:
+            the_plan = plan_of.get(chosen.plan_index)
         status = self._status(attempts, chosen)
         if status == "failed" and failure_status is None:
             failure_status = 422
@@ -337,7 +404,7 @@ class RefactoringOrchestrator:
             total_completion_tokens=sum(u.completion_tokens for u in total_usage),
             total_latency_ms=round((time.perf_counter() - t_start) * 1000.0, 1),
             model=self.model, prompt_version=prompts.PROMPT_VERSION, warnings=warnings,
-            failure_status=failure_status)
+            failure_status=failure_status, plans=options, plans_rejected=rejected)
         return resp
 
     # ---------------------------------------------------------------- steps
@@ -371,10 +438,83 @@ class RefactoringOrchestrator:
             warnings.append(f"plan smells not in the findings dropped: {', '.join(dropped)}")
         return p.model_copy(update={"target_smells": kept})
 
+    async def _plan_options(self, m, seed: int, target_smells: Sequence[str], findings: Sequence[str],
+                            usage: List[LLMUsage], warnings: List[str]) -> List[PlanOption]:
+        """The Architect's alternative plans (v2), with target smells filtered like _plan."""
+        try:
+            c, u = await self._call(m, role="architect", step="plan", temperature=0.2,
+                                    max_tokens=PLAN_TOKENS * 3, seed=seed, schema=PlanOptions)
+        except LLMError as e:
+            warnings.append(f"Architect plan options failed: {e}")
+            return []
+        usage.append(u)
+        allowed = {_smell_type(s) for s in target_smells}
+        text = " ".join(findings).lower()
+        out = []
+        for p in c.parsed.plans:
+            kept = [s for s in p.target_smells if _smell_type(s) in allowed or _smell_type(s) in text]
+            out.append(p.model_copy(update={"target_smells": kept}))
+        return out
+
+    @staticmethod
+    def _precheck(options: Sequence[PlanOption]) -> Tuple[List[Tuple[int, PlanOption]], List[str]]:
+        """Deterministic plan pre-check (v2): drop a plan whose planned helpers would trip the Long
+        Parameter List rule, a plan that repeats an earlier plan's strategy, and a plan that names no
+        smell it removes."""
+        survivors: List[Tuple[int, PlanOption]] = []
+        rejected: List[str] = []
+        seen = set()
+        for i, p in enumerate(options):
+            why = ver.helper_signature_problems(p.helper_signatures)
+            strat = " ".join(p.strategy.lower().split())
+            if strat in seen:
+                why.append(f"repeats the strategy '{p.strategy}'")
+            if not p.target_smells:
+                why.append("names no measured smell it removes")
+            if why:
+                rejected.append(f"plan {i + 1} ({p.strategy}): " + "; ".join(why))
+            else:
+                survivors.append((i, p))
+                seen.add(strat)
+        return survivors, rejected
+
+    @staticmethod
+    def _repair_problems(base: AttemptRecord, stop_at: str, review_mode: str, explain: bool,
+                         target_smells: Sequence[str]) -> Tuple[List[str], str]:
+        """(problems, failing output tail) the repair prompt shows for ``base``."""
+        v = base.verification
+        tail = (v.behaviour.output_tail if v and v.behaviour else "") or ""
+        probs = list((v.problems if v else []) or ([base.error] if base.error else []))
+        if v is not None and v.verified and not v.improved and stop_at == "improved" and target_smells:
+            still = list(v.smells_remaining) or list(target_smells)
+            if explain and base.module:
+                still = ver.explain_smells(base.module, still)
+            probs.append(prompts.NOT_IMPROVED + " " + "; ".join(still))
+        if review_mode == "advise" and v is not None and v.patch_review is not None and not v.patch_review.approve:
+            probs.append("patch review concerns: " + "; ".join(v.patch_review.concerns[:5] or ["(none given)"]))
+        return probs, tail
+
+    async def _diagnose(self, task: TaskInput, base: AttemptRecord, plan: Optional[RefactoringPlan],
+                        probs: Sequence[str], tail: str, msgs, seed: int,
+                        warnings: List[str]) -> Tuple[Optional[Diagnosis], List[LLMUsage]]:
+        scope = task.scope
+        before = scope.target if scope.mode == "entity" else task.source
+        after = base.code if scope.mode == "entity" else (base.module or base.code or "")
+        diff = prompts.target_diff(before, after or "", scope.name)
+        try:
+            c, u = await self._call(msgs(prompts.role_diagnosis(plan, diff, probs, tail)), role="evaluator",
+                                    step="diagnose", temperature=0.0, max_tokens=CRITIQUE_TOKENS, seed=seed,
+                                    schema=Diagnosis)
+        except LLMError as e:
+            warnings.append(f"diagnosis failed: {e}")
+            return None, []
+        return c.parsed, [u]
+
     async def _evaluate(self, task: TaskInput, n: int, kind: str, seed: int, comp: Completion, usage: LLMUsage,
                         target: Optional[str], target_smells: Sequence[str], behaviour: Behaviour,
                         plan: Optional[RefactoringPlan], patch_review: bool, exhaustive: bool,
-                        prefix: Tuple[str, str]) -> AttemptRecord:
+                        prefix: Tuple[str, str], explain_smells: bool = False,
+                        review_mode: str = "veto") -> AttemptRecord:
         rec = AttemptRecord(number=n, kind=kind, seed=seed, usage=[usage], truncated=comp.truncated,
                             verification=None, raw_answer=comp.text)
         if comp.truncated:
@@ -414,7 +554,8 @@ class RefactoringOrchestrator:
             v["safe"] = bool(v["syntax_ok"] and v["changed"] and v["interface_preserved"] and not v["target_missing"]
                              and not v["external_breaks"]
                              and v["behaviour_status"] in ("tests_pass", "characterized_pass"))
-            review_ok = v["patch_review"] is None or v["patch_review"].approve
+            # advise (v2): the review never decides verified; a rejection sends the patch back instead
+            review_ok = review_mode == "advise" or v["patch_review"] is None or v["patch_review"].approve
             v["verified"] = bool(v["safe"] and not v["smells_introduced"] and review_ok
                                  and not any(p.startswith("patch review") for p in problems))
             v["improved"] = bool(v["verified"] and v["target_smells_resolved"])
@@ -456,7 +597,8 @@ class RefactoringOrchestrator:
             sd["resolved"], sd["remaining"], sd["introduced"]
         v["target_smells_resolved"] = [s for s in sd["resolved"] if s in set(target_smells)]
         if sd["introduced"]:
-            problems.append("new smells: " + ", ".join(sd["introduced"]))
+            problems.append("new smells: " + ("; ".join(ver.explain_smells(module, sd["introduced"])) if explain_smells
+                                              else ", ".join(sd["introduced"])))
             if stop:
                 return finish()
         # 4. behaviour
@@ -485,10 +627,13 @@ class RefactoringOrchestrator:
                     schema=PatchVerdict)
                 rec.usage.append(u)
                 v["patch_review"] = c.parsed
-                if not c.parsed.approve:
+                if not c.parsed.approve and review_mode == "veto":
                     problems.append("patch review rejected: " + "; ".join(c.parsed.concerns[:5]))
             except LLMError as e:
-                problems.append(f"patch review failed ({e})")
+                if review_mode == "veto":
+                    problems.append(f"patch review failed ({e})")
+                else:
+                    rec.notes.append(f"patch review failed ({e})")
         return finish()
 
     @staticmethod
@@ -498,7 +643,12 @@ class RefactoringOrchestrator:
             return None
         improved = [a for a in with_code if a.verification.improved]
         if improved:
-            return improved[0]
+            # several improved attempts only happen with v2 options (plans, advisory review): prefer one
+            # the review approved, then the most target smells removed, then the earliest
+            def ikey(a: AttemptRecord):
+                pr = a.verification.patch_review
+                return (pr is None or pr.approve, len(a.verification.target_smells_resolved), -a.number)
+            return max(improved, key=ikey)
 
         def key(a: AttemptRecord):
             v = a.verification

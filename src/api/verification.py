@@ -28,7 +28,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from src.data_prep import design_rules
 
@@ -137,6 +137,96 @@ def metric_smells(code: str) -> Set[Tuple[str, str]]:
         q = ".".join(x for x in (f.class_name, f.method_name) if x)
         out.add((f.smell_type, q))
     return out
+
+
+def _entities(tree: ast.AST) -> Dict[str, ast.AST]:
+    """Qualified name -> definition, with the same naming as metric_smells."""
+    out: Dict[str, ast.AST] = {}
+
+    def visit(node, prefix: str):
+        for n in ast.iter_child_nodes(node):
+            if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                out.setdefault(prefix + n.name, n)
+                visit(n, prefix + n.name + ".")
+            else:
+                visit(n, prefix)
+    visit(tree, "")
+    return out
+
+
+_SMELL_HINTS = {
+    "Long Parameter List": "a helper should take the object itself (self) or one small parameter object, not "
+                           "its fields one by one",
+    "Data Clumps": "the same parameter group recurs; a helper that takes the group again is one more "
+                   "occurrence - pass the object that holds them instead",
+    "Feature Envy": "the method mostly reads another object's attributes (ATFD = foreign attributes, LAA = "
+                    "share of own attributes); keep that logic with the object or pass the computed values",
+    "Long Method": "split the body into helpers with few parameters",
+    "Complex Method": "replace branch chains by tables, early returns or helpers",
+    "Large Class": "move a cohesive group of methods and the state they use into a collaborator",
+}
+
+
+def explain_smells(code: str, items: Sequence[str]) -> List[str]:
+    """For each "Type @ entity" (as metric_smells reports it on ``code``): the item plus the measured
+    value against its threshold and a short hint, e.g.
+    "Long Parameter List @ _build (7 parameters: a, b, c, d, e, f, g; limit 5) - <hint>".
+    Deterministic; an item that cannot be explained is returned unchanged."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return list(items)
+    ents = _entities(tree)
+    design = {}
+    for f in design_rules.detect({"m.py": tree}):
+        q = ".".join(x for x in (f.class_name, f.method_name) if x)
+        design[(f.smell_type, q)] = f.description.split(": ", 1)[-1]
+    out = []
+    for item in items:
+        if " @ " not in item:
+            out.append(item)
+            continue
+        kind, ent = (x.strip() for x in item.split(" @ ", 1))
+        node, detail = ents.get(ent), None
+        if (kind, ent) in design:
+            detail = design[(kind, ent)]
+        elif node is not None:
+            loc = (node.end_lineno or node.lineno) - node.lineno + 1
+            if kind == "Long Method":
+                detail = f"{loc} lines; limit {LONG_METHOD_LOC}"
+            elif kind == "Complex Method" and not isinstance(node, ast.ClassDef):
+                detail = f"cyclomatic complexity {_cyclomatic(node)}; limit {COMPLEX_METHOD_CC}"
+            elif kind == "Long Parameter List" and not isinstance(node, ast.ClassDef):
+                ps = [a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+                      if a.arg not in ("self", "cls")]
+                detail = f"{len(ps)} parameters: {', '.join(ps)}; limit {LONG_PARAMETER_LIST}"
+            elif kind == "Large Class" and isinstance(node, ast.ClassDef):
+                meths = sum(isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef)) for c in node.body)
+                detail = (f"{loc} lines, {meths} methods; limits {LARGE_CLASS_LOC} lines, "
+                          f"{LARGE_CLASS_METHODS} methods")
+        hint = _SMELL_HINTS.get(kind)
+        text = item + (f" ({detail})" if detail else "") + (f" - {hint}" if hint else "")
+        out.append(text)
+    return out
+
+
+def helper_signature_problems(signatures: Sequence[str]) -> List[str]:
+    """Planned helper signatures ("name(a, b, c)" or "def name(self, a): ...") that would themselves
+    trip the Long Parameter List rule. Unparsable signatures are skipped (not guessed)."""
+    probs = []
+    for sig in signatures:
+        s = sig.strip().rstrip(":").strip()
+        s = s[4:].strip() if s.startswith("def ") else s
+        s = s.split("->", 1)[0].strip()
+        try:
+            fn = ast.parse(f"def {s}:\n    pass\n").body[0]
+        except SyntaxError:
+            continue
+        ps = [a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs if a.arg not in ("self", "cls")]
+        if len(ps) > LONG_PARAMETER_LIST:
+            probs.append(f"planned helper {fn.name} has {len(ps)} parameters ({', '.join(ps)}); the Long Parameter "
+                         f"List limit is {LONG_PARAMETER_LIST}")
+    return probs
 
 
 def _in_target(entity: str, target: Optional[str]) -> bool:

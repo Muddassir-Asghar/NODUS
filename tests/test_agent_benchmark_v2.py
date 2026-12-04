@@ -1,0 +1,111 @@
+"""Agents v2 design of the benchmark (instructions_agents_v2.md §5): conditions, jobs, the primary
+test without correction, set-restricted comparisons, SN-v2's N, the decision rule and refusing to
+mix designs. No model and no Docker needed."""
+
+import json
+
+import pytest
+
+from src.evaluation import agent_benchmark as AB
+from src.evaluation import agent_report as AR
+from tests.test_agent_benchmark import _rec, _resp
+
+
+def _records(n_cases=30):
+    """M-v2 improved on every case, S-v2 on none; the others in between. Half entity, half repository."""
+    recs = []
+    for i in range(n_cases):
+        s = "entity" if i % 2 else "repository"
+        cid = f"c{i}"
+        recs += [_rec(cid, "M-v2", 0, _resp([4]), s), _rec(cid, "S-v2", 0, _resp([1, 3]), s),
+                 _rec(cid, "M-v2-same", 0, _resp([4] if i % 3 else [3]), s),
+                 _rec(cid, "M-v2-K1", 0, _resp([3]), s), _rec(cid, "M-v2-nodiag", 0, _resp([4]), s),
+                 _rec(cid, "SN-v2", 0, _resp([3]), s)]
+    return recs
+
+
+def test_v2_conditions_share_the_fixes_and_differ_only_where_planned():
+    c = AB.CONDITIONS_V2
+    for name, p in c.items():
+        assert p["stop_at"] == "improved" and p["explain_smells"] and p["graph_context"], name
+    assert c["S-v2"]["patch_review"] is False and "plan_candidates" not in c["S-v2"]
+    m = c["M-v2"]
+    assert (m["plan_candidates"], m["review_mode"], m["diagnose"], m["patch_review"]) == (3, "advise", True, True)
+    assert {k: v for k, v in c["M-v2-same"].items() if k != "routes"} == m
+    assert c["M-v2-same"]["routes"] == {"evaluator": "programmer"}
+    assert {k: v for k, v in c["M-v2-K1"].items() if k != "plan_candidates"} == \
+        {k: v for k, v in m.items() if k != "plan_candidates"}
+    assert c["M-v2-nodiag"]["diagnose"] is False
+
+
+def test_v2_jobs():
+    cases = [{"id": "a"}, {"id": "b"}]
+    j1 = AB.phase_jobs(cases, 1, ["S-v2", "M-v2"], [0], "v2")
+    assert j1 == [("a", "M-v2", 0), ("a", "S-v2", 0), ("b", "M-v2", 0), ("b", "S-v2", 0)]
+    assert AB.phase_jobs(cases, 2, ["S-v2", "SN-v2"], [0], "v2") == [("a", "SN-v2", 0), ("b", "SN-v2", 0)]
+    assert {c for _, c, _ in AB.phase_jobs(cases, 3, [], [], "v2")} == {"S-v2", "M-v2"}
+    # v1 unchanged
+    assert AB.phase_jobs(cases, 2, ["SN"], [0]) == [("a", "SN", 0), ("b", "SN", 0)]
+
+
+def test_primary_is_not_corrected_and_set_comparisons_are_in_the_pooled_family():
+    s = AR.summarize(_records(), {"design": "v2"})
+    assert s["design"] == "v2"
+    comps = {c["id"]: c for c in s["pooled"]["comparisons"]}
+    assert sorted(comps) == [1, 2, 3, 4, 5, 6, 7]
+    assert comps[1]["p_holm"] == comps[1]["p"] and comps[1]["n"] == 30
+    assert comps[6]["n"] == 15 and comps[7]["n"] == 15            # entity / repository only
+    assert comps[6]["p_holm"] >= comps[6]["p"]
+    # by set: the set-restricted comparisons are not repeated, and nothing is primary
+    for block in s["by_set"].values():
+        ids = [c["id"] for c in block["comparisons"]]
+        assert 6 not in ids and 7 not in ids
+    assert "S-v2 x1" in s["pooled"]["conditions"]
+    md = AR.render_md(s)
+    assert "# Agents v2 benchmark" in md and "S-v2 x1 (attempt 1 of S-v2)" in md
+    assert "Decision rule for the `/refactor-smell` default (agents v2" in md
+
+
+def test_v2_decision_rule():
+    s = AR.summarize(_records(), {"design": "v2"})
+    d = s["decision"]
+    assert d["criterion_1_primary"] is True and d["criterion_2_beats_equal_compute"] is True
+    assert d["criterion_3_design_not_lower"] is None and d["verdict"] == "pending"
+    review = {"means": {"M-v2": {"design_improvement": 0.4}, "S-v2": {"design_improvement": 0.1}},
+              "wilcoxon": {"M-v2 vs S-v2": {"design_improvement": {"n": 30, "p": 0.01}}}}
+    d2 = AR.decision_v2(s, review)
+    assert d2["criterion_3_design_not_lower"] is True and d2["verdict"] == "switch the default to agents"
+    # the single agent better on the primary -> keep single
+    flipped = [dict(r, condition={"M-v2": "S-v2", "S-v2": "M-v2"}.get(r["condition"], r["condition"]),
+                    key=r["key"].replace("M-v2|", "X|").replace("S-v2|", "M-v2|").replace("X|", "S-v2|"))
+               for r in _records()]
+    d3 = AR.summarize(flipped, {"design": "v2"})["decision"]
+    assert d3["criterion_1_primary"] is False and d3["verdict"].startswith("keep single")
+
+
+def test_sn_v2_n_from_m_v2_tokens():
+    recs = [_rec(f"c{i}", "M-v2", 0, _resp([1, 1, 4], tokens=(300, 100))) for i in range(3)]
+    recs += [_rec(f"c{i}", "S-v2", 0, _resp([1, 4], tokens=(100, 50))) for i in range(3)]
+    # M-v2: 3 x 400 = 1200 tokens; S-v2 attempt 1: 150 -> N = 8
+    assert AR.choose_sn_n(recs, design=AR.V2) == 8
+    assert AR.choose_sn_n(recs) is None                         # v1 looks for F3 / S3
+
+
+def test_v1_report_is_unchanged_by_the_design_refactor():
+    recs = [_rec("c1", "S3", 0, _resp([4])), _rec("c1", "F3", 0, _resp([3]))]
+    s = AR.summarize(recs, {})
+    assert s["design"] == "v1" and [c["id"] for c in s["pooled"]["comparisons"]] == [5, 6]
+    assert "# Agent ablation benchmark" in AR.render_md(s) and "S1 (attempt 1 of S3)" in AR.render_md(s)
+
+
+def test_refuses_to_mix_designs_or_role_models(tmp_path):
+    paths = AB.Paths(tmp_path / "b.json")
+    base = {"argv": [], "git_commit": "x", "created": "t", "prompt_version": "agents-v2", "prompts_hash": "p",
+            "model": "m"}
+    AB.check_manifest(paths, dict(base, design="v2", role_models={"evaluator": "judge"}))
+    with pytest.raises(SystemExit, match="design"):
+        AB.check_manifest(paths, dict(base))
+    with pytest.raises(SystemExit, match="role_models"):
+        AB.check_manifest(paths, dict(base, design="v2", role_models={"evaluator": "qwen"}))
+    m = AB.check_manifest(paths, dict(base, design="v2", role_models={"evaluator": "judge"}))
+    assert json.loads(paths.manifest.read_text())["design"] == "v2" and m["resumed"]

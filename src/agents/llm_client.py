@@ -25,6 +25,7 @@ endpoints run unchanged on either backend.
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import logging
@@ -125,12 +126,16 @@ def _env_endpoint(role: Optional[str] = None) -> Endpoint:
         base = os.environ.get("NODUS_OLLAMA_URL", DEFAULT_OLLAMA_URL)
         model = os.environ.get("NODUS_LLM_MODEL", DEFAULT_OLLAMA_MODEL)
         max_ctx = int(os.environ.get("NODUS_LLM_MAX_CTX", "16384"))
+    api_key = os.environ.get("NODUS_LLM_API_KEY") or None
     if role:
+        # a role can have its own server (agents v2: the Evaluator on a second model / port), with its
+        # own context length and key; anything not set falls back to the shared value
         r = role.upper()
         base = os.environ.get(f"NODUS_LLM_{r}_BASE_URL", base)
         model = os.environ.get(f"NODUS_LLM_{r}_MODEL", model)
-    return Endpoint(backend=backend, base_url=base.rstrip("/"), model=model,
-                    api_key=os.environ.get("NODUS_LLM_API_KEY") or None, max_ctx=max_ctx)
+        max_ctx = int(os.environ.get(f"NODUS_LLM_{r}_MAX_CTX", str(max_ctx)))
+        api_key = os.environ.get(f"NODUS_LLM_{r}_API_KEY") or api_key
+    return Endpoint(backend=backend, base_url=base.rstrip("/"), model=model, api_key=api_key, max_ctx=max_ctx)
 
 
 # ------------------------------------------------------------------------------------------
@@ -204,6 +209,16 @@ class LLMClient:
         if role and role in self.role_endpoints:
             return self.role_endpoints[role]
         return self.endpoint
+
+    def routed(self, routes: Dict[str, str]) -> "LLMClient":
+        """A view of this client in which role ``r`` uses the endpoint of role ``routes[r]``
+        (e.g. {"evaluator": "programmer"}: the Evaluator on the Programmer's model). It shares the
+        HTTP pool and the cache and must not be closed separately."""
+        _ = self.http                    # create the pool first, so the view shares it
+        view = copy.copy(self)
+        view.role_endpoints = {**self.role_endpoints, **{r: self.for_role(t) for r, t in routes.items()}}
+        view._own_http = False
+        return view
 
     # -- requests ---------------------------------------------------------------------------
     @staticmethod

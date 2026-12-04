@@ -21,7 +21,7 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 Role = Literal["architect", "programmer", "evaluator", "characterizer"]
-Step = Literal["plan", "critique", "revise", "write", "repair", "patch_review", "characterize"]
+Step = Literal["plan", "critique", "revise", "write", "repair", "patch_review", "characterize", "diagnose"]
 BehaviourVerdict = Literal["pass", "regression", "inconclusive", "error"]
 BehaviourStatus = Literal["tests_pass", "characterized_pass", "not_checked", "regression", "inconclusive"]
 Status = Literal["improved", "verified", "safe", "unverified", "rejected", "no_change", "truncated", "failed"]
@@ -42,6 +42,24 @@ class RefactoringPlan(_LLMModel):
     steps: List[str] = Field(..., min_length=1, max_length=8, description="1-8 concrete edits")
     invariants: List[str] = Field(..., description="behaviour and interface that must not change")
     new_helpers: List[str] = Field(default_factory=list)
+
+
+class PlanOption(RefactoringPlan):
+    """One of the Architect's alternative plans (agents v2): a distinct strategy, and the planned helpers'
+    signatures so that a plan whose helpers would trip a smell rule is caught before any code exists."""
+    strategy: str = Field(..., description='e.g. "extract method", "introduce parameter object", "move method"')
+    helper_signatures: List[str] = Field(default_factory=list,
+                                         description='e.g. "_build_header(self, realm)"; one per new helper')
+
+
+class PlanOptions(_LLMModel):
+    plans: List[PlanOption] = Field(..., min_length=1, max_length=4)
+
+
+class Diagnosis(_LLMModel):
+    """Evaluator output on a failed attempt (agents v2)."""
+    cause: str = Field(..., description="why the attempt failed, in terms of the code")
+    change: str = Field(..., description="the concrete change the next attempt must make")
 
 
 class PlanCritique(_LLMModel):
@@ -144,6 +162,8 @@ class AttemptRecord(BaseModel):
     explanation: Optional[str] = None
     raw_answer: Optional[str] = None
     notes: List[str] = Field(default_factory=list)
+    plan_index: Optional[int] = None        # agents v2: which of the Architect's plans (0-based)
+    diagnosis: Optional[Diagnosis] = None   # agents v2: the Evaluator's diagnosis this repair received
 
 
 class ContextMetrics(BaseModel):
@@ -176,4 +196,6 @@ class RefactoringResponse(BaseModel):
     prompt_version: str
     warnings: List[str] = Field(default_factory=list)
     planning_usage: List[LLMUsage] = Field(default_factory=list)   # characterize, plan, critique, revise
+    plans: List[PlanOption] = Field(default_factory=list)           # agents v2: every plan proposed
+    plans_rejected: List[str] = Field(default_factory=list)         # agents v2: deterministic plan pre-check
     failure_status: Optional[int] = None    # HTTP status when no attempt produced code (413 / 422 / 503)
