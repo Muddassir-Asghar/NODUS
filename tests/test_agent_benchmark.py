@@ -51,7 +51,8 @@ def _resp(levels, status=None, tokens=(100, 50), planning=()):
 def _rec(case_id, cond, seed, resp, set_name="R", manifest=None):
     m = manifest or {"case_sha256": "h", "prompt_version": "agents-v1", "prompts_hash": "p", "model": "m"}
     return {"key": AB.job_key(case_id, cond, seed), "case_id": case_id, "set": set_name, "condition": cond,
-            "seed": seed, **{k: m[k] for k in AB.MANIFEST_KEYS}, "derived": AR.derive(resp), "response": resp}
+            "seed": seed, **{k: m[k] for k in AB.MANIFEST_KEYS}, "case_sha256": m.get("case_sha256", "h"),
+            "derived": AR.derive(resp), "response": resp}
 
 
 # ------------------------------------------------------------------------------------------
@@ -85,6 +86,8 @@ def test_mcnemar_holm_tost():
     assert not S.tost_paired([True] * 100, [False] * 100)["equivalent"]
     # a small, noisy difference over few cases is not "equivalent"
     assert not S.tost_paired([True, False, True, False], [False, True, True, True])["equivalent"]
+    # identical outcomes on 8 cases are too few to claim equivalence (the SE must not collapse to 0)
+    assert not S.tost_paired([True] * 4 + [False] * 4, [True] * 4 + [False] * 4)["equivalent"]
 
 
 def test_bootstrap_ci_on_fixed_table():
@@ -112,6 +115,29 @@ def test_comparisons_and_wording():
     assert AR.render_csv(s).splitlines()[0].startswith("set,condition,n,improved")
 
 
+def test_decision_rule_and_secondary_metrics():
+    recs = []
+    for i in range(30):
+        recs.append(_rec(f"c{i}", "F3", 0, _resp([4] if i < 20 else [1])))
+        recs.append(_rec(f"c{i}", "S3", 0, _resp([4] if i < 5 else [1])))
+    buckets = {f"c{i}": ("<60" if i % 2 else ">200") for i in range(30)}
+    s = AR.summarize(recs, {"model": "m"}, buckets=buckets)
+    d = s["decision"]
+    assert d["criterion_1_f3_beats_s3"] and d["criterion_3_ok"] and d["criterion_3_latency_ratio"] == 1.0
+    assert d["criterion_2_design_not_lower"] is None and d["verdict"] == "pending"     # no human review yet
+    review = {"means": {"F3": {"design_improvement": 0.4}, "S3": {"design_improvement": 1.2}},
+              "wilcoxon": {"F3 vs S3": {"design_improvement": {"n": 30, "p": 0.01}}}}
+    d = AR.summarize(recs, {"model": "m"}, buckets=buckets, review=review)["decision"]
+    assert d["criterion_2_design_not_lower"] is False and d["verdict"].startswith("keep single")
+    review["wilcoxon"]["F3 vs S3"]["design_improvement"]["p"] = 0.4                  # lower, but not significant
+    d = AR.summarize(recs, {"model": "m"}, buckets=buckets, review=review)["decision"]
+    assert d["criterion_2_design_not_lower"] and d["verdict"] == "switch the default to agents"
+    t = s["pooled"]["conditions"]["F3"]
+    assert set(t["median_tokens_by_bucket"]) == {"<60", ">200"} and "verified_first_attempt" in t
+    md = AR.render_md(s)
+    assert "Decision rule for the `/refactor-smell` default" in md and "Verified on attempt 1" in md
+
+
 def test_sn_n_from_f3_and_s1_tokens():
     recs = [_rec(f"c{i}", "F3", 0, _resp([1], tokens=(t, 0))) for i, t in enumerate((1000, 2000, 3000))]
     recs += [_rec(f"c{i}", "S3", 0, _resp([1, 1], tokens=(t, 0))) for i, t in enumerate((400, 500, 600))]
@@ -125,29 +151,35 @@ def test_sn_n_from_f3_and_s1_tokens():
 def test_resume_skips_recorded_runs_and_tolerates_a_partial_line(tmp_path):
     paths = AB.Paths(tmp_path / "bench.json")
     manifest = {"case_sha256": "h", "prompt_version": "agents-v1", "prompts_hash": "p", "model": "m"}
-    rec = _rec("c1", "S3", 0, _resp([4]))
+    case = {"id": "c1", "set": "R"}
+    rec = _rec("c1", "S3", 0, _resp([4]), manifest={**manifest, "case_sha256": AC.case_hash(case)})
     paths.records.write_text(json.dumps(rec) + "\n" + '{"key": "c1|F3|0", "trunc', encoding="utf-8")
     assert [r["key"] for r in AB.load_records(paths, manifest)] == ["c1|S3|0"]
-    runner = AB.Runner(None, None, [{"id": "c1", "set": "R"}], paths, manifest)
+    runner = AB.Runner(None, None, [case], paths, manifest)
     assert asyncio.run(runner.run_job("c1", "S3", 0)) is None       # already done: nothing runs
     jobs = AB.phase_jobs([{"id": "c1"}, {"id": "c2"}], 1, ["S3", "F3", "B3"], [0])
     assert jobs[:3] == [("c1", "F3", 0), ("c1", "S3", 0), ("c1", "B3", 0)]   # case by case, F3 first
     assert [j for j in jobs if AB.job_key(*j) not in runner.done][0] == ("c1", "F3", 0)
 
 
-def test_refuses_mixed_case_file_prompts_or_model(tmp_path):
+def test_refuses_mixed_cases_prompts_or_model(tmp_path):
     paths = AB.Paths(tmp_path / "bench.json")
     base = {"argv": [], "git_commit": "g", "created": "now", "case_sha256": "h", "prompt_version": "agents-v1",
             "prompts_hash": "p", "model": "m"}
     AB.check_manifest(paths, dict(base))
     AB.check_manifest(paths, dict(base))                               # same run: resumes
-    for k, v in (("case_sha256", "other"), ("prompts_hash", "q"), ("model", "other-model")):
+    AB.check_manifest(paths, {**base, "case_file_sha256": "a rebuilt case file"})   # cases are checked per record
+    for k, v in (("prompts_hash", "q"), ("model", "other-model")):
         with pytest.raises(SystemExit):
             AB.check_manifest(paths, {**base, k: v})
     paths.records.write_text(json.dumps(_rec("c1", "S3", 0, _resp([4]), manifest={**base, "model": "x"})) + "\n",
                              encoding="utf-8")
     with pytest.raises(SystemExit):
         AB.load_records(paths, base)
+    paths.records.write_text(json.dumps(_rec("c1", "S3", 0, _resp([4]), manifest=base)) + "\n", encoding="utf-8")
+    assert len(AB.load_records(paths, base, {"c1": "h", "c2": "x"})) == 1      # unchanged case: kept
+    with pytest.raises(SystemExit):
+        AB.load_records(paths, base, {"c1": "changed"})                       # the case changed: refused
 
 
 def test_frozen_case_file_hash_is_verified(tmp_path):
@@ -167,6 +199,23 @@ def test_stratified_order_is_fixed_and_balanced():
     o1, o2 = AC.stratified_order(cands, 0), AC.stratified_order(list(reversed(cands)), 0)
     assert [c["file"] for c in o1] == [c["file"] for c in o2]
     assert {c["size_bucket"] for c in o1[:3]} == {"<60", "60-200", ">200"}
+
+
+def test_frozen_roots_are_hashed_once(tmp_path):
+    from src.sandbox import docker_runner as dr
+    live, pinned = tmp_path / "live", tmp_path / "pinned"
+    for d in (live, pinned):
+        d.mkdir()
+        (d / "m.py").write_text("x = 1\n", encoding="utf-8")
+    dr.freeze_root(pinned)
+    h_live, h_pinned = dr.content_hash(live), dr.content_hash(pinned)
+    assert h_live == h_pinned
+    import os
+    for d in (live, pinned):
+        (d / "m.py").write_text("x = 22\n", encoding="utf-8")
+        os.utime(d / "m.py", ns=(1, 1))
+    assert dr.content_hash(live) != h_live          # a normal (dashboard) project is re-checked
+    assert dr.content_hash(pinned) == h_pinned      # a frozen checkout is not re-walked
 
 
 def test_cache_hit_returns_the_identical_completion(tmp_path):
@@ -190,3 +239,29 @@ def test_cache_hit_returns_the_identical_completion(tmp_path):
     other = asyncio.run(client().complete(msgs, role="programmer", temperature=0.2, max_tokens=50, seed=2))
     assert calls["n"] == 2 and again.text == first.text == "answer 1" and again.cache_hit and not first.cache_hit
     assert other.text == "answer 2"                         # a different seed is a different request
+
+
+def test_extending_set_c_keeps_existing_cases_and_their_hashes(tmp_path, monkeypatch):
+    import argparse
+    from src.evaluation import build_agent_cases as BC
+    old = [{"id": "r1", "set": "R", "file": "a.py", "target": "f"},
+           {"id": "c1", "set": "C", "file": "b.py", "target": "g"}]
+    out = tmp_path / "cases.json"
+    AC.write_cases(out, old, {"sets": ["R", "C"], "r_oracle": "extended"})
+    before = {c["id"]: AC.case_hash(c) for c in old}
+    seen = {}
+
+    async def fake_build(sets, r_oracle, use_llm, concurrency=4, existing=None):
+        seen["existing"] = existing
+        return [{"id": "c1", "set": "C", "file": "b.py", "target": "g"},       # a duplicate is not re-added
+                {"id": "c2", "set": "C", "file": "d.py", "target": "h", "split": "train"}], \
+            {"C": {"candidates": 5, "drawn": 5, "dropped": {}, "kept": 1, "by_bucket": {}}}
+
+    monkeypatch.setattr(BC, "build", fake_build)
+    monkeypatch.setattr(BC, "PROJECT_ROOT", tmp_path)
+    assert BC.extend_main(argparse.Namespace(out="cases.json", extend="C", r_oracle="extended", concurrency=2)) == 0
+    cases, _ = AC.load_cases(out)                                              # hash re-verified
+    assert [c["id"] for c in cases] == ["r1", "c1", "c2"] and seen["existing"] == old
+    assert {c["id"]: AC.case_hash(c) for c in cases[:2]} == before
+    meta = json.loads(AC.meta_path(out).read_text(encoding="utf-8"))
+    assert meta["extensions"][0]["added"] == 1 and meta["extensions"][0]["previous_cases"] == 2

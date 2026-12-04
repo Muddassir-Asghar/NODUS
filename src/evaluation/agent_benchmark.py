@@ -72,7 +72,9 @@ SAMPLING = {"programmer": {"temperature": 0.2}, "architect": {"temperature": 0.2
             "evaluator": {"temperature": 0.0}, "characterizer": {"temperature": 0.0},
             "max_attempts": MAX_ATTEMPTS, "seeds": "attempt n: s*100+n; plan: s*100+50; debate r: s*100+50+r; "
                                                    "SN sample i: s*100+70+i"}
-MANIFEST_KEYS = ("case_sha256", "prompt_version", "prompts_hash", "model")
+# a run is tied to one prompt set and model; each record is tied to its exact case (case_sha256 of
+# the case's JSON), so rebuilding the case file with more sets keeps the records of unchanged cases
+MANIFEST_KEYS = ("prompt_version", "prompts_hash", "model")
 
 
 # ------------------------------------------------------------------------------------------
@@ -126,8 +128,8 @@ def check_manifest(paths: Paths, manifest: Dict[str, Any]) -> Dict[str, Any]:
         if diff:
             raise SystemExit(f"{paths.records} was made with a different {', '.join(diff)}: "
                              f"{json.dumps(diff)}. Use a new --out for a new run.")
-        merged = {**old, "resumed": old.get("resumed", []) + [{"argv": manifest["argv"], "git_commit": manifest["git_commit"],
-                                                                "at": manifest["created"]}]}
+        resumed = {"argv": manifest["argv"], "git_commit": manifest["git_commit"], "at": manifest["created"]}
+        merged = {**old, "resumed": old.get("resumed", []) + [resumed]}
         for k in ("sn_n", "vllm_version"):
             merged[k] = merged.get(k) or manifest.get(k)
         manifest = merged
@@ -136,9 +138,11 @@ def check_manifest(paths: Paths, manifest: Dict[str, Any]) -> Dict[str, Any]:
     return manifest
 
 
-def load_records(paths: Paths, manifest: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-    """The records so far (the last line may be a partial write after a crash: it is ignored);
-    records that do not match the manifest are refused."""
+def load_records(paths: Paths, manifest: Optional[Dict[str, Any]] = None,
+                 case_hashes: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    """The records so far (the last line may be a partial write after a crash: it is ignored).
+    Records made with another prompt set or model are refused, and so are records of a case whose
+    content differs from the current case file's (``case_hashes``: case id -> case_hash)."""
     if not paths.records.exists():
         return []
     out = []
@@ -156,8 +160,16 @@ def load_records(paths: Paths, manifest: Optional[Dict[str, Any]] = None) -> Lis
             bad = [k for k in MANIFEST_KEYS if r.get(k) != manifest.get(k)]
             if bad:
                 raise SystemExit(f"record {r.get('key')} differs from the manifest in {', '.join(bad)}; refusing to mix runs")
+        if case_hashes is not None and r.get("case_id") in case_hashes \
+                and r.get("case_sha256") != case_hashes[r["case_id"]]:
+            raise SystemExit(f"record {r.get('key')} was made with a different version of case {r['case_id']}; "
+                             "refusing to mix runs (use a new --out)")
         out.append(r)
     return out
+
+
+def case_hashes(cases: Sequence[Dict[str, Any]]) -> Dict[str, str]:
+    return {c["id"]: AC.case_hash(c) for c in cases}
 
 
 def job_key(case_id: str, condition: str, seed: int) -> str:
@@ -176,7 +188,10 @@ class Runner:
     def __init__(self, api, llm, cases: List[Dict[str, Any]], paths: Paths, manifest: Dict[str, Any]):
         self.api, self.llm, self.paths, self.manifest = api, llm, paths, manifest
         self.cases = {c["id"]: c for c in cases}
-        self.done = {r["key"] for r in load_records(paths, manifest)}
+        self.done = {r["key"] for r in load_records(paths, manifest, case_hashes(cases))}
+        from src.sandbox import docker_runner as dr
+        for root in sorted({c["project_root"] for c in cases if c.get("project_root")}):
+            dr.freeze_root(AC.PROJECT_ROOT / root)      # the cases' checkouts are pinned: hash them once
         self._tasks: Dict[str, Any] = {}
         self._sources: Dict[str, Dict[str, str]] = {}
         self._analysis_lock = asyncio.Lock()
@@ -237,7 +252,7 @@ class Runner:
             response = await self._one(case, task, condition, seed, rid)
             derived = AR.derive(response)
         rec = {"key": key, "case_id": case_id, "set": case["set"], "condition": condition, "seed": seed,
-               **{k: self.manifest[k] for k in MANIFEST_KEYS}, "notes": notes,
+               **{k: self.manifest[k] for k in MANIFEST_KEYS}, "case_sha256": AC.case_hash(case), "notes": notes,
                "seconds": round(time.time() - t0, 1), "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
                "derived": derived, "response": response, **extra}
         async with self._write_lock:
@@ -306,8 +321,14 @@ def phase_jobs(cases: List[Dict[str, Any]], phase: int, conditions: Sequence[str
 # ------------------------------------------------------------------------------------------
 def write_reports(paths: Paths) -> Dict[str, Any]:
     manifest = json.loads(paths.manifest.read_text(encoding="utf-8")) if paths.manifest.exists() else {}
-    records = load_records(paths, manifest or None)
-    summary = AR.summarize(records, manifest)
+    hashes, buckets = None, None
+    if manifest.get("case_file") and (PROJECT_ROOT / manifest["case_file"]).exists():
+        cases = AC.load_cases(PROJECT_ROOT / manifest["case_file"])[0]
+        hashes, buckets = case_hashes(cases), {c["id"]: c.get("size_bucket") for c in cases}
+    records = load_records(paths, manifest or None, hashes)
+    review_path = PROJECT_ROOT / "reports" / "review" / "review_results.json"
+    review = json.loads(review_path.read_text(encoding="utf-8")) if review_path.exists() else None
+    summary = AR.summarize(records, manifest, buckets=buckets, review=review)
     paths.summary.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     paths.md.write_text(AR.render_md(summary), encoding="utf-8")
     paths.csv.write_text(AR.render_csv(summary), encoding="utf-8")
@@ -343,7 +364,7 @@ async def main_async(a, paths: Paths) -> int:
     try:
         await preflight(llm)
         manifest = {"argv": sys.argv[1:], "git_commit": git_commit(), "created": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "case_file": a.cases, "case_sha256": digest, "cases": len(cases),
+                    "case_file": a.cases, "case_file_sha256": digest, "cases": len(cases),
                     "prompt_version": prompts.PROMPT_VERSION, "prompts_hash": prompts_hash(),
                     "model": llm.endpoint.model, "backend": llm.endpoint.backend, "max_ctx": llm.endpoint.max_ctx,
                     "vllm_version": await vllm_version(llm), "sampling": SAMPLING,
@@ -352,12 +373,15 @@ async def main_async(a, paths: Paths) -> int:
                     "note": "vLLM batching can make outputs slightly non-deterministic; prefix-cache counters "
                             "are snapshotted per case block (conditions of a case run interleaved)"}
         manifest = check_manifest(paths, manifest)
+        if 3 in phases:      # record the subset phase 3 actually uses (the case list may have grown since)
+            manifest["repeat_subset"], manifest["cases"] = repeat_subset(cases), len(cases)
+            paths.manifest.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         with AC.api_state() as api:
             runner = Runner(api, llm, cases, paths, manifest)
             for phase in phases:
                 if phase == 2 and "SN" in conditions:
                     if not manifest.get("sn_n"):
-                        n = a.sn_n or AR.choose_sn_n(load_records(paths, manifest))
+                        n = a.sn_n or AR.choose_sn_n(load_records(paths, manifest, case_hashes(cases)))
                         if n is None:
                             print("SN needs F3 and S3 records at seed 0 first (phase 1).", file=sys.stderr)
                             continue

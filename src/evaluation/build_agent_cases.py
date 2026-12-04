@@ -19,9 +19,18 @@ order stratified by size bucket; ineligible ones are skipped and counted by reas
 at R = all eligible, C = 60, E = 30. Sets C and E need the LLM (the Characterizer) and Docker; R
 needs Docker only.
 
+Extension (--extend C): the django test split and BeautifulSoup4 give too few eligible set-C
+targets (17 of 283 candidates), so set C can be topped up to its limit from django's train and
+validation files. The existing cases are kept byte for byte (their per-case hashes, and so the
+benchmark records made with them, stay valid); the new candidates come from the extension pool
+only, in the same fixed-seed stratified order, and the funnel is recorded separately under
+"extensions" in the meta file. This benchmark does not evaluate the GNN (targets are fixed per
+case), so using files the GNN was trained on affects only which targets are drawn.
+
 Usage:
     python src/evaluation/build_agent_cases.py --sets R
     python src/evaluation/build_agent_cases.py --sets R,C,E --overwrite      # with the model server up
+    python src/evaluation/build_agent_cases.py --extend C                    # top set C up to its limit
 """
 
 from __future__ import annotations
@@ -81,13 +90,27 @@ def candidates_r() -> List[Dict[str, Any]]:
     return out
 
 
-def candidates_c(api) -> List[Dict[str, Any]]:
-    """Flagged top-level definitions (GNN findings) of django test-split files and BeautifulSoup4."""
+def _c_files(pool: str) -> List[tuple]:
+    """(repo, source_file, split) of a set-C pool: "base" = django test split + BeautifulSoup4,
+    "extension" = django train and validation files."""
     manifest = json.loads((PROJECT_ROOT / "data" / "labeled" / "manifest.json").read_text(encoding="utf-8"))
-    files = sorted({(g["repo"], g["source_file"]) for g in manifest["graphs"]
-                    if (g["repo"] == "django" and g["split"] == "test") or g["repo"] == "BeautifulSoup4"})
+    if pool == "base":
+        keep = lambda g: (g["repo"] == "django" and g["split"] == "test") or g["repo"] == "BeautifulSoup4"  # noqa: E731
+    elif pool == "extension":
+        keep = lambda g: g["repo"] == "django" and g["split"] in ("train", "val")  # noqa: E731
+    else:
+        raise ValueError(pool)
+    return sorted({(g["repo"], g["source_file"], g["split"]) for g in manifest["graphs"] if keep(g)})
+
+
+def candidates_c(api, pool: str = "base") -> List[Dict[str, Any]]:
+    """Flagged top-level definitions (GNN findings) of the pool's files (see _c_files)."""
     out = []
-    for repo, source_file in files:
+    seen = set()
+    for repo, source_file, split in _c_files(pool):
+        if (repo, source_file) in seen:
+            continue
+        seen.add((repo, source_file))
         root = f"data/raw/{repo}"
         rel = source_file.split("/", 1)[1]
         path = PROJECT_ROOT / root / rel
@@ -102,7 +125,8 @@ def candidates_c(api) -> List[Dict[str, Any]]:
         flagged = {f["line"] for f in an.findings if f.get("kind") != "module"}
         for name, a, b in tops:
             if any(a <= ln <= b for ln in flagged):
-                out.append(_cand("C", repo, root, rel, name, a, b))
+                extra = {"split": split} if pool != "base" else {}
+                out.append(_cand("C", repo, root, rel, name, a, b, **extra))
     return out
 
 
@@ -143,15 +167,16 @@ def oracle_strength(name: str) -> Dict[tuple, bool]:
     return {(r["module"], r["target"]): bool(r["detects"]) for r in rows if r["oracle"] == name}
 
 
-async def check_candidate(api, c: Dict[str, Any], *, llm, r_oracle: str, strength: Dict[tuple, bool]
-                          ) -> tuple[Optional[Dict[str, Any]], str]:
-    """(case, "") when eligible, else (None, reason)."""
+async def check_candidate(api, c: Dict[str, Any], *, llm, r_oracle: str, strength: Dict[tuple, bool],
+                          lock: Optional[asyncio.Lock] = None) -> tuple[Optional[Dict[str, Any]], str]:
+    """(case, "") when eligible, else (None, reason). ``lock`` serialises the GNN analysis."""
     from src.sandbox import characterize as ch
     from src.sandbox import docker_runner as dr
     root = PROJECT_ROOT / c["project_root"]
     try:
-        code, scope, findings, _ctx, smells = await asyncio.to_thread(AC.analyse_target, api, root, c["file"],
-                                                                      c["target"])
+        async with (lock or asyncio.Lock()):
+            code, scope, findings, _ctx, smells = await asyncio.to_thread(AC.analyse_target, api, root, c["file"],
+                                                                          c["target"])
     except Exception as e:  # noqa: BLE001
         return None, f"analysis failed: {type(e).__name__}"
     if not smells:
@@ -188,31 +213,57 @@ async def check_candidate(api, c: Dict[str, Any], *, llm, r_oracle: str, strengt
 
 
 # ------------------------------------------------------------------------------------------
-async def build(sets: List[str], r_oracle: str, use_llm: bool) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+async def build(sets: List[str], r_oracle: str, use_llm: bool, concurrency: int = 4,
+                existing: Optional[List[Dict[str, Any]]] = None
+                ) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Select the cases of ``sets``. With ``existing`` (extension mode) only set C is topped up, from
+    the extension pool, until set C reaches its limit; the existing cases are not re-checked."""
     from src.agents.llm_client import LLMClient, ResponseCache
+    lock = asyncio.Lock()
     funnel: Dict[str, Any] = {}
     cases: List[Dict[str, Any]] = []
     llm = LLMClient(cache=ResponseCache(PROJECT_ROOT / "data" / "eval" / "llm_cache.sqlite")) if use_llm else None
     strength = oracle_strength(r_oracle)
+    have = {(c["file"], c["target"]) for c in existing or []}
     try:
         with AC.api_state() as api:
             for s in sets:
-                cands = {"R": candidates_r, "E": candidates_e}[s]() if s != "C" else candidates_c(api)
+                if existing is not None:
+                    cands = [c for c in candidates_c(api, "extension") if (c["file"], c["target"]) not in have]
+                    limit = LIMITS[s] - sum(1 for c in existing if c["set"] == s)
+                else:
+                    cands = {"R": candidates_r, "E": candidates_e}[s]() if s != "C" else candidates_c(api)
+                    limit = LIMITS[s]
+                from src.sandbox import docker_runner as dr
+                for root in sorted({c["project_root"] for c in cands}):
+                    dr.freeze_root(PROJECT_ROOT / root)          # pinned checkouts: hash once
                 order = AC.stratified_order(cands, SELECTION_SEED)
-                limit = LIMITS[s]
                 drawn, reasons, kept = 0, Counter(), []
-                for c in order:
-                    if limit is not None and len(kept) >= limit:
+                # candidates are checked `concurrency` at a time but consumed in the fixed order, so
+                # the selection (and the funnel) is the same as one at a time; results past the
+                # limit are discarded and not counted
+                done = False
+                for i in range(0, len(order), max(1, concurrency)):
+                    window = order[i:i + max(1, concurrency)]
+                    results = await asyncio.gather(*(check_candidate(api, c, llm=llm, r_oracle=r_oracle,
+                                                                     strength=strength, lock=lock) for c in window))
+                    for c, (case, why) in zip(window, results):
+                        if limit is not None and len(kept) >= limit:
+                            done = True
+                            break
+                        drawn += 1
+                        if case is None:
+                            reasons[why] += 1
+                            print(json.dumps({"set": s, "file": c["file"], "target": c["target"], "dropped": why}),
+                                  flush=True)
+                        else:
+                            kept.append(case)
+                            print(json.dumps({"set": s, "file": c["file"], "target": c["target"], "kept": True,
+                                              "bucket": c["size_bucket"]}), flush=True)
+                    if done or (limit is not None and len(kept) >= limit):
                         break
-                    drawn += 1
-                    case, why = await check_candidate(api, c, llm=llm, r_oracle=r_oracle, strength=strength)
-                    if case is None:
-                        reasons[why] += 1
-                        print(json.dumps({"set": s, "file": c["file"], "target": c["target"], "dropped": why}), flush=True)
-                    else:
-                        kept.append(case)
-                        print(json.dumps({"set": s, "file": c["file"], "target": c["target"], "kept": True,
-                                          "bucket": c["size_bucket"]}), flush=True)
+                if limit is not None and limit <= 0:
+                    drawn = 0
                 funnel[s] = {"candidates": len(cands), "drawn": drawn, "dropped": dict(reasons), "kept": len(kept),
                              "by_bucket": dict(Counter(k["size_bucket"] for k in kept))}
                 cases += kept
@@ -235,7 +286,12 @@ def main() -> int:
     ap.add_argument("--r-oracle", default="extended", choices=("core", "extended"))
     ap.add_argument("--out", default=str(AC.CASES_PATH.relative_to(PROJECT_ROOT)))
     ap.add_argument("--overwrite", action="store_true")
+    ap.add_argument("--concurrency", type=int, default=4, help="candidates checked at a time (same selection)")
+    ap.add_argument("--extend", choices=("C",), help="top this set up to its limit from the extension pool, "
+                                                     "keeping the existing cases unchanged")
     a = ap.parse_args()
+    if a.extend:
+        return extend_main(a)
     sets = [s.strip().upper() for s in a.sets.split(",") if s.strip()]
     if any(s not in LIMITS for s in sets):
         ap.error("sets are R, C, E")
@@ -244,12 +300,35 @@ def main() -> int:
         print(f"{out} exists; the cases are frozen. Pass --overwrite to rebuild deliberately.", file=sys.stderr)
         return 1
     t0 = time.time()
-    cases, funnel = asyncio.run(build(sets, a.r_oracle, use_llm=any(s in ("C", "E") for s in sets)))
+    cases, funnel = asyncio.run(build(sets, a.r_oracle, use_llm=any(s in ("C", "E") for s in sets),
+                                      concurrency=a.concurrency))
     meta = {"built": time.strftime("%Y-%m-%d %H:%M:%S"), "sets": sets, "selection_seed": SELECTION_SEED,
             "limits": {s: LIMITS[s] for s in sets}, "r_oracle": a.r_oracle, "funnel": funnel,
             "estimate": estimate(cases), "seconds": round(time.time() - t0, 1), "argv": sys.argv[1:]}
     digest = AC.write_cases(out, cases, meta, overwrite=a.overwrite)
     print(json.dumps({"cases": len(cases), "sha256": digest, "funnel": funnel, "estimate": meta["estimate"]}, indent=2))
+    return 0
+
+
+def extend_main(a) -> int:
+    """--extend C: append new set-C cases to the existing case file (existing cases unchanged)."""
+    out = PROJECT_ROOT / a.out
+    existing, old_digest = AC.load_cases(out)
+    meta = json.loads(AC.meta_path(out).read_text(encoding="utf-8"))
+    t0 = time.time()
+    new, funnel = asyncio.run(build([a.extend], meta.get("r_oracle", a.r_oracle), use_llm=True,
+                                    concurrency=a.concurrency, existing=existing))
+    ids = {c["id"] for c in existing}
+    new = [c for c in new if c["id"] not in ids]
+    cases = existing + new
+    meta = {**meta, "extensions": meta.get("extensions", []) + [{
+        "built": time.strftime("%Y-%m-%d %H:%M:%S"), "set": a.extend, "pool": "django train + val files",
+        "previous_sha256": old_digest, "previous_cases": len(existing), "added": len(new),
+        "funnel": funnel[a.extend], "seconds": round(time.time() - t0, 1), "argv": sys.argv[1:]}]}
+    meta.pop("sha256", None)
+    meta["estimate"] = estimate(cases)
+    digest = AC.write_cases(out, cases, meta, overwrite=True)
+    print(json.dumps({"cases": len(cases), "added": len(new), "sha256": digest, "funnel": funnel}, indent=2))
     return 0
 
 

@@ -63,16 +63,16 @@ def holm(pvalues: Dict[str, float]) -> Dict[str, float]:
 def tost_paired(a: Sequence[bool], b: Sequence[bool], margin: float = TOST_MARGIN) -> Dict[str, float]:
     """Two one-sided tests that the paired difference p_a - p_b lies within (-margin, +margin).
 
-    Uses the paired-difference standard error se = sqrt((n10 + n01 - (n10 - n01)^2 / n)) / n; with
-    no discordant pairs the difference is exactly 0 and equivalence holds (p = 0)."""
+    Bonett-Price adjusted Wald statistic: 0.5 is added to each cell of the paired 2x2 table (n + 2
+    pairs), so the standard error never collapses to 0. Without the adjustment, a handful of cases
+    with no discordant pair would "prove" equivalence; with it, 8 such cases do not, ~100 do."""
     n = len(a)
+    if n == 0:
+        return {"diff": 0.0, "p_lower": 1.0, "p_upper": 1.0, "p": 1.0, "equivalent": False}
     _, n10, n01, _ = _pairs(a, b)
-    d = (n10 - n01) / n if n else 0.0
-    var = (n10 + n01 - (n10 - n01) ** 2 / n) / n ** 2 if n else 0.0
-    se = math.sqrt(max(var, 0.0))
-    if se == 0.0:
-        p = 0.0 if abs(d) < margin else 1.0
-        return {"diff": d, "p_lower": p, "p_upper": p, "p": p, "equivalent": p < ALPHA}
+    a10, a01, m = n10 + 0.5, n01 + 0.5, n + 2
+    d = (a10 - a01) / m
+    se = math.sqrt(max((a10 + a01 - (a10 - a01) ** 2 / m) / m ** 2, 0.0))
     p_lower = 1.0 - _st.norm.cdf((d + margin) / se)       # H0: d <= -margin
     p_upper = _st.norm.cdf((d - margin) / se)             # H0: d >= +margin
     p = float(max(p_lower, p_upper))

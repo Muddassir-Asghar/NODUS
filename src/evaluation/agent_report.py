@@ -168,14 +168,16 @@ def choose_sn_n(records: Iterable[Dict[str, Any]], seed: int = 0, cap: int = 20)
 # ------------------------------------------------------------------------------------------
 # aggregation
 # ------------------------------------------------------------------------------------------
-def _rows(records: Iterable[Dict[str, Any]], seed: int = 0) -> Dict[str, Dict[str, Dict[str, Any]]]:
-    """{condition (incl. x1 variants): {case_id: derived}} at one seed."""
+def _rows(records: Iterable[Dict[str, Any]], seed: int = 0,
+          buckets: Optional[Dict[str, str]] = None) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """{condition (incl. x1 variants): {case_id: derived}} at one seed (``buckets``: case id -> size bucket)."""
     out: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
     for r in records:
         if r.get("seed") != seed:
             continue
         d = dict(r["derived"])
         d["set"] = r.get("set")
+        d["size_bucket"] = (buckets or {}).get(r["case_id"]) or r.get("size_bucket")
         out[r["condition"]][r["case_id"]] = d
         if r["condition"] in X1:
             x = dict(d)
@@ -183,6 +185,15 @@ def _rows(records: Iterable[Dict[str, Any]], seed: int = 0) -> Dict[str, Dict[st
                      total_tokens=d["x1_tokens"])
             out[X1[r["condition"]]][r["case_id"]] = x
     return out
+
+
+BUCKETS = ("<60", "60-200", ">200")
+
+
+def _mean_dict(ds: List[Dict[str, float]]) -> Dict[str, float]:
+    """Per-key mean over cases (a key missing from a case counts as 0)."""
+    keys = sorted({k for d in ds for k in d})
+    return {k: round(sum(d.get(k, 0) for d in ds) / len(ds), 1) for k in keys} if ds else {}
 
 
 def _median(xs: List[float]) -> Optional[float]:
@@ -209,6 +220,11 @@ def condition_table(rows: Dict[str, Dict[str, Dict[str, Any]]], set_name: Option
         t.update(
             behaviour={s: sum(d["behaviour_status"] == s for d in ds) for s in sorted({d["behaviour_status"] for d in ds})},
             improved_first_attempt=round(sum(d.get("improved_attempt") == 1 for d in ds) / n, 3),
+            verified_first_attempt=round(sum(bool(d.get("verified_x1")) for d in ds) / n, 3),
+            mean_tokens_by_role=_mean_dict([d.get("tokens_by_role") or {} for d in ds]),
+            mean_tokens_by_step=_mean_dict([d.get("tokens_by_step") or {} for d in ds]),
+            median_tokens_by_bucket={b: _median([d["total_tokens"] for d in ds if d.get("size_bucket") == b])
+                                     for b in BUCKETS if any(d.get("size_bucket") == b for d in ds)},
             mean_attempts=round(sum(d["attempts"] for d in ds) / n, 2),
             median_loc_ratio=_median([d["loc_ratio"] for d in ds]),
             mean_helpers_added=round(sum(d["helpers_added"] for d in ds) / n, 2),
@@ -225,6 +241,9 @@ def condition_table(rows: Dict[str, Dict[str, Dict[str, Any]]], set_name: Option
             median_total_s=_median([(d["total_ms"] or 0) / 1000 for d in ds]),
             median_llm_s=_median([d["llm_ms"] / 1000 for d in ds]),
             median_sandbox_s=_median([d["sandbox_ms"] / 1000 for d in ds]),
+            # LLM + sandbox time of the run's own steps: a cached completion keeps the latency it was
+            # measured with, so this is not shortened when a condition reuses another's identical call
+            median_compute_s=_median([(d["llm_ms"] + d["sandbox_ms"]) / 1000 for d in ds]),
             mean_repo_level_tokens=round(sum(d["repo_level_tokens"] for d in ds) / n, 1),
             mean_entity_level_tokens=round(sum(d["entity_level_tokens"] for d in ds) / n, 1),
             debate_rounds=round(sum(d["debate_rounds"] for d in ds) / n, 2),
@@ -262,8 +281,52 @@ def run_to_run(records: Iterable[Dict[str, Any]], conditions: Sequence[str] = ("
     return out
 
 
-def summarize(records: List[Dict[str, Any]], manifest: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    rows = _rows(records, seed=0)
+LATENCY_CAP = 2.5          # §5.6 criterion 3: median latency of F3 at most 2.5x that of S3
+ALPHA = 0.05
+
+
+def decision(summary: Dict[str, Any], review: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """The §5.6 rule for the /refactor-smell default, from the pooled seed-0 results (and the human
+    review, when its results exist). Switch single -> agents only if all three criteria hold."""
+    comps = {c["id"]: c for c in summary["pooled"]["comparisons"]}
+    conds = summary["pooled"]["conditions"]
+    c6, c7 = comps.get(6), comps.get(7)
+    crit1 = None if c6 is None else bool(c6["p_holm"] < ALPHA and c6["diff"] > 0)
+    s3, f3 = (conds.get("S3") or {}).get("median_compute_s"), (conds.get("F3") or {}).get("median_compute_s")
+    ratio = round(f3 / s3, 2) if s3 and f3 is not None else None
+    crit3 = None if ratio is None else ratio <= LATENCY_CAP
+    crit2, review_note = None, "pending: the human review has not been analysed yet"
+    if review:
+        t = ((review.get("wilcoxon") or {}).get("F3 vs S3") or {}).get("design_improvement") or {}
+        m = review.get("means") or {}
+        mf, ms = (m.get("F3") or {}).get("design_improvement"), (m.get("S3") or {}).get("design_improvement")
+        if t.get("n") and mf is not None and ms is not None:
+            against = t.get("p") is not None and t["p"] < ALPHA and mf < ms
+            crit2 = not against
+            review_note = f"F3 {mf:+} vs S3 {ms:+} design improvement, Wilcoxon p = {t.get('p')} (n = {t['n']})"
+    crits = [crit1, crit2, crit3]
+    if any(c is False for c in crits):
+        verdict = "keep single as the default (agents stays available)"
+    elif all(c is True for c in crits):
+        verdict = "switch the default to agents"
+    else:
+        verdict = "pending"
+    agents_claim = None if c7 is None else bool(c7["p_holm"] < ALPHA and c7["diff"] > 0)
+    return {"criterion_1_f3_beats_s3": crit1,
+            "criterion_1_detail": None if c6 is None else
+            f"F3 {c6['rate_a']:.3f} vs S3 {c6['rate_b']:.3f}, diff {c6['diff']:+.3f}, Holm p = {c6['p_holm']:.3g}",
+            "criterion_2_design_not_lower": crit2, "criterion_2_detail": review_note,
+            "criterion_3_latency_ratio": ratio, "criterion_3_ok": crit3,
+            "verdict": verdict,
+            "thesis_may_say_agents_help": agents_claim,
+            "thesis_wording": (None if agents_claim is None else
+                               "the agents help (F3 beats the equal-compute control SN)" if agents_claim else
+                               "not shown that the agents beat the same compute spent on independent samples")}
+
+
+def summarize(records: List[Dict[str, Any]], manifest: Optional[Dict[str, Any]] = None,
+              buckets: Optional[Dict[str, str]] = None, review: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    rows = _rows(records, seed=0, buckets=buckets)
     sets = sorted({r.get("set") for r in records if r.get("set")})
     out = {"manifest": manifest or {}, "records": len(records),
            "cases": len({r["case_id"] for r in records}),
@@ -271,6 +334,7 @@ def summarize(records: List[Dict[str, Any]], manifest: Optional[Dict[str, Any]] 
            "by_set": {s: {"conditions": condition_table(rows, s), "comparisons": comparisons(rows, s)} for s in sets},
            "run_to_run": run_to_run(records),
            "sn_n": (manifest or {}).get("sn_n")}
+    out["decision"] = decision(out, review)
     return out
 
 
@@ -283,7 +347,7 @@ def _pct(x: Optional[float]) -> str:
 
 def _cond_md(table: Dict[str, Dict[str, Any]]) -> List[str]:
     L = ["| Condition | n | Improved | Verified | Safe | Improved on attempt 1 | Fully resolved | Introduced smells "
-         "| Median tokens | Prefix-cache hit | Median s (LLM / sandbox) |",
+         "| Median tokens | Prefix-cache hit | Median s: LLM + sandbox (LLM / sandbox) |",
          "|---|---|---|---|---|---|---|---|---|---|---|"]
     for cond, t in table.items():
         if cond in X1.values():
@@ -293,7 +357,7 @@ def _cond_md(table: Dict[str, Dict[str, Any]]) -> List[str]:
         L.append(f"| {cond} | {t['n']} | {_pct(t['improved'])} | {_pct(t['verified'])} | {_pct(t['safe'])} | "
                  f"{_pct(t['improved_first_attempt'])} | {_pct(t['fully_resolved'])} | {_pct(t['any_introduced'])} | "
                  f"{t['median_total_tokens']} | {_pct(t['prefix_cache_hit_rate'])} | "
-                 f"{t['median_total_s']} ({t['median_llm_s']} / {t['median_sandbox_s']}) |")
+                 f"{t['median_compute_s']} ({t['median_llm_s']} / {t['median_sandbox_s']}) |")
     return L
 
 
@@ -309,12 +373,46 @@ def _comp_md(comps: List[Dict[str, Any]]) -> List[str]:
     return L
 
 
+def _agent_md(table: Dict[str, Dict[str, Any]]) -> List[str]:
+    """Secondary metrics of §5.4: attempts, behaviour, size, callers, agent steps and cost breakdown."""
+    L = ["| Condition | Verified on attempt 1 | Mean attempts | Behaviour statuses | Median LOC after/before "
+         "| Helpers added | External callers (resolved / breaks caught) | Debate rounds | Plan changed by critique "
+         "| Approved in round 1 | Review rejects passing patch | Mean tokens by role | Median tokens by size |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for cond, t in table.items():
+        if cond in X1.values():
+            continue
+        beh = ", ".join(f"{k} {v}" for k, v in t["behaviour"].items())
+        roles = ", ".join(f"{k} {v:.0f}" for k, v in t["mean_tokens_by_role"].items())
+        sizes = ", ".join(f"{k}: {v}" for k, v in t["median_tokens_by_bucket"].items()) or "-"
+        L.append(f"| {cond} | {_pct(t['verified_first_attempt'])} | {t['mean_attempts']} | {beh} | "
+                 f"{t['median_loc_ratio']} | {t['mean_helpers_added']} | {t['external_callers']} "
+                 f"({t['external_resolved']} / {t['external_breaks_caught']}) | {t['debate_rounds']} | "
+                 f"{_pct(t['plan_changed_by_critique'])} | {_pct(t['approved_round1'])} | "
+                 f"{_pct(t['review_rejection_rate'])} | {roles} | {sizes} |")
+    return L
+
+
+def _decision_md(d: Dict[str, Any]) -> List[str]:
+    def yn(v):
+        return "pending" if v is None else ("yes" if v else "no")
+    return ["## Decision rule for the `/refactor-smell` default (§5.6)", "",
+            "| Criterion | Holds | Detail |", "|---|---|---|",
+            f"| 1. F3 beats S3 after Holm correction | {yn(d['criterion_1_f3_beats_s3'])} | {d['criterion_1_detail'] or '-'} |",
+            f"| 2. F3's human design-improvement rating not lower than S3's | {yn(d['criterion_2_design_not_lower'])} | "
+            f"{d['criterion_2_detail']} |",
+            f"| 3. Median latency of F3 at most {LATENCY_CAP}x S3 | {yn(d['criterion_3_ok'])} | "
+            f"ratio {d['criterion_3_latency_ratio']} (median LLM + sandbox time per run, measured with the run's "
+            "concurrency; wall time is not used because a cached call returns at once) |", "",
+            f"**Verdict: {d['verdict']}.** Comparison 7: {d['thesis_wording'] or 'pending'}.", ""]
+
+
 def render_md(summary: Dict[str, Any]) -> str:
     m = summary.get("manifest") or {}
     L = ["# Agent ablation benchmark", "",
          f"Generated from `reports/agent_benchmark.json` by `src/evaluation/agent_report.py`. Model `{m.get('model', '?')}` "
          f"(vLLM {m.get('vllm_version', '?')}), prompts `{m.get('prompt_version', '?')}` "
-         f"(hash {str(m.get('prompts_hash', '?'))[:12]}), cases sha256 {str(m.get('case_sha256', '?'))[:12]}, "
+         f"(hash {str(m.get('prompts_hash', '?'))[:12]}), cases sha256 {str(m.get('case_file_sha256') or m.get('case_sha256', '?'))[:12]}, "
          f"git {str(m.get('git_commit', '?'))[:10]}. {summary['records']} runs over {summary['cases']} cases; "
          f"every condition has max_attempts = 3 and its x1 variant is read from attempt 1. "
          f"SN draws N = {summary.get('sn_n') or '?'} independent S1 samples. vLLM batching can make outputs "
@@ -326,8 +424,13 @@ def render_md(summary: Dict[str, Any]) -> str:
     L += _comp_md(summary["pooled"]["comparisons"])
     L += ["", "A non-significant result is reported as *not detected*, never as *no effect*; *equivalent* needs the "
           "TOST test within ±5 points.", ""]
+    if summary.get("decision"):
+        L += _decision_md(summary["decision"])
+    L += ["### Attempts, behaviour, size, callers, agent steps and cost (all sets)", ""]
+    L += _agent_md(summary["pooled"]["conditions"]) + [""]
     for s, block in summary["by_set"].items():
         L += [f"## Set {s}", ""] + _cond_md(block["conditions"]) + [""] + _comp_md(block["comparisons"]) + [""]
+        L += _agent_md(block["conditions"]) + [""]
     rr = summary.get("run_to_run") or {}
     if rr:
         L += ["## Run-to-run variation (seeds 0, 1, 2)", "", "| Condition | Cases | Improved outcome flipped |",
@@ -340,9 +443,9 @@ def render_md(summary: Dict[str, Any]) -> str:
 def render_csv(summary: Dict[str, Any]) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
-    keys = ["n", "improved", "verified", "safe", "improved_first_attempt", "fully_resolved", "partly_resolved",
+    keys = ["n", "improved", "verified", "safe", "improved_first_attempt", "verified_first_attempt", "fully_resolved", "partly_resolved",
             "any_introduced", "interface_preserved", "median_loc_ratio", "mean_helpers_added", "median_total_tokens",
-            "median_prompt_tokens", "median_completion_tokens", "prefix_cache_hit_rate", "median_total_s",
+            "median_prompt_tokens", "median_completion_tokens", "prefix_cache_hit_rate", "median_compute_s", "median_total_s",
             "median_llm_s", "median_sandbox_s", "debate_rounds", "plan_changed_by_critique", "approved_round1",
             "review_rejection_rate", "external_callers", "external_resolved", "external_breaks_caught"]
     w.writerow(["set", "condition", *keys])

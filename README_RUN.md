@@ -476,6 +476,7 @@ its local-server tests occasionally fail, which is why a failing patched run is 
 # 1. freeze the cases (set R needs Docker only; sets C and E need the model for characterization)
 venv/bin/python src/evaluation/build_agent_cases.py --sets R
 venv/bin/python src/evaluation/build_agent_cases.py --sets R,C,E --overwrite        # pod up
+venv/bin/python src/evaluation/build_agent_cases.py --extend C --concurrency 12      # top set C up to 60
 # 2. run (pod up, tunnel open); resumable: rerun the same command after an interruption
 venv/bin/python src/evaluation/agent_benchmark.py --conditions B3,S3,A3,D3,F3,SN --seeds 0 --concurrency 4
 venv/bin/python src/evaluation/agent_benchmark.py --limit 2 --conditions S3,F3 --phases 1 \
@@ -490,6 +491,34 @@ venv/bin/python src/evaluation/review_sheet.py analyze reports/review/ratings_ra
   `smell_delta`'s rules, so "improved" is impossible for them. 12 paired cases only detect very
   large differences (see each comparison's detectable difference); sets C and E are what give the
   benchmark its power.
+* Final case file (2026-12-04): **76 cases = R 12 + C 60 + E 4** (the spec planned about 108).
+  * Set E: the Python part of the expert split (`SmellyCodeDataset`) has only 7 classes in 7 files
+    (one pizza-shop example); its 131 human labels are mostly method-level. Cases are top-level
+    definitions, so 7 candidates exist; 4 are eligible (2 have no target smell, 1 has an unusable
+    characterization suite). E = 30 is not reachable; set E is "all eligible", like set R.
+  * Set C: the django test split + BeautifulSoup4 gave 283 candidates and 17 eligible cases (219
+    have no target smell by `smell_delta`'s rules although the GNN flagged them; 44 have an
+    unusable characterization suite). Set C was then topped up to 60 with `--extend C` from
+    django's train and validation files (1,624 candidates, 297 drawn, 43 kept). The spec limits
+    set C to test-split files so that the GNN is not evaluated on code it was trained on; this
+    benchmark does not evaluate the GNN (targets are fixed per case), so the training files only
+    change which targets are drawn. Each extension case records its `split`.
+  * The extension kept the existing 33 cases byte for byte (their per-case hashes, and the
+    benchmark records made with them, stay valid); its funnel is under `extensions` in
+    `agent_cases.meta.json`.
+  * The Characterizer's output budget was raised from 3000 to 6000 tokens before the extension:
+    with 3000, answers for large classes were cut off mid-JSON (13 cached answers, all
+    `finish_reason = length`), which dropped 3 candidates of the first set-C build. The 17 first
+    cases were built with 3000, the 43 extension cases with 6000.
+  * 76 paired cases detect differences of roughly 15-20 points at 80% power (the exact value is
+    reported per comparison); smaller effects are reported as "not detected".
+* Concurrency: phase 1 of set R ran 4 jobs at a time (alongside the set-C/E case build); phase 1
+  of sets C and E ran 8 at a time, SN and the seed repeats 12 (SN's first 8 cases at 8; vLLM had
+  spare batch capacity). Within each set, all five conditions of phase 1 ran at the same
+  concurrency, so the latency comparison of the §5.6 rule (F3 vs S3) is like for like; latencies
+  are not comparable across sets or with a single interactive request.
+* Human review sample: 33 cases, not 40. Only 33 of the 76 cases reached *improved* under any
+  condition, so all of them are sampled (99 blinded items: B3, S3 and F3 on each).
 * `data/eval/agent_cases.json` is written once, and its SHA-256 is recorded in
   `agent_cases.meta.json` together with the selection funnel and a cost estimate. The hash is
   checked on every load.
@@ -498,8 +527,8 @@ venv/bin/python src/evaluation/review_sheet.py analyze reports/review/ratings_ra
   seeds 1 and 2 on a fixed random subset of 30 cases.
 * Files: `reports/agent_benchmark.records.jsonl` (one line per run, with the full response;
   kept local because of its size), `.manifest.json` (argv, git commit, case hash, prompt version
-  and template hash, model, vLLM version, sampling; a run with a different case file, prompt set
-  or model is refused), `.traces.jsonl` (every agent message), `.cache_metrics.jsonl` (vLLM
+  and template hash, model, vLLM version, sampling; a run with a different prompt set
+  or model is refused, and each record is tied to its own case's hash), `.traces.jsonl` (every agent message), `.cache_metrics.jsonl` (vLLM
   prefix-cache counters after each case block), and `agent_benchmark.json` / `.md` / `.csv`
   (generated from the records only).
 * LLM responses are cached in `data/eval/llm_cache.sqlite`, so a lost pod costs only the runs
@@ -513,3 +542,20 @@ venv/bin/python src/evaluation/review_sheet.py analyze reports/review/ratings_ra
   case block, because the conditions of a case run interleaved (per-condition hit rates come from
   each response's `usage`); in the human review each version is rated on its own (the order is
   blind), and design improvement = design(patched) - design(original).
+* Each record carries the hash of its own case (`case_sha256`), and a resumed or reported run
+  refuses a record whose case changed. The case file's hash is kept in the manifest as
+  `case_file_sha256` for information only, so the file can be rebuilt with more sets (R, then
+  R + C + E) without invalidating the records of the cases that did not change.
+* TOST uses the Bonett-Price adjusted Wald statistic (0.5 added to each cell of the paired 2x2
+  table). The plain Wald standard error is 0 when no pair is discordant, which would let a handful
+  of identical outcomes "prove" equivalence; with the adjustment 8 such cases do not, ~100 do.
+* Latency for the §5.6 rule (criterion 3) is the median of LLM + sandbox time per run, not wall
+  time. Identical calls are answered from the response cache (for example D3 repeats F3's plan,
+  critique and first write), and a cached completion keeps the latency it was measured with, so
+  this measure is not shortened by reuse; wall time is. All conditions ran under the same
+  concurrency, so their latencies are comparable with each other, not with a single interactive
+  request.
+* The report evaluates the §5.6 rule itself (section "Decision rule"): criteria 1 and 3 from the
+  pooled seed-0 results, criterion 2 from `reports/review/review_results.json` once the human
+  review has been analysed (until then it is "pending"; any failed criterion already means
+  "keep single").

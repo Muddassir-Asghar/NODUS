@@ -93,6 +93,12 @@ def repo_commit(repo: str) -> Optional[str]:
 # ------------------------------------------------------------------------------------------
 # frozen case file
 # ------------------------------------------------------------------------------------------
+def case_hash(case: Dict[str, Any]) -> str:
+    """SHA-256 of one case's canonical JSON: a benchmark record is valid only for this exact case
+    (so a case file rebuilt with more sets keeps the records of its unchanged cases)."""
+    return hashlib.sha256(json.dumps(case, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def file_sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 

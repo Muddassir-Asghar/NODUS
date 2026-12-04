@@ -376,20 +376,41 @@ def _files(root: Path) -> List[Path]:
 
 
 _hash_memo: Dict[Tuple[str, Tuple], str] = {}
+_frozen: Dict[str, str] = {}             # resolved root -> content hash (frozen roots only)
+
+
+def freeze_root(root: Path) -> None:
+    """Declare that a project root does not change for the rest of the process (the pinned corpus
+    checkouts the benchmark uses). Its content hash is then computed once instead of re-walking
+    and re-stat'ing every file on each run (about 70 s for django's 9,000 files on /mnt/c).
+    Never use it for dashboard projects: their files change between requests."""
+    _frozen.setdefault(str(Path(root).resolve()), "")
 
 
 def content_hash(root: Path) -> str:
+    rkey = str(Path(root).resolve())
+    if _frozen.get(rkey):
+        return _frozen[rkey]
     files = _files(root)
-    stat_sig = tuple((str(f.relative_to(root)), f.stat().st_size, f.stat().st_mtime_ns) for f in files)
-    key = (str(root.resolve()), stat_sig)
+    stats = [(f, f.stat()) for f in files]
+    stat_sig = tuple((str(f.relative_to(root)), s.st_size, s.st_mtime_ns) for f, s in stats)
+    key = (rkey, stat_sig)
+    if rkey in _frozen:
+        digest = _hash_memo.get(key) or _content_digest(root, files)
+        _hash_memo[key] = _frozen[rkey] = digest
+        return digest
     if key in _hash_memo:
         return _hash_memo[key]
+    _hash_memo[key] = _content_digest(root, files)
+    return _hash_memo[key]
+
+
+def _content_digest(root: Path, files: List[Path]) -> str:
     h = hashlib.sha256()
     for f in files:
         h.update(str(f.relative_to(root)).replace("\\", "/").encode() + b"\0")
         h.update(f.read_bytes() + b"\0")
-    _hash_memo[key] = h.hexdigest()
-    return _hash_memo[key]
+    return h.hexdigest()
 
 
 def clean_copy(project_root: Path) -> Tuple[Path, str]:

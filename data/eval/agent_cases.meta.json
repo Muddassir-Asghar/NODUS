@@ -1,11 +1,15 @@
 {
-  "built": "2026-12-03 22:08:59",
+  "built": "2026-12-04 00:53:32",
   "sets": [
-    "R"
+    "R",
+    "C",
+    "E"
   ],
   "selection_seed": 0,
   "limits": {
-    "R": null
+    "R": null,
+    "C": 60,
+    "E": 30
   },
   "r_oracle": "extended",
   "funnel": {
@@ -21,20 +25,84 @@
         ">200": 7,
         "<60": 2
       }
+    },
+    "C": {
+      "candidates": 283,
+      "drawn": 283,
+      "dropped": {
+        "no target smell (smell_delta rules)": 219,
+        "characterization unusable: too few cases / low coverage": 44,
+        "characterization failed: LLMError: characterizer answer did not match CharacterizationCases: 1 validation error for CharacterizationCases": 3
+      },
+      "kept": 17,
+      "by_bucket": {
+        "60-200": 12,
+        ">200": 1,
+        "<60": 4
+      }
+    },
+    "E": {
+      "candidates": 7,
+      "drawn": 7,
+      "dropped": {
+        "no target smell (smell_delta rules)": 2,
+        "characterization unusable: too few cases / low coverage": 1
+      },
+      "kept": 4,
+      "by_bucket": {
+        "60-200": 4
+      }
     }
   },
   "estimate": {
-    "runs": 120,
+    "runs": 576,
     "concurrency": 4,
-    "pod_hours_estimate": 1.1
+    "pod_hours_estimate": 5.3
   },
-  "seconds": 701.8,
+  "seconds": 5848.3,
   "argv": [
     "--sets",
-    "R",
+    "R,C,E",
     "--r-oracle",
-    "extended"
+    "extended",
+    "--overwrite",
+    "--concurrency",
+    "4"
   ],
-  "sha256": "414f0a309fd2c37159ba7d0e272db221c609fa6686746d0b65f37f061f5ecdfd",
-  "cases": 12
+  "cases": 76,
+  "extensions": [
+    {
+      "built": "2026-12-04 11:02:59",
+      "set": "C",
+      "pool": "django train + val files",
+      "previous_sha256": "8c5470ff9b70ed77d37f0b3f5a0869f41e52a21b2df1f9535ca4de76d40f21ed",
+      "previous_cases": 33,
+      "added": 43,
+      "funnel": {
+        "candidates": 1624,
+        "drawn": 297,
+        "dropped": {
+          "no target smell (smell_delta rules)": 133,
+          "characterization unusable: too few cases / low coverage": 116,
+          "characterization failed: LLMError: characterizer answer did not match CharacterizationCases: 1 validation error for CharacterizationCases": 3,
+          "characterization unusable: the harness did not finish on the original: ll}], [\"object\", \"unittest.mock._Cal": 1,
+          "characterization unusable: the harness did not finish on the original: _table)s (%(to_column)s)%(on_delete_": 1
+        },
+        "kept": 43,
+        "by_bucket": {
+          "60-200": 21,
+          ">200": 11,
+          "<60": 11
+        }
+      },
+      "seconds": 6032.1,
+      "argv": [
+        "--extend",
+        "C",
+        "--concurrency",
+        "12"
+      ]
+    }
+  ],
+  "sha256": "fce0d8f0b61109c7bfc403e0d24b08179b48a31a46f570f7e1263f55f682fa82"
 }
