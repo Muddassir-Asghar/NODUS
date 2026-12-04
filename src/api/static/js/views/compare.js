@@ -23,6 +23,56 @@ const METRICS = [
   ["Maintainability", (s) => s.maintainability, +1, "A standard 0–100 measure. Higher is better."],
 ];
 
+// The overall verdict of an AI fix. "status" is the strict level (instructions_iteration_2.md §4.2):
+// "verified" needs passing tests or generated behaviour checks, so a fix that was never run is
+// never shown as safe. Reviews saved before Iteration 2 have no status: they fall back to the old flag,
+// which only meant "no check failed".
+function verdictBadge(v) {
+  const b = (cls, ic, text, tip) => h("span", { class: `badge ${cls}`, ...(tip ? { tip } : {}) }, icon(ic), text);
+  const bs = v.behaviour_status;
+  switch (v.status) {
+    case "improved": return b("good", "shield", "Passed every check and fixed the problem");
+    case "verified": return b("good", "shield", "Passed every check");
+    case "safe": return b("warn", "medium", "Still works the same, but did not pass every check",
+      "Its behaviour was checked, but it adds new problems or the AI reviewer had concerns. See the checks below.");
+    case "no_change": return b("neutral", "low", "The AI did not change the code");
+    case "rejected": return b("bad", "xCircle", "Did not pass the safety checks");
+    case "unverified":
+      if (bs === "regression") return b("bad", "xCircle", "Changes what the code does");
+      if (bs === "not_checked") {
+        return b("warn", "medium", "Not tested: check that it still works",
+          "Nodus could not run tests or behaviour checks for this change, so it cannot confirm the code still does the same thing.");
+      }
+      if (bs === "inconclusive") {
+        return b("warn", "medium", "Could not confirm it still works",
+          "The tests could not give an answer (for example, they already failed on the original code).");
+      }
+      return b("warn", "medium", "Did not pass every safety check");
+    default:
+      return v.verified ? b("neutral", "low", "No check failed (saved before behaviour checks)")
+        : b("warn", "medium", "Did not pass every safety check");
+  }
+}
+
+function behaviourBadge(v) {
+  const t = v.tests;
+  const bs = v.behaviour_status || (!t ? "not_checked" : t.verdict === "pass" ? "tests_pass" : t.verdict);
+  const generated = !!(t && t.kind === "characterization");
+  if (bs === "tests_pass") return h("span", { class: "badge good" }, icon("check"), "Tests still pass");
+  if (bs === "characterized_pass" || (bs === "pass" && generated)) {
+    return h("span", { class: "badge good", tip: "No tests covered this code, so Nodus recorded what the original does on generated inputs and checked that the new version does the same." },
+      icon("check"), "Behaves like the original on generated checks");
+  }
+  if (bs === "regression") {
+    return h("span", { class: "badge bad" }, icon("xCircle"), generated ? "Behaves differently from the original" : "Breaks tests that passed before");
+  }
+  if (bs === "not_checked") {
+    return h("span", { class: "badge neutral", tip: "The project has no tests Nodus could run, and generated checks only work when the fix is limited to one function or class." },
+      icon("low"), "No tests were run");
+  }
+  return h("span", { class: "badge neutral", tip: (t && t.output_tail) ? t.output_tail.slice(-400) : "" }, icon("low"), "Tests were inconclusive");
+}
+
 function delta(before, after, dir) {
   if (before === null || before === undefined || after === null || after === undefined) return h("span", { class: "delta same", text: "–" });
   const d = Math.round((after - before) * 10) / 10;
@@ -53,15 +103,14 @@ function verdict(c) {
   const badges = [];
   if (c.origin === "ai" && c.verification) {
     const v = c.verification;
-    badges.push(v.verified ? h("span", { class: "badge good" }, icon("shield"), "Passed the safety checks")
-      : h("span", { class: "badge warn" }, icon("medium"), "Did not pass every safety check"));
+    badges.push(verdictBadge(v));
     badges.push(v.interface_preserved ? h("span", { class: "badge good" }, icon("check"), "Other code can use it the same way")
       : h("span", { class: "badge bad" }, icon("xCircle"), "Changes how other code must use it"));
-    const t = v.tests;
-    badges.push(!t ? h("span", { class: "badge neutral", tip: "The server has no test command configured (NODUS_TEST_CMD)." }, icon("low"), "No tests were run")
-      : t.verdict === "pass" ? h("span", { class: "badge good" }, icon("check"), "Tests still pass")
-        : t.verdict === "regression" ? h("span", { class: "badge bad" }, icon("xCircle"), "Breaks tests that passed before")
-          : h("span", { class: "badge neutral" }, icon("low"), "Tests were inconclusive"));
+    if (v.external_breaks && v.external_breaks.length) {
+      badges.push(h("span", { class: "badge bad", tip: v.external_breaks.slice(0, 5).join("\n") }, icon("xCircle"),
+        `Breaks ${v.external_breaks.length} use${v.external_breaks.length === 1 ? "" : "s"} in other files`));
+    }
+    badges.push(behaviourBadge(v));
     const sm = v.smells || {};
     if (sm.before) badges.push(h("span", { class: `badge ${sm.resolved && sm.resolved.length === sm.before ? "good" : "neutral"}` }, icon("target"),
       `Fixed ${sm.resolved ? sm.resolved.length : 0} of ${sm.before} targeted problem${sm.before === 1 ? "" : "s"}`));
@@ -144,6 +193,13 @@ function actions(c, rerender) {
     btns.push(c.applied
       ? h("span", { class: "badge good" }, icon("checkCircle"), "Saved to the project")
       : h("button", { class: "btn primary", type: "button", on: { click: async () => {
+        const v = c.origin === "ai" ? c.verification : null;
+        if (v && v.status && !["improved", "verified"].includes(v.status)
+          && !(await confirmDialog("Use a version that did not pass every check?",
+            v.behaviour_status === "regression"
+              ? "Nodus found that the new version behaves differently from the original. Use it only if you have checked that the change is what you want."
+              : "Nodus could not confirm that the new version still does the same thing. Check it (or run your tests) after saving; you can restore the original at any time.",
+            "Use it anyway"))) return;
         try {
           setProject(await api.writeFile(p.id, c.path, c.after));
           c.applied = true;

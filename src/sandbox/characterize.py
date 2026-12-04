@@ -37,6 +37,7 @@ from src.sandbox import docker_runner as dr
 logger = logging.getLogger("nodus.characterize")
 
 MAX_CASES = 12
+CHARACTERIZER_MAX_TOKENS = 6000
 CASE_TIMEOUT = 5
 RUN_TIMEOUT = 60
 MIN_CASES = 3
@@ -229,7 +230,8 @@ async def generate_cases(llm: Any, *, import_name: str, target: str, kind: str, 
     from src.agents import prompts
     msgs = prompts.messages(prompts.CHARACTERIZER_SYSTEM,
                             prompts.characterizer_prompt(import_name, target, kind, target_source, outline, MAX_CASES))
-    comp = await llm.complete(msgs, role="characterizer", temperature=0.0, max_tokens=3000, seed=seed,
+    # 6000: with 3000, answers for large classes (long setup code per case) were cut off mid-JSON
+    comp = await llm.complete(msgs, role="characterizer", temperature=0.0, max_tokens=CHARACTERIZER_MAX_TOKENS, seed=seed,
                               json_schema=CharacterizationCases)
     usage = LLMUsage(role="characterizer", step="characterize", model=comp.model,
                      prompt_tokens=comp.prompt_tokens, cached_prompt_tokens=comp.cached_prompt_tokens,

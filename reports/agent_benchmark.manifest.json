@@ -1,0 +1,161 @@
+{
+  "argv": [
+    "--sets",
+    "R",
+    "--conditions",
+    "B3,S3,A3,D3,F3,SN",
+    "--seeds",
+    "0",
+    "--phases",
+    "1",
+    "--concurrency",
+    "4"
+  ],
+  "git_commit": "a993cf146ee163b11dc3af9be7dac7c564795c62+dirty",
+  "created": "2026-12-03 23:35:14",
+  "case_file": "data/eval/agent_cases.json",
+  "case_file_sha256": "414f0a309fd2c37159ba7d0e272db221c609fa6686746d0b65f37f061f5ecdfd",
+  "cases": 76,
+  "prompt_version": "agents-v1",
+  "prompts_hash": "5c80134161df71b4a0d0b3d1542981fece1ebbbd373bf1e426826722170fff5d",
+  "model": "nodus-coder",
+  "backend": "openai",
+  "max_ctx": 32768,
+  "vllm_version": "0.28.0",
+  "sampling": {
+    "programmer": {
+      "temperature": 0.2
+    },
+    "architect": {
+      "temperature": 0.2
+    },
+    "evaluator": {
+      "temperature": 0.0
+    },
+    "characterizer": {
+      "temperature": 0.0
+    },
+    "max_attempts": 3,
+    "seeds": "attempt n: s*100+n; plan: s*100+50; debate r: s*100+50+r; SN sample i: s*100+70+i"
+  },
+  "conditions": [
+    "B3",
+    "S3",
+    "A3",
+    "D3",
+    "F3",
+    "SN"
+  ],
+  "seeds": [
+    0
+  ],
+  "concurrency": 4,
+  "repeat_subset": [
+    "090ad58a0cf7",
+    "0be03af3e4ab",
+    "159a9fa033f1",
+    "18bd3a5bfad8",
+    "1f5d23bb1812",
+    "22cec064de01",
+    "255317e80336",
+    "3a0f01316538",
+    "417ed08b41c1",
+    "49c22aeccc8b",
+    "514943de4cd0",
+    "51e7d24b9f33",
+    "562a26f1bf10",
+    "69c5da3cc70f",
+    "6b46d58bec4f",
+    "6c3f952bd6a4",
+    "85af1dd7173b",
+    "8ea87d011fbc",
+    "97776ab4978f",
+    "9b33e925de5a",
+    "9ca382f1774a",
+    "b0cfacab6f99",
+    "bbfef95ad097",
+    "bd9ea1c5df89",
+    "be97a71ff395",
+    "cd866e22c180",
+    "dc5dca29094c",
+    "e071016a68ef",
+    "ef9abf7b0341",
+    "fdb63247cf06"
+  ],
+  "sn_n": 7,
+  "note": "vLLM batching can make outputs slightly non-deterministic; prefix-cache counters are snapshotted per case block (conditions of a case run interleaved)",
+  "resumed": [
+    {
+      "argv": [
+        "--sets",
+        "C,E",
+        "--conditions",
+        "B3,S3,A3,D3,F3,SN",
+        "--seeds",
+        "0",
+        "--phases",
+        "1",
+        "--concurrency",
+        "8"
+      ],
+      "git_commit": "a993cf146ee163b11dc3af9be7dac7c564795c62+dirty",
+      "at": "2026-12-04 08:13:54"
+    },
+    {
+      "argv": [
+        "--conditions",
+        "B3,S3,A3,D3,F3,SN",
+        "--seeds",
+        "0",
+        "--phases",
+        "1",
+        "--concurrency",
+        "8"
+      ],
+      "git_commit": "a993cf146ee163b11dc3af9be7dac7c564795c62+dirty",
+      "at": "2026-12-04 11:03:13"
+    },
+    {
+      "argv": [
+        "--conditions",
+        "B3,S3,A3,D3,F3,SN",
+        "--seeds",
+        "0",
+        "--phases",
+        "2",
+        "--concurrency",
+        "8"
+      ],
+      "git_commit": "a993cf146ee163b11dc3af9be7dac7c564795c62+dirty",
+      "at": "2026-12-04 12:56:46"
+    },
+    {
+      "argv": [
+        "--conditions",
+        "B3,S3,A3,D3,F3,SN",
+        "--seeds",
+        "0",
+        "--phases",
+        "2",
+        "--concurrency",
+        "12"
+      ],
+      "git_commit": "a993cf146ee163b11dc3af9be7dac7c564795c62+dirty",
+      "at": "2026-12-04 13:34:52"
+    },
+    {
+      "argv": [
+        "--conditions",
+        "B3,S3,A3,D3,F3,SN",
+        "--seeds",
+        "0",
+        "--phases",
+        "3",
+        "--concurrency",
+        "12"
+      ],
+      "git_commit": "a993cf146ee163b11dc3af9be7dac7c564795c62+dirty",
+      "at": "2026-12-04 15:11:07"
+    }
+  ]
+}

@@ -40,6 +40,26 @@ TESTS = ["tests/test_utils.py", "tests/test_structures.py", "tests/test_hooks.py
          "tests/test_adapters.py", "tests/test_packages.py"]
 FILE_SCOPE_MAX_LINES = 350          # whole-file comparison only where it fits the 16k context
 
+# Behaviour oracles for set R (oracle_strength.py measures what each can see):
+#   core      the 5 unit-test files above (Iteration 1 / step 2)
+#   extended  every offline test of requests: local httpbin / test server via the "test" dependency
+#             group; the connect-timeout tests need a routable network and are deselected
+EXTENDED_TESTS = ["tests/test_requests.py", "tests/test_lowlevel.py", "tests/test_testserver.py",
+                  "tests/test_help.py", *TESTS]
+EXTENDED_DESELECT = "not test_connect_timeout and not test_total_timeout_connect"
+ORACLES = ("core", "extended")
+
+
+def oracle_spec(name: str):
+    """The Docker TestSpec of a set-R behaviour oracle."""
+    from src.sandbox import docker_runner as dr
+    if name == "core":
+        return dr.TestSpec(pytest_args=["-q", "-x", *TESTS], source_root="src")
+    if name == "extended":
+        return dr.TestSpec(pytest_args=["-q", "-x", "-n", "2", "-k", EXTENDED_DESELECT, *EXTENDED_TESTS],
+                           source_root="src", extras=("test",))
+    raise ValueError(f"unknown oracle {name!r} (one of {ORACLES})")
+
 
 def configure_env(subject: Path) -> None:
     """Must run before src.api.main_api is imported (it reads the sandbox roots at import)."""

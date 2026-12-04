@@ -96,7 +96,7 @@ async function refreshHealth() {
     const gnn = state.health.gnn_model_loaded, llm = state.health.ollama && state.health.ollama.status === "online" && state.health.ollama.target_model_installed;
     pill.className = `status-pill ${gnn && llm ? "ok" : "warn"}`;
     txt.textContent = gnn && llm ? "AI ready" : gnn ? "AI fixes offline" : llm ? "AI review offline" : "Rules only";
-    pill.title = `AI review (graph model): ${gnn ? "on" : "off"} · AI fixes (local language model): ${llm ? "on" : "off"}`;
+    pill.title = `AI review (graph model): ${gnn ? "on" : "off"} · AI fixes (language model): ${llm ? "on" : "off"}`;
   } catch (e) {
     state.health = null;
     pill.className = "status-pill bad";
@@ -154,7 +154,7 @@ const GLOSSARY = [
   ["complexity", "Complexity", "Counts the decision paths through a function (every if, loop, and/or adds one). Up to 10 is easy to follow, above 15 is hard to test."],
   ["gauge", "Maintainability", "A standard measure (0–100) that combines size, complexity and comments. Higher is better; below 20 is hard to maintain."],
   ["ai", "AI review", "A graph neural network trained on thousands of real projects reads the structure of each file and points out parts that look problematic. The percentage is how sure it is."],
-  ["wand", "Fix with AI", "A local AI model (Qwen2.5-Coder, running on this computer) rewrites the problem area. Nodus then checks the result: it must still be valid Python, keep the same public functions and, if tests are set up, pass them. Nothing changes until you choose to use the new version."],
+  ["wand", "Fix with AI", "An AI model rewrites the problem area. Nodus then checks the result: it must still be valid Python, keep the same public functions, keep working for the code in your other files that uses it, and not add new problems. To check that it still does the same thing, Nodus runs the project's own tests (in a locked-down sandbox) or, for a single function or class, checks generated from the original code. When neither is possible the result says \"Not tested\". Nothing changes until you choose to use the new version."],
   ["graph", "Graphs", "Pictures of how the code fits together: which files use which, which functions call which, which classes build on which, and the inside of a single file as the AI model sees it."],
 ];
 

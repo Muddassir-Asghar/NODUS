@@ -216,10 +216,13 @@ class RefactoringOrchestrator:
     async def run(self, task: TaskInput, *, pipeline: str = "custom", graph_context: bool = True, plan: bool = False,
                   debate_rounds: int = 0, patch_review: bool = False, max_attempts: int = 1,
                   behaviour: Optional[Behaviour] = None, seed: int = 0, request_id: Optional[str] = None,
-                  exhaustive: bool = False, stop_on_unusable: bool = False) -> RefactoringResponse:
+                  exhaustive: bool = False, stop_on_unusable: bool = False,
+                  attempt_seed_offset: int = 0) -> RefactoringResponse:
         """``exhaustive`` runs every deterministic check on every attempt instead of stopping at
         the first failure, and ``stop_on_unusable`` ends the loop at an attempt without usable code
-        (truncated, no block, invalid Python): both are the Iteration 1 /refactor-smell semantics."""
+        (truncated, no block, invalid Python): both are the Iteration 1 /refactor-smell semantics.
+        ``attempt_seed_offset`` shifts the Programmer seeds to s*100+offset+n (the benchmark's
+        equal-compute control draws sample i with offset 69+i, i.e. seed s*100+70+i)."""
         t_start = time.perf_counter()
         rid = request_id or uuid.uuid4().hex
         behaviour = behaviour or NoBehaviour()
@@ -277,6 +280,7 @@ class RefactoringOrchestrator:
         for n in range(1, max_attempts + 1):
             kind_n = "initial" if n == 1 else "repair"
             step = "write" if n == 1 else "repair"
+            a_seed = seed * 100 + attempt_seed_offset + n
             try:
                 if self.writer is not None:
                     comp = await self.writer(n, last)
@@ -295,13 +299,13 @@ class RefactoringOrchestrator:
                         raise LLMError(f"prompt too large for the model context ({est} tokens > {self.max_ctx})",
                                        status=413)
                     comp, usage = await self._call(m, role="programmer", step=step, temperature=0.2,
-                                                   max_tokens=max_tokens, seed=seed * 100 + n)
+                                                   max_tokens=max_tokens, seed=a_seed)
             except LLMError as e:
-                attempts.append(AttemptRecord(number=n, kind=kind_n, seed=seed * 100 + n, usage=[], truncated=False,
+                attempts.append(AttemptRecord(number=n, kind=kind_n, seed=a_seed, usage=[], truncated=False,
                                               verification=None, error=f"LLM call failed: {e}"))
                 failure_status = failure_status or (413 if e.status == 413 else 503)
                 break
-            rec = await self._evaluate(task, n, kind_n, seed * 100 + n, comp, usage, target, target_smells,
+            rec = await self._evaluate(task, n, kind_n, a_seed, comp, usage, target, target_smells,
                                        behaviour, the_plan, patch_review, exhaustive, (task_text, graph_text))
             attempts.append(rec)
             last = rec
