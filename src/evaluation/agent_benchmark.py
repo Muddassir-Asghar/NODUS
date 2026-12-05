@@ -114,6 +114,58 @@ def prompts_hash() -> str:
     return hashlib.sha256(inspect.getsource(prompts).encode("utf-8")).hexdigest()
 
 
+# ------------------------------------------------------------------------------------------
+# the v2 freeze (instructions_agents_v2.md §7 step 7): the test run may only use the frozen prompts,
+# agent and sandbox code, sampling and role models; a change needs a new freeze, which is visible
+# ------------------------------------------------------------------------------------------
+V2_TEST_CASES = PROJECT_ROOT / "data" / "eval" / "agent_cases_v2.json"
+FREEZE_PATH = PROJECT_ROOT / "data" / "eval" / "agent_cases_v2.freeze.json"
+FROZEN_CODE = ("src/agents/prompts.py", "src/agents/orchestrator.py", "src/agents/llm_client.py",
+               "src/agents/schemas.py", "src/agents/behaviour.py", "src/api/verification.py",
+               "src/api/repo_patch.py", "src/sandbox/characterize.py", "src/sandbox/docker_runner.py",
+               "src/evaluation/agent_benchmark.py")
+# documented, not checked by code (the servers are on the pods): scripts/runpod/setup_pod_v2.sh defaults,
+# verified at the start of the test session by scripts/runpod/smoke_test.py
+FROZEN_SERVERS = {
+    "vllm": "0.28.0", "max_model_len": 32768, "gpu_memory_utilization": 0.90, "compact_json": True,
+    "nodus-coder": {"model": "Qwen/Qwen3.8-27B-FP8", "gpu": "A40 48 GB", "transformers": "5.26.0"},
+    "nodus-judge": {"model": "RedHatAI/Mistral-Small-3.1-24B-Instruct-2503-quantized.w4a16",
+                    "gpu": "RTX A5000 24 GB", "transformers": "5.16.1", "template_kwargs": False},
+}
+FROZEN_KEYS = ("prompt_version", "prompts_hash", "code_hash", "sampling", "retry_temperature", "role_models",
+               "case_file_sha256")
+
+
+def code_hash(files: Sequence[str] = FROZEN_CODE) -> str:
+    """SHA-256 over the frozen code, line endings normalised (a CRLF checkout must not look like a change)."""
+    h = hashlib.sha256()
+    for rel in sorted(files):
+        h.update(rel.encode("utf-8") + b"\0")
+        h.update((PROJECT_ROOT / rel).read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return h.hexdigest()
+
+
+def freeze_state(llm, case_digest: str) -> Dict[str, Any]:
+    from src.agents import llm_client as LC
+    from src.agents import prompts
+    return {"prompt_version": prompts.PROMPT_VERSION, "prompts_hash": prompts_hash(), "code_hash": code_hash(),
+            "sampling": SAMPLING, "retry_temperature": LC.RETRY_TEMPERATURE,
+            "role_models": {r: llm.for_role(r).model for r in LC.ROLES}, "case_file_sha256": case_digest}
+
+
+def check_freeze(state: Dict[str, Any], freeze_path: Path = FREEZE_PATH) -> None:
+    """Refuse a run on the frozen test set unless prompts, code, sampling and role models are the frozen ones."""
+    if not freeze_path.exists():
+        raise SystemExit(f"the v2 test set is not frozen yet ({freeze_path.name} is missing): run "
+                         "agent_benchmark.py --design v2 --freeze first")
+    frozen = json.loads(freeze_path.read_text(encoding="utf-8"))
+    diff = [k for k in FROZEN_KEYS if json.dumps(frozen.get(k), sort_keys=True) != json.dumps(state.get(k), sort_keys=True)]
+    if diff:
+        raise SystemExit(f"refusing the test run: {', '.join(diff)} differ from the freeze of {frozen.get('frozen_at')} "
+                         f"(commit {frozen.get('git_commit')}). A change after the freeze needs a new freeze and a "
+                         "deviation entry (instructions_agents_v2.md §8).")
+
+
 def git_commit() -> Optional[str]:
     try:
         out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=10)
@@ -393,6 +445,8 @@ async def main_async(a, paths: Paths) -> int:
     phases = [int(p) for p in a.phases.split(",")]
     llm = LLMClient(cache=ResponseCache(PROJECT_ROOT / a.llm_cache))
     try:
+        if a.design == "v2" and (PROJECT_ROOT / a.cases).resolve() == V2_TEST_CASES.resolve():
+            check_freeze(freeze_state(llm, digest))        # the test set runs only on the frozen setup
         await preflight(llm)
         manifest = {"argv": sys.argv[1:], "git_commit": git_commit(), "created": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "case_file": a.cases, "case_file_sha256": digest, "cases": len(cases),
@@ -452,11 +506,26 @@ def main() -> int:
     ap.add_argument("--out", help="default: reports/agent_benchmark.json (v1), reports/agent_benchmark_v2.json (v2)")
     ap.add_argument("--llm-cache", default="data/eval/llm_cache.sqlite")
     ap.add_argument("--report-only", action="store_true", help="regenerate the reports from the records")
+    ap.add_argument("--freeze", action="store_true",
+                    help=f"v2: record the frozen prompts, code, sampling and role models in {FREEZE_PATH.name}; "
+                         "runs on the v2 test set are refused unless they match it")
     a = ap.parse_args()
     v2 = a.design == "v2"                   # each design keeps its own cases, records and reports
     a.cases = a.cases or ("data/eval/agent_cases_v2.json" if v2 else str(AC.CASES_PATH.relative_to(PROJECT_ROOT)))
     a.out = a.out or ("reports/agent_benchmark_v2.json" if v2 else "reports/agent_benchmark.json")
     paths = Paths(PROJECT_ROOT / a.out)
+    if a.freeze:
+        if not v2 or (PROJECT_ROOT / a.cases).resolve() != V2_TEST_CASES.resolve():
+            ap.error("--freeze is for the v2 test set (--design v2, data/eval/agent_cases_v2.json)")
+        from src.agents.llm_client import LLMClient
+        _, digest = AC.load_cases(V2_TEST_CASES)
+        state = freeze_state(LLMClient(), digest)
+        rec = {"frozen_at": time.strftime("%Y-%m-%d %H:%M:%S"), "git_commit": git_commit(),
+               "case_file": "data/eval/agent_cases_v2.json", "frozen_code": list(FROZEN_CODE), **state,
+               "servers": FROZEN_SERVERS}
+        FREEZE_PATH.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(rec, indent=2))
+        return 0
     if a.report_only:
         s = write_reports(paths)
         print(json.dumps({"records": s["records"], "cases": s["cases"]}))

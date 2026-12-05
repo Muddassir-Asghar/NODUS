@@ -146,3 +146,32 @@ def test_v2_report_reads_the_v2_review(tmp_path, monkeypatch):
         paths.manifest.write_text(json.dumps({"design": design}))
         AB.write_reports(paths)
         assert seen[-1] == {"tag": tag}
+
+
+def test_code_hash_ignores_line_endings_but_not_content(tmp_path, monkeypatch):
+    monkeypatch.setattr(AB, "PROJECT_ROOT", tmp_path)
+    (tmp_path / "a.py").write_bytes(b"x = 1\ny = 2\n")
+    h = AB.code_hash(("a.py",))
+    (tmp_path / "a.py").write_bytes(b"x = 1\r\ny = 2\r\n")          # a CRLF checkout is not a change
+    assert AB.code_hash(("a.py",)) == h
+    (tmp_path / "a.py").write_bytes(b"x = 1\ny = 3\n")
+    assert AB.code_hash(("a.py",)) != h
+
+
+def test_the_frozen_test_set_runs_only_on_the_frozen_setup(tmp_path):
+    state = {"prompt_version": "agents-v2.1", "prompts_hash": "p", "code_hash": "c", "sampling": {"t": 0},
+             "retry_temperature": 0.2, "role_models": {"evaluator": "nodus-judge"}, "case_file_sha256": "s"}
+    path = tmp_path / "freeze.json"
+    with pytest.raises(SystemExit, match="not frozen yet"):
+        AB.check_freeze(state, path)
+    path.write_text(json.dumps({"frozen_at": "t", "git_commit": "g", **state}), encoding="utf-8")
+    AB.check_freeze(state, path)                                      # unchanged: allowed
+    for key, value in (("code_hash", "c2"), ("role_models", {"evaluator": "nodus-coder"}), ("retry_temperature", 0.0)):
+        with pytest.raises(SystemExit, match=key):
+            AB.check_freeze({**state, key: value}, path)
+
+
+def test_freeze_covers_the_code_the_test_run_depends_on():
+    assert {"src/agents/prompts.py", "src/agents/orchestrator.py", "src/agents/llm_client.py",
+            "src/sandbox/docker_runner.py", "src/sandbox/characterize.py"} <= set(AB.FROZEN_CODE)
+    assert all((AB.PROJECT_ROOT / f).exists() for f in AB.FROZEN_CODE)
