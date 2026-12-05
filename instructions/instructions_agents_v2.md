@@ -238,7 +238,18 @@ All profiles use the same scripts; the profile is an environment choice.
    `review_sheet.py --design v2`)
 6. **GPU session 1:** go/no-go (§6.4), choose the Evaluator model, characterization suites for the new
    cases, development runs on the dev set only.
-7. Freeze prompts (hash) and test cases; commit.
+7. Freeze prompts (hash) and test cases; commit. (done 2026-12-05 17:26:
+   `data/eval/agent_cases_v2.freeze.json`, commit c8734b9.)
+   - What is frozen:
+     - prompts `agents-v2.1`, hash `307bafd1…6de1`;
+     - code hash `c139e72b…a3cc` over the agent, sandbox and benchmark code;
+     - the sampling and the retry temperature;
+     - role models: Evaluator `nodus-judge`, the other roles `nodus-coder`;
+     - the test cases, sha256 `918d6b5c…16eb`.
+   - `agent_benchmark.py` refuses any run on the test set that differs in one of these. A later
+     change needs a new freeze and an entry in §8.
+   - The servers are recorded in the same file and checked by the smoke test at the start of
+     session 2.
 8. **GPU session 2:** the test run (§5.2), report, human review sheet.
 
 ## 8. Deviations log

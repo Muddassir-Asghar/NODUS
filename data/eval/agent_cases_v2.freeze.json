@@ -1,0 +1,61 @@
+{
+  "frozen_at": "2026-12-05 17:26:13",
+  "git_commit": "c8734b9d0b919e19774564539d660e533342246f",
+  "case_file": "data/eval/agent_cases_v2.json",
+  "frozen_code": [
+    "src/agents/prompts.py",
+    "src/agents/orchestrator.py",
+    "src/agents/llm_client.py",
+    "src/agents/schemas.py",
+    "src/agents/behaviour.py",
+    "src/api/verification.py",
+    "src/api/repo_patch.py",
+    "src/sandbox/characterize.py",
+    "src/sandbox/docker_runner.py",
+    "src/evaluation/agent_benchmark.py"
+  ],
+  "prompt_version": "agents-v2.1",
+  "prompts_hash": "307bafd14e4e480bbd97819f5ee7fd3099f67c060def75133b5762356f116de1",
+  "code_hash": "c139e72be28b48ce4e3b59766f82908216c70880f31a91838f7559ff09f8a3cc",
+  "sampling": {
+    "programmer": {
+      "temperature": 0.2
+    },
+    "architect": {
+      "temperature": 0.2
+    },
+    "evaluator": {
+      "temperature": 0.0
+    },
+    "characterizer": {
+      "temperature": 0.0
+    },
+    "max_attempts": 3,
+    "seeds": "attempt n: s*100+n; plan: s*100+50; debate r: s*100+50+r; SN sample i: s*100+70+i"
+  },
+  "retry_temperature": 0.2,
+  "role_models": {
+    "architect": "nodus-coder",
+    "programmer": "nodus-coder",
+    "evaluator": "nodus-judge",
+    "characterizer": "nodus-coder"
+  },
+  "case_file_sha256": "918d6b5cb3977aba67a28faf76b6a82b1db4bcbbf30c1629793ecbd0987016eb",
+  "servers": {
+    "vllm": "0.28.0",
+    "max_model_len": 32768,
+    "gpu_memory_utilization": 0.9,
+    "compact_json": true,
+    "nodus-coder": {
+      "model": "Qwen/Qwen3.8-27B-FP8",
+      "gpu": "A40 48 GB",
+      "transformers": "5.26.0"
+    },
+    "nodus-judge": {
+      "model": "RedHatAI/Mistral-Small-3.1-24B-Instruct-2503-quantized.w4a16",
+      "gpu": "RTX A5000 24 GB",
+      "transformers": "5.16.1",
+      "template_kwargs": false
+    }
+  }
+}

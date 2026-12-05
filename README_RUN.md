@@ -698,3 +698,45 @@ Logs are in `reports/pod_logs/2026-12-05_session1b_two_pods/`. The S-v2 comparis
   * `_collided_rundirs`: the sandbox run-directory bug;
   * a launch without Docker, which recorded nothing.
   The fixes are in deviation D3.
+
+### GPU session 2: the v2 test run (A40 coder + A5000 Evaluator, both pods at once)
+
+The test set and the code are frozen in `data/eval/agent_cases_v2.freeze.json`. This was done
+2026-12-05 at commit c8734b9. A `--design v2` run on `agent_cases_v2.json` first checks the
+following against that file, and refuses to start if any of them differs:
+
+* the prompts hash;
+* the hash of the agent, sandbox and benchmark code (line endings normalised);
+* sampling and the retry temperature;
+* the role → model mapping;
+* the sha256 of the case file.
+
+1. **Setup on both pods.** Use the per-pod commands in the block under "Evaluator pod" above
+   (`setup_pod_v2.sh`, `ROLE=coder` and `ROLE=judge`). One thing differs from session 1: the
+   coder server also starts with compact JSON (`COMPACT_JSON=1`, now the default)
+   because of the rare Qwen whitespace loop (D3). Server settings are not part of the hash; they
+   are recorded in the freeze file under `servers`.
+2. **Tunnel and smoke test.** Run `tunnel.sh --two`, then set these in the shell for the run:
+
+   ```bash
+   export NODUS_LLM_BACKEND=openai
+   export NODUS_LLM_EVALUATOR_BASE_URL=http://127.0.0.1:8002/v1
+   export NODUS_LLM_EVALUATOR_MODEL=nodus-judge
+   export NODUS_LLM_EVALUATOR_TEMPLATE_KWARGS=0
+   venv/bin/python scripts/runpod/smoke_test.py
+   ```
+
+3. **Short dev batch (dev cases, not frozen).** This checks that the coder's compact JSON changes
+   nothing for the worse before any test case runs. If code has to change after this, the run
+   needs a new `--freeze` and an entry in plan §8, made before the test run.
+4. **Test run.**
+
+   ```bash
+   venv/bin/python src/evaluation/agent_benchmark.py --design v2 --phases 1,2,3 --seeds 0 --concurrency 8
+   ```
+
+   Output goes to `reports/agent_benchmark_v2.*`. Run it from a WSL checkout of the frozen
+   commit. A Git Bash checkout writes CRLF, which the code hash ignores; but always use WSL git.
+5. **Before stopping the pods.** Pull the pod logs into `reports/pod_logs/<date>_session2/`.
+6. **After the run, no GPU needed.** Make the review sheet (`review_sheet.py --design v2 make`).
+   Each rater rates alone. Then `analyze` and the report.
