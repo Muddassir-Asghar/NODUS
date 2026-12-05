@@ -1,0 +1,80 @@
+{
+  "built": "2026-12-04 22:47:45",
+  "design": "v2",
+  "selection_seed": 2,
+  "dev_set": "data/eval/agent_cases.json",
+  "dev_set_sha256": "fce0d8f0b61109c7bfc403e0d24b08179b48a31a46f570f7e1263f55f682fa82",
+  "targets": {
+    "total": 200,
+    "repository_min": 80,
+    "repository_limit": 120
+  },
+  "funnel": {
+    "repository static (django)": {
+      "smelly entities": 676,
+      "dropped: public entity (the public API must not change)": 570,
+      "dropped: no call site in another file": 39,
+      "static candidates": 6,
+      "dropped: dev-set target": 1
+    },
+    "repository static (requests)": {
+      "smelly entities": 24,
+      "dropped: public entity (the public API must not change)": 22,
+      "dropped: dev-set target": 1
+    },
+    "repository static (BeautifulSoup4)": {
+      "smelly entities": 4,
+      "dropped: public entity (the public API must not change)": 2,
+      "dropped: no call site in another file": 1
+    },
+    "repository static (all)": {
+      "smelly entities": 704,
+      "dropped: public entity (the public API must not change)": 594,
+      "dropped: no call site in another file": 40,
+      "static candidates": 6,
+      "dropped: dev-set target": 2
+    },
+    "repository": {
+      "candidates": 6,
+      "drawn": 6,
+      "dropped": {
+        "boundary characterization unusable: the Characterizer proposed no cases": 2,
+        "boundary characterization unusable: too few cases / low coverage": 3,
+        "boundary characterization failed: LLMError: characterizer answer did not match CharacterizationCases: 1 validation error for CharacterizationCases": 1
+      },
+      "kept": 0,
+      "by_bucket": {}
+    },
+    "entity": {
+      "candidates": 1890,
+      "drawn": 1890,
+      "dropped": {
+        "no target smell (smell_delta rules)": 1473,
+        "characterization unusable: too few cases / low coverage": 284,
+        "characterization unusable: the harness did not finish on the original: , [\"dict\", [[\"deterministic\", true]]": 1,
+        "characterization failed: LLMError: characterizer answer did not match CharacterizationCases: 1 validation error for CharacterizationCases": 5,
+        "characterization unusable: the harness did not finish on the original: ject\", \"unittest.mock._SentinelObjec": 1,
+        "characterization unusable: the harness did not finish on the original: ll}], [\"object\", \"unittest.mock._Cal": 1,
+        "characterization unusable: the harness did not finish on the original: _table)s (%(to_column)s)%(on_delete_": 1,
+        "characterization unusable: the harness did not finish on the original: : \"DEFAULT\"}], \"_mock_sealed\": false": 1,
+        "characterization unusable: the Characterizer proposed no cases": 1
+      },
+      "kept": 122,
+      "by_bucket": {
+        "60-200": 59,
+        "<60": 63
+      }
+    },
+    "shortfall": {
+      "repository_below_target": 80,
+      "total_below_target": 78
+    }
+  },
+  "seconds": 5126.1,
+  "argv": [
+    "--concurrency",
+    "12"
+  ],
+  "sha256": "918d6b5cb3977aba67a28faf76b6a82b1db4bcbbf30c1629793ecbd0987016eb",
+  "cases": 122
+}

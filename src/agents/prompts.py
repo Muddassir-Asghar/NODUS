@@ -24,13 +24,15 @@ from __future__ import annotations
 import difflib
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
 
 if TYPE_CHECKING:  # pragma: no cover
     from src.agents.schemas import RefactoringPlan
     from src.api.scoping import RefactorScope
 
-PROMPT_VERSION = "agents-v2"
+# agents-v2.1 (2026-12-05, dev): the diagnosis asks for at most three sentences per field (the
+# Mistral Evaluator looped to max_tokens on 3 of 36 diagnoses; instructions_agents_v2.md D3)
+PROMPT_VERSION = "agents-v2.1"
 FENCE = "```"
 
 SYSTEM = (
@@ -54,6 +56,38 @@ CODE_RULES_ENTITY = (
     "3. Make the smallest change that removes the measured smells. Prefer extracting functions or "
     "methods inside the existing structure; add a new class only if the smell cannot be removed otherwise.\n"
     "4. Add no imports of packages the module does not already use.\n"
+    "5. Never write \"...\" or \"rest unchanged\"."
+)
+
+# repository mode (instructions_agents_v2.md §4, R1): its own system prompt and rules, so that the entity-
+# and file-mode prompts stay byte-identical to the ones the Iteration 2 benchmark ran with
+SYSTEM_REPOSITORY = (
+    "You are part of Nodus, a repository-level refactoring system for Python code. Several roles work on "
+    "one refactoring task: an Architect plans the change, a Programmer writes the code and an Evaluator "
+    "reviews plans and patches. The TASK section is the same for every role; the ROLE section at the end "
+    "says what you must produce.\n"
+    "Conventions: this is a repository-mode task. The refactoring must preserve behaviour and the public "
+    "interface (names without a leading underscore), because code outside the repository may depend on it; "
+    "internal names may change if every call site in the repository changes with them. Answers that ask "
+    "for JSON must be exactly one JSON object matching the requested fields, with no code inside. Answers "
+    f"that ask for code must contain one labelled {FENCE}python block per changed entity, as the task's "
+    "rules describe."
+)
+
+CODE_RULES_REPOSITORY = (
+    "Rules for the code:\n"
+    f"1. Output one {FENCE}python block per entity you change. The first two lines of each block are the "
+    "labels \"# file: <path>\" and \"# entity: <name>\", where the entity is the target or one of the call "
+    "sites listed above (a method as Class.method). The block holds the complete new definition of that "
+    "entity (for a method, only the method), plus any new helper functions, classes or imports it needs. "
+    "Entities you do not change get no block.\n"
+    "2. Internal names (a leading underscore on the name or its class) may change their parameters, and new "
+    "helpers or parameter objects may be added next to the target, if every listed call site is updated in "
+    "the same answer. Public names and signatures (no leading underscore) must not change, and the call-site "
+    "entities keep their own names and parameters.\n"
+    "3. Make the smallest change that removes the measured smells. A new helper or parameter object must not "
+    "have more than 5 parameters itself.\n"
+    "4. Add no imports of packages the repository does not already use.\n"
     "5. Never write \"...\" or \"rest unchanged\"."
 )
 
@@ -82,6 +116,8 @@ class Task:
     outline: str                      # file level (module outline); "" in file scope
     findings: Sequence[str]           # GNN findings for the target, one line each
     measured_smells: Sequence[str]    # "Type @ entity" (oracle rules) - the improvement criterion
+    mode: str = "entity"              # "entity" | "repository" (R1)
+    call_sites: Sequence[Any] = ()    # repository mode: repo_patch.CallSite (file, entity, lines, texts, source)
 
 
 def task_block(t: Task) -> str:
@@ -97,8 +133,27 @@ def task_block(t: Task) -> str:
     if t.scope_mode == "entity":
         parts.append("Rest of the module (outline only; unchanged):\n"
                      f"{FENCE}python\n{t.outline.strip() or '# (nothing else)'}\n{FENCE}")
-    parts.append(CODE_RULES_ENTITY if t.scope_mode == "entity" else CODE_RULES_FILE)
+    if t.mode == "repository":
+        parts.append(call_sites_block(t.call_sites))
+        parts.append(CODE_RULES_REPOSITORY)
+    else:
+        parts.append(CODE_RULES_ENTITY if t.scope_mode == "entity" else CODE_RULES_FILE)
     return "\n\n".join(parts)
+
+
+def call_sites_block(sites: Sequence[Any]) -> str:
+    if not sites:
+        return "Call sites of the target's names in the repository: none outside the target."
+    out = [f"Call sites of the target's names in the repository ({len(sites)} entities; update every one whose "
+           "call you change):"]
+    for cs in sites:
+        uses = "; ".join(f"line {ln}: {tx}" for ln, tx in zip(cs.lines, cs.texts))
+        out.append(f"--- {cs.file} :: {cs.entity} ({uses})\n{FENCE}python\n{cs.source.strip(chr(10))}\n{FENCE}")
+    return "\n".join(out)
+
+
+def system_for(t: Task) -> str:
+    return SYSTEM_REPOSITORY if t.mode == "repository" else SYSTEM
 
 
 def graph_block(repository: str, entity: str, single_file: bool) -> str:
@@ -147,15 +202,31 @@ def _plan_section(plan: Optional["RefactoringPlan"]) -> str:
     return f"Plan to implement:\n{_plan_json(plan)}\n\n" if plan is not None else ""
 
 
-def role_programmer(plan: Optional["RefactoringPlan"]) -> str:
+def role_programmer(plan: Optional["RefactoringPlan"], repository: bool = False) -> str:
+    if repository:
+        return ("=== ROLE: PROGRAMMER ===\n" + _plan_section(plan)
+                + f"Write the code following the rules of the task: one labelled {FENCE}python block per changed "
+                  "entity, then at most 3 short bullet points describing the change.")
     return ("=== ROLE: PROGRAMMER ===\n" + _plan_section(plan)
             + f"Write the code following the rules of the task. Output one {FENCE}python block, then at most 3 "
               "short bullet points describing the change.")
 
 
 def role_repair(plan: Optional["RefactoringPlan"], last_code: str, problems: Sequence[str], failing_tail: str,
-                diagnosis: Optional[str] = None) -> str:
-    """``diagnosis`` (agents v2): the Evaluator's cause / change; without it the text is the v1 text."""
+                diagnosis: Optional[str] = None, repository: bool = False) -> str:
+    """``diagnosis`` (agents v2): the Evaluator's cause / change; without it the text is the v1 text.
+    ``repository``: ``last_code`` is the previous answer's labelled blocks."""
+    if repository:
+        probs = "\n".join(f"- {p}" for p in problems) or "- (no details)"
+        tail = (f"\n\nFailing output (tail):\n{FENCE}text\n{failing_tail.strip()[-1200:]}\n{FENCE}"
+                if failing_tail.strip() else "")
+        diag = f"\n\nThe Evaluator's diagnosis:\n{diagnosis.strip()}" if diagnosis and diagnosis.strip() else ""
+        return ("=== ROLE: PROGRAMMER (repair) ===\n" + _plan_section(plan)
+                + f"Your previous answer:\n{last_code.strip(chr(10))}\n\n"
+                  f"It was rejected by the automatic checks:\n{probs}{tail}{diag}\n\n"
+                  "Fix these problems and follow the rules of the task. Output every changed entity again as one "
+                  f"labelled {FENCE}python block each (also the ones that were correct), then at most 3 short "
+                  "bullet points.")
     probs = "\n".join(f"- {p}" for p in problems) or "- (no details)"
     tail = f"\n\nFailing output (tail):\n{FENCE}text\n{failing_tail.strip()[-1200:]}\n{FENCE}" if failing_tail.strip() else ""
     diag = f"\n\nThe Evaluator's diagnosis:\n{diagnosis.strip()}" if diagnosis and diagnosis.strip() else ""
@@ -196,7 +267,8 @@ def role_diagnosis(plan: Optional["RefactoringPlan"], diff: str, problems: Seque
               f"The automatic checks reported:\n{probs}{tail}\n\n"
               "Explain why the attempt failed, in terms of this code, and state the one concrete change the next "
               "attempt must make so that every check passes and at least one measured smell is removed. Do not "
-              "write the code. Return one JSON object with the fields: cause, change.")
+              "write the code. Be brief: each field is at most three sentences and names the code it means. "
+              "Return one JSON object with the fields: cause, change.")
 
 
 def role_patch_review(plan: Optional["RefactoringPlan"], diff: str, behaviour: str) -> str:
@@ -247,6 +319,27 @@ def characterizer_prompt(import_name: str, target: str, kind: str, target_source
             "- observe: names defined in setup whose state the call may change (mutated arguments, the "
             "instance).\n"
             "Use only the standard library and the module itself. No network, files, subprocesses, threads, "
+            "sleeping, randomness or current time. No assert statements and no expected values.\n"
+            'Return {"cases": [{"setup": "...", "call": "...", "observe": ["..."]}, ...]}.')
+
+
+def boundary_characterizer_prompt(target: str, target_import: str, target_source: str, callers: Sequence[Dict[str, str]],
+                                  max_cases: int = 12) -> str:
+    """Repository mode: cases reach the target only through its callers (whose signatures stay fixed)."""
+    listing = "\n\n".join(f"Caller {i + 1}: {c['entity']} (import path {c['import']})\n"
+                           f"{FENCE}python\n{c['source'].strip(chr(10))}\n{FENCE}" for i, c in enumerate(callers))
+    return (f"Target (module {target_import}): {target}. Its signature may change in the refactoring, so the "
+            "cases must NOT call it directly; they call its callers instead, which keep their signatures.\n\n"
+            f"Target source:\n{FENCE}python\n{target_source.strip(chr(10))}\n{FENCE}\n\n"
+            f"Callers of the target:\n{listing}\n\n"
+            f"Propose up to {max_cases} call cases that together execute as much of the TARGET as possible "
+            "through these callers: different branches, edge cases, invalid inputs that raise. Each case has:\n"
+            "- setup: Python statements that import what they need from the callers' modules and build the "
+            "arguments; for a method also the instance;\n"
+            "- call: one Python expression that calls one of the callers (never the target itself);\n"
+            "- observe: names defined in setup whose state the call may change (mutated arguments, the "
+            "instance).\n"
+            "Use only the standard library and the repository itself. No network, files, subprocesses, threads, "
             "sleeping, randomness or current time. No assert statements and no expected values.\n"
             'Return {"cases": [{"setup": "...", "call": "...", "observe": ["..."]}, ...]}.')
 

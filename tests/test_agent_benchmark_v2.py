@@ -109,3 +109,40 @@ def test_refuses_to_mix_designs_or_role_models(tmp_path):
         AB.check_manifest(paths, dict(base, design="v2", role_models={"evaluator": "qwen"}))
     m = AB.check_manifest(paths, dict(base, design="v2", role_models={"evaluator": "judge"}))
     assert json.loads(paths.manifest.read_text())["design"] == "v2" and m["resumed"]
+
+
+@pytest.mark.parametrize("argv,cases,out", [
+    ([], "data/eval/agent_cases.json", "reports/agent_benchmark.json"),
+    (["--design", "v2"], "data/eval/agent_cases_v2.json", "reports/agent_benchmark_v2.json"),
+    (["--design", "v2", "--out", "reports/x.json"], "data/eval/agent_cases_v2.json", "reports/x.json"),
+])
+def test_each_design_has_its_own_cases_and_outputs(monkeypatch, argv, cases, out):
+    seen = {}
+
+    async def fake(a, paths):
+        seen.update(cases=a.cases, records=paths.records)
+        return 0
+
+    monkeypatch.setattr(AB, "main_async", fake)
+    monkeypatch.setattr("sys.argv", ["agent_benchmark.py", *argv])
+    assert AB.main() == 0
+    assert seen["cases"].replace("\\", "/") == cases
+    assert seen["records"] == AB.PROJECT_ROOT / out.replace(".json", ".records.jsonl")
+
+
+def test_v2_report_reads_the_v2_review(tmp_path, monkeypatch):
+    """write_reports must take the human review of the run's own design, never the Iteration 2 one."""
+    monkeypatch.setattr(AB, "PROJECT_ROOT", tmp_path)
+    for d, cond in (("review", "F3"), ("review_v2", "M-v2")):
+        (tmp_path / "reports" / d).mkdir(parents=True)
+        (tmp_path / "reports" / d / "review_results.json").write_text(json.dumps({"tag": cond}))
+    seen = []
+    monkeypatch.setattr(AR, "summarize", lambda records, manifest, buckets=None, review=None: seen.append(review) or {})
+    monkeypatch.setattr(AR, "render_md", lambda s: "")
+    monkeypatch.setattr(AR, "render_csv", lambda s: "")
+    monkeypatch.setattr(AB, "load_records", lambda paths, manifest, hashes: [])
+    for design, tag in (("v1", "F3"), ("v2", "M-v2")):
+        paths = AB.Paths(tmp_path / "reports" / f"b_{design}.json")
+        paths.manifest.write_text(json.dumps({"design": design}))
+        AB.write_reports(paths)
+        assert seen[-1] == {"tag": tag}

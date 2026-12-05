@@ -1,0 +1,100 @@
+{
+  "argv": [
+    "--design",
+    "v2",
+    "--cases",
+    "data/eval/agent_cases.json",
+    "--conditions",
+    "M-v2,M-v2-same",
+    "--phases",
+    "1",
+    "--seeds",
+    "0",
+    "--concurrency",
+    "8",
+    "--out",
+    "reports/agent_benchmark_dev_v2.json"
+  ],
+  "git_commit": "ef72bd1fdb7038fafa9fc9e7e7db62a44c494870+dirty",
+  "created": "2026-12-05 14:19:23",
+  "case_file": "data/eval/agent_cases.json",
+  "case_file_sha256": "fce0d8f0b61109c7bfc403e0d24b08179b48a31a46f570f7e1263f55f682fa82",
+  "cases": 76,
+  "prompt_version": "agents-v2",
+  "prompts_hash": "b1e628043e10e1ab0bb19e4fc95578159dbe5bc219dacfabffbeae6e53b9c5f4",
+  "model": "nodus-coder",
+  "backend": "openai",
+  "max_ctx": 32768,
+  "vllm_version": "0.28.0",
+  "sampling": {
+    "programmer": {
+      "temperature": 0.2
+    },
+    "architect": {
+      "temperature": 0.2
+    },
+    "evaluator": {
+      "temperature": 0.0
+    },
+    "characterizer": {
+      "temperature": 0.0
+    },
+    "max_attempts": 3,
+    "seeds": "attempt n: s*100+n; plan: s*100+50; debate r: s*100+50+r; SN sample i: s*100+70+i"
+  },
+  "conditions": [
+    "M-v2",
+    "M-v2-same"
+  ],
+  "seeds": [
+    0
+  ],
+  "concurrency": 8,
+  "repeat_subset": [
+    "090ad58a0cf7",
+    "0be03af3e4ab",
+    "159a9fa033f1",
+    "18bd3a5bfad8",
+    "1f5d23bb1812",
+    "22cec064de01",
+    "255317e80336",
+    "3a0f01316538",
+    "417ed08b41c1",
+    "49c22aeccc8b",
+    "514943de4cd0",
+    "51e7d24b9f33",
+    "562a26f1bf10",
+    "69c5da3cc70f",
+    "6b46d58bec4f",
+    "6c3f952bd6a4",
+    "85af1dd7173b",
+    "8ea87d011fbc",
+    "97776ab4978f",
+    "9b33e925de5a",
+    "9ca382f1774a",
+    "b0cfacab6f99",
+    "bbfef95ad097",
+    "bd9ea1c5df89",
+    "be97a71ff395",
+    "cd866e22c180",
+    "dc5dca29094c",
+    "e071016a68ef",
+    "ef9abf7b0341",
+    "fdb63247cf06"
+  ],
+  "sn_n": null,
+  "note": "vLLM batching can make outputs slightly non-deterministic; prefix-cache counters are snapshotted per case block (conditions of a case run interleaved)",
+  "design": "v2",
+  "role_models": {
+    "architect": "nodus-coder",
+    "programmer": "nodus-coder",
+    "evaluator": "nodus-judge",
+    "characterizer": "nodus-coder"
+  },
+  "role_endpoints": {
+    "architect": "http://127.0.0.1:8001/v1",
+    "programmer": "http://127.0.0.1:8001/v1",
+    "evaluator": "http://127.0.0.1:8002/v1",
+    "characterizer": "http://127.0.0.1:8001/v1"
+  }
+}

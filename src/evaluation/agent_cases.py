@@ -171,6 +171,17 @@ def build_case_task(api: Any, case: Dict[str, Any], sources: Optional[Dict[str, 
         notes.append("the GNN findings differ from the frozen ones (the frozen ones are used)")
     where = Where(case["file"], sources, root, trusted=True)
     task = build_task([], code, where, scope, context, focus=list(case["findings"]))
+    if case.get("mode") == "repository":
+        # agents v2 (R1): the frozen call sites are the entities the Programmer may edit besides the target
+        from src.api.repo_patch import CallSite
+        sites = []
+        for cs in case["call_sites"]:
+            src = (sources or {}).get(cs["file"])
+            if src is None or hashlib.sha256(src.encode("utf-8")).hexdigest() != cs["file_sha256"]:
+                raise ValueError(f"{case['id']}: call-site file {cs['file']} changed since the cases were built")
+            sites.append(CallSite(file=cs["file"], entity=cs["entity"], lines=list(cs["lines"]),
+                                  texts=list(cs["texts"]), source=cs["source"]))
+        task.mode, task.call_sites = "repository", sites
     return task, notes
 
 
@@ -195,10 +206,10 @@ class FrozenCharacterization:
     async def prepare(self, task: Any) -> list:
         return []
 
-    async def check(self, original: str, patched: str, attempt: int):
+    async def check(self, original: str, patched: str, attempt: int, files: Optional[Dict[str, str]] = None):
         from src.sandbox import characterize as ch
         return await asyncio.to_thread(ch.compare, self.root, self.rel, patched, self.suite, self.spec,
-                                       request_id=self.request_id, attempt=attempt)
+                                       request_id=self.request_id, attempt=attempt, files=files)
 
 
 def case_behaviour(case: Dict[str, Any], request_id: str):

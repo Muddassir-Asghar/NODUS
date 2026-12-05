@@ -63,6 +63,24 @@ async def main() -> int:
                f"{h.get('url')} serves {h.get('served_models', h.get('error'))}")
         if not h.get("reachable"):
             return 1
+        ev = client.for_role("evaluator")
+        if ev != client.endpoint:
+            # agents v2: the Evaluator on its own server (setup_pod_v2.sh, tunnel.sh --two)
+            he = (await client.health()).get("evaluator", {})
+            report("evaluator endpoint", bool(he.get("reachable") and he.get("model_available")),
+                   f"{he.get('url')} serves {he.get('served_models', he.get('error'))}")
+            from src.agents.schemas import Diagnosis, PatchVerdict, PlanCritique
+            task = [{"role": "system", "content": SYSTEM},
+                    {"role": "user", "content": "A patch replaced 16 if-branches of classify(x) by "
+                                                "'return _scale(x) if x in range(16) else -1'. Tests pass."}]
+            for schema in (PatchVerdict, PlanCritique, Diagnosis):
+                try:
+                    j = await client.complete(task, role="evaluator", temperature=0.0, max_tokens=300, seed=0,
+                                              json_schema=schema)
+                    report(f"evaluator {schema.__name__}", isinstance(j.parsed, schema),
+                           f"{j.model}: {j.parsed!r}"[:160])
+                except LLMError as e:
+                    report(f"evaluator {schema.__name__}", False, str(e)[:200])
 
         msgs = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "In one sentence: what is a 'long method' code smell?"}]

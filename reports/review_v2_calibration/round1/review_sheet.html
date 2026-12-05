@@ -1,0 +1,1589 @@
+<!doctype html><meta charset='utf-8'><title>Nodus refactoring review</title>
+<style>body{font-family:system-ui;max-width:1400px;margin:auto}pre{background:#f6f8fa;padding:8px;overflow:auto;font-size:12px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}h2{border-top:2px solid #ccc;padding-top:12px}</style>
+<h1>Blinded refactoring review</h1><p>For each item rate, from 1 (poor) to 5 (excellent): the readability and the design quality of Version A and of Version B, and whether the two versions obviously behave the same (1 = clearly not, 5 = obviously the same). Fill in your copy of ratings_template.csv. Do not open data/eval/review_key_v2_cal1.json before both raters are done.</p>
+<details open><summary><b>Scoring guide</b> (read before rating; it is the same for every item)</summary><h3>Readability</h3><p>How easily a maintainer who has never seen this code understands what it does.</p><ul><li>1: very hard to follow. I had to trace it line by line and still am not sure what it does.</li><li>2: hard. Deep nesting, misleading or meaningless names, or logic scattered over helpers that I have to jump between.</li><li>3: understandable with effort. Some long blocks, a few unclear names, or one confusing step.</li><li>4: clear. Good names and an obvious flow; one small thing could be clearer.</li><li>5: very clear. I understood it on the first read; nothing to improve.</li></ul><h3>Design</h3><p>How well the code is structured: one job per function or class, little duplication, sensible parameters, data used where it lives.</p><ul><li>1: badly structured. Several serious smells: a very long method doing many jobs, many parameters, duplication, or a class reaching into another class&#x27;s data.</li><li>2: poor. Two or more clear smells, or a split that only moves code around: helpers that are called once and pass the same long list of parameters through.</li><li>3: acceptable. One clear smell remains (e.g. a long method, a long parameter list or feature envy), the rest is fine.</li><li>4: good. Responsibilities are clear; at most a minor issue.</li><li>5: very good. Each part has one clear job, no duplication, parameters grouped sensibly; I would not change the structure.</li></ul><h3>Behaviour obviously the same (one score for the pair)</h3><p>Judged by reading only; you do not run anything.</p><ul><li>1: clearly different. I can name an input for which the two versions give a different result, error or side effect.</li><li>2: probably different. Something changed that can change behaviour, e.g. a default value, the order of side effects, an exception type, a condition, or what is returned on an edge case.</li><li>3: cannot tell without running it. The change is too large or too indirect to check by reading.</li><li>4: the same as far as I checked. One spot I did not fully verify.</li><li>5: certainly the same. A pure restructuring: every path does the same thing in both versions.</li></ul><h3>Rules</h3><ul><li>Score each version on its own against the anchors above, not relative to the other version. Two versions get the same score only when they really match the same anchor.</li><li>Use the whole scale. A 1 or a 5 is fine when the anchor fits.</li><li>More helpers or more lines do not by themselves mean a better design; neither does less code.</li><li>Do not try to guess which version is the original or which method produced a change.</li><li>Behaviour: 5 means you are sure. If you are not sure, it is 4 or lower.</li></ul></details>
+<h2>item001</h2><div class='pair'><div><h3>Version A</h3><pre>class _ModelMetaAccessor:
+    &quot;&quot;&quot;
+    Encapsulates access to model and field metadata to avoid
+    inappropriate intimacy in BaseDatabaseIntrospection.
+    &quot;&quot;&quot;
+
+    @staticmethod
+    def is_managed(model):
+        return model._meta.managed
+
+    @staticmethod
+    def is_swapped(model):
+        return model._meta.swapped
+
+    @staticmethod
+    def db_table(model):
+        return model._meta.db_table
+
+    @staticmethod
+    def local_fields(model):
+        return model._meta.local_fields
+
+    @staticmethod
+    def local_many_to_many(model):
+        return model._meta.local_many_to_many
+
+    @staticmethod
+    def is_m2m_managed(field):
+        return field.remote_field.through._meta.managed
+
+    @staticmethod
+    def is_m2m_auto_created(field):
+        return field.remote_field.through._meta.auto_created
+
+
+class BaseDatabaseIntrospection:
+    &quot;&quot;&quot;Encapsulate backend-specific introspection utilities.&quot;&quot;&quot;
+
+    data_types_reverse = {}
+    on_delete_types = {
+        &quot;CASCADE&quot;: DB_CASCADE,
+        &quot;NO ACTION&quot;: DO_NOTHING,
+        &quot;SET DEFAULT&quot;: DB_SET_DEFAULT,
+        &quot;SET NULL&quot;: DB_SET_NULL,
+        # DB_RESTRICT - &quot;RESTRICT&quot; is not supported.
+    }
+
+    def __init__(self, connection):
+        self.connection = connection
+
+    def __del__(self):
+        del self.connection
+
+    def get_field_type(self, data_type, description):
+        &quot;&quot;&quot;
+        Hook for a database backend to use the cursor description to
+        match a Django field type to a database column.
+
+        For Oracle, the column data_type on its own is insufficient to
+        distinguish between a FloatField and IntegerField, for example.
+        &quot;&quot;&quot;
+        return self.data_types_reverse[data_type]
+
+    def identifier_converter(self, name):
+        &quot;&quot;&quot;
+        Apply a conversion to the identifier for the purposes of comparison.
+
+        The default identifier converter is for case sensitive comparison.
+        &quot;&quot;&quot;
+        return name
+
+    def table_names(self, cursor=None, include_views=False):
+        &quot;&quot;&quot;
+        Return a list of names of all tables that exist in the database.
+        Sort the returned table list by Python&#x27;s default sorting. Do NOT use
+        the database&#x27;s ORDER BY here to avoid subtle differences in sorting
+        order between databases.
+        &quot;&quot;&quot;
+
+        def get_names(cursor):
+            return sorted(
+                ti.name
+                for ti in self.get_table_list(cursor)
+                if include_views or ti.type == &quot;t&quot;
+            )
+
+        if cursor is None:
+            with self.connection.cursor() as cursor:
+                return get_names(cursor)
+        return get_names(cursor)
+
+    def get_table_list(self, cursor):
+        &quot;&quot;&quot;
+        Return an unsorted list of TableInfo named tuples of all tables and
+        views that exist in the database.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_table_list() &quot;
+            &quot;method&quot;
+        )
+
+    def get_table_description(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return a description of the table with the DB-API cursor.description
+        interface.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a &quot;
+            &quot;get_table_description() method.&quot;
+        )
+
+    def get_migratable_models(self):
+        from django.apps import apps
+        from django.db import router
+
+        return (
+            model
+            for app_config in apps.get_app_configs()
+            for model in router.get_migratable_models(app_config, self.connection.alias)
+            if model._meta.can_migrate(self.connection)
+        )
+
+    def _get_m2m_table_names(self, model):
+        &quot;&quot;&quot;
+        Return a list of managed M2M table names for the given model.
+        &quot;&quot;&quot;
+        return [
+            f.m2m_db_table()
+            for f in _ModelMetaAccessor.local_many_to_many(model)
+            if _ModelMetaAccessor.is_m2m_managed(f)
+        ]
+
+    def django_table_names(self, only_existing=False, include_views=True):
+        &quot;&quot;&quot;
+        Return a list of all table names that have associated Django models and
+        are in INSTALLED_APPS.
+
+        If only_existing is True, include only the tables in the database.
+        &quot;&quot;&quot;
+        tables = set()
+        for model in self.get_migratable_models():
+            if not _ModelMetaAccessor.is_managed(model):
+                continue
+            tables.add(_ModelMetaAccessor.db_table(model))
+            tables.update(self._get_m2m_table_names(model))
+        tables = list(tables)
+        if only_existing:
+            existing_tables = set(self.table_names(include_views=include_views))
+            tables = [
+                t for t in tables if self.identifier_converter(t) in existing_tables
+            ]
+        return tables
+
+    def installed_models(self, tables):
+        &quot;&quot;&quot;
+        Return a set of all models represented by the provided list of table
+        names.
+        &quot;&quot;&quot;
+        tables = set(map(self.identifier_converter, tables))
+        return {
+            m
+            for m in self.get_migratable_models()
+            if self.identifier_converter(_ModelMetaAccessor.db_table(m)) in tables
+        }
+
+    def _get_m2m_sequences(self, cursor, model):
+        &quot;&quot;&quot;
+        Return a list of sequence information for M2M fields of the given model.
+        &quot;&quot;&quot;
+        sequences = []
+        for f in _ModelMetaAccessor.local_many_to_many(model):
+            # If this is an m2m using an intermediate table,
+            # we don&#x27;t need to reset the sequence.
+            if _ModelMetaAccessor.is_m2m_auto_created(f):
+                sequence = self.get_sequences(cursor, f.m2m_db_table())
+                sequences.extend(
+                    sequence or [{&quot;table&quot;: f.m2m_db_table(), &quot;column&quot;: None}]
+                )
+        return sequences
+
+    def sequence_list(self):
+        &quot;&quot;&quot;
+        Return a list of information about all DB sequences for all models in
+        all apps.
+        &quot;&quot;&quot;
+        sequence_list = []
+        with self.connection.cursor() as cursor:
+            for model in self.get_migratable_models():
+                if not _ModelMetaAccessor.is_managed(model):
+                    continue
+                if _ModelMetaAccessor.is_swapped(model):
+                    continue
+                sequence_list.extend(
+                    self.get_sequences(
+                        cursor,
+                        _ModelMetaAccessor.db_table(model),
+                        _ModelMetaAccessor.local_fields(model),
+                    )
+                )
+                sequence_list.extend(self._get_m2m_sequences(cursor, model))
+        return sequence_list
+
+    def get_sequences(self, cursor, table_name, table_fields=()):
+        &quot;&quot;&quot;
+        Return a list of introspected sequences for table_name. Each sequence
+        is a dict: {&#x27;table&#x27;: &lt;table_name&gt;, &#x27;column&#x27;: &lt;column_name&gt;}. An
+        optional &#x27;name&#x27; key can be added if the backend supports named
+        sequences.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_sequences() &quot;
+            &quot;method&quot;
+        )
+
+    def get_relations(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return a dictionary of
+            {
+                field_name: (field_name_other_table, other_table, db_on_delete)
+            }
+        representing all foreign keys in the given table.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a &quot;
+            &quot;get_relations() method.&quot;
+        )
+
+    def get_primary_key_column(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return the name of the primary key column for the given table.
+        &quot;&quot;&quot;
+        columns = self.get_primary_key_columns(cursor, table_name)
+        return columns[0] if columns else None
+
+    def get_primary_key_columns(self, cursor, table_name):
+        &quot;&quot;&quot;Return a list of primary key columns for the given table.&quot;&quot;&quot;
+        for constraint in self.get_constraints(cursor, table_name).values():
+            if constraint[&quot;primary_key&quot;]:
+                return constraint[&quot;columns&quot;]
+        return None
+
+    def get_constraints(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Retrieve any constraints or keys (unique, pk, fk, check, index)
+        across one or more columns.
+
+        Return a dict mapping constraint names to their attributes,
+        where attributes is a dict with keys:
+         * columns: List of columns this covers
+         * primary_key: True if primary key, False otherwise
+         * unique: True if this is a unique constraint, False otherwise
+         * foreign_key: (table, column) of target, or None
+         * check: True if check constraint, False otherwise
+         * index: True if index, False otherwise.
+         * orders: The order (ASC/DESC) defined for the columns of indexes
+         * type: The type of the index (btree, hash, etc.)
+
+        Some backends may return special constraint names that don&#x27;t exist
+        if they don&#x27;t name constraints of a certain type (e.g. SQLite)
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_constraints() &quot;
+            &quot;method&quot;
+        )</pre></div><div><h3>Version B</h3><pre>class BaseDatabaseIntrospection:
+    &quot;&quot;&quot;Encapsulate backend-specific introspection utilities.&quot;&quot;&quot;
+
+    data_types_reverse = {}
+    on_delete_types = {
+        &quot;CASCADE&quot;: DB_CASCADE,
+        &quot;NO ACTION&quot;: DO_NOTHING,
+        &quot;SET DEFAULT&quot;: DB_SET_DEFAULT,
+        &quot;SET NULL&quot;: DB_SET_NULL,
+        # DB_RESTRICT - &quot;RESTRICT&quot; is not supported.
+    }
+
+    def __init__(self, connection):
+        self.connection = connection
+
+    def __del__(self):
+        del self.connection
+
+    def get_field_type(self, data_type, description):
+        &quot;&quot;&quot;
+        Hook for a database backend to use the cursor description to
+        match a Django field type to a database column.
+
+        For Oracle, the column data_type on its own is insufficient to
+        distinguish between a FloatField and IntegerField, for example.
+        &quot;&quot;&quot;
+        return self.data_types_reverse[data_type]
+
+    def identifier_converter(self, name):
+        &quot;&quot;&quot;
+        Apply a conversion to the identifier for the purposes of comparison.
+
+        The default identifier converter is for case sensitive comparison.
+        &quot;&quot;&quot;
+        return name
+
+    def table_names(self, cursor=None, include_views=False):
+        &quot;&quot;&quot;
+        Return a list of names of all tables that exist in the database.
+        Sort the returned table list by Python&#x27;s default sorting. Do NOT use
+        the database&#x27;s ORDER BY here to avoid subtle differences in sorting
+        order between databases.
+        &quot;&quot;&quot;
+
+        def get_names(cursor):
+            return sorted(
+                ti.name
+                for ti in self.get_table_list(cursor)
+                if include_views or ti.type == &quot;t&quot;
+            )
+
+        if cursor is None:
+            with self.connection.cursor() as cursor:
+                return get_names(cursor)
+        return get_names(cursor)
+
+    def get_table_list(self, cursor):
+        &quot;&quot;&quot;
+        Return an unsorted list of TableInfo named tuples of all tables and
+        views that exist in the database.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_table_list() &quot;
+            &quot;method&quot;
+        )
+
+    def get_table_description(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return a description of the table with the DB-API cursor.description
+        interface.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a &quot;
+            &quot;get_table_description() method.&quot;
+        )
+
+    def get_migratable_models(self):
+        from django.apps import apps
+        from django.db import router
+
+        return (
+            model
+            for app_config in apps.get_app_configs()
+            for model in router.get_migratable_models(app_config, self.connection.alias)
+            if model._meta.can_migrate(self.connection)
+        )
+
+    def django_table_names(self, only_existing=False, include_views=True):
+        &quot;&quot;&quot;
+        Return a list of all table names that have associated Django models and
+        are in INSTALLED_APPS.
+
+        If only_existing is True, include only the tables in the database.
+        &quot;&quot;&quot;
+        tables = set()
+        for model in self.get_migratable_models():
+            if not model._meta.managed:
+                continue
+            tables.add(model._meta.db_table)
+            tables.update(
+                f.m2m_db_table()
+                for f in model._meta.local_many_to_many
+                if f.remote_field.through._meta.managed
+            )
+        tables = list(tables)
+        if only_existing:
+            existing_tables = set(self.table_names(include_views=include_views))
+            tables = [
+                t for t in tables if self.identifier_converter(t) in existing_tables
+            ]
+        return tables
+
+    def installed_models(self, tables):
+        &quot;&quot;&quot;
+        Return a set of all models represented by the provided list of table
+        names.
+        &quot;&quot;&quot;
+        tables = set(map(self.identifier_converter, tables))
+        return {
+            m
+            for m in self.get_migratable_models()
+            if self.identifier_converter(m._meta.db_table) in tables
+        }
+
+    def sequence_list(self):
+        &quot;&quot;&quot;
+        Return a list of information about all DB sequences for all models in
+        all apps.
+        &quot;&quot;&quot;
+        sequence_list = []
+        with self.connection.cursor() as cursor:
+            for model in self.get_migratable_models():
+                if not model._meta.managed:
+                    continue
+                if model._meta.swapped:
+                    continue
+                sequence_list.extend(
+                    self.get_sequences(
+                        cursor, model._meta.db_table, model._meta.local_fields
+                    )
+                )
+                for f in model._meta.local_many_to_many:
+                    # If this is an m2m using an intermediate table,
+                    # we don&#x27;t need to reset the sequence.
+                    if f.remote_field.through._meta.auto_created:
+                        sequence = self.get_sequences(cursor, f.m2m_db_table())
+                        sequence_list.extend(
+                            sequence or [{&quot;table&quot;: f.m2m_db_table(), &quot;column&quot;: None}]
+                        )
+        return sequence_list
+
+    def get_sequences(self, cursor, table_name, table_fields=()):
+        &quot;&quot;&quot;
+        Return a list of introspected sequences for table_name. Each sequence
+        is a dict: {&#x27;table&#x27;: &lt;table_name&gt;, &#x27;column&#x27;: &lt;column_name&gt;}. An
+        optional &#x27;name&#x27; key can be added if the backend supports named
+        sequences.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_sequences() &quot;
+            &quot;method&quot;
+        )
+
+    def get_relations(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return a dictionary of
+            {
+                field_name: (field_name_other_table, other_table, db_on_delete)
+            }
+        representing all foreign keys in the given table.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a &quot;
+            &quot;get_relations() method.&quot;
+        )
+
+    def get_primary_key_column(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return the name of the primary key column for the given table.
+        &quot;&quot;&quot;
+        columns = self.get_primary_key_columns(cursor, table_name)
+        return columns[0] if columns else None
+
+    def get_primary_key_columns(self, cursor, table_name):
+        &quot;&quot;&quot;Return a list of primary key columns for the given table.&quot;&quot;&quot;
+        for constraint in self.get_constraints(cursor, table_name).values():
+            if constraint[&quot;primary_key&quot;]:
+                return constraint[&quot;columns&quot;]
+        return None
+
+    def get_constraints(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Retrieve any constraints or keys (unique, pk, fk, check, index)
+        across one or more columns.
+
+        Return a dict mapping constraint names to their attributes,
+        where attributes is a dict with keys:
+         * columns: List of columns this covers
+         * primary_key: True if primary key, False otherwise
+         * unique: True if this is a unique constraint, False otherwise
+         * foreign_key: (table, column) of target, or None
+         * check: True if check constraint, False otherwise
+         * index: True if index, False otherwise.
+         * orders: The order (ASC/DESC) defined for the columns of indexes
+         * type: The type of the index (btree, hash, etc.)
+
+        Some backends may return special constraint names that don&#x27;t exist
+        if they don&#x27;t name constraints of a certain type (e.g. SQLite)
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_constraints() &quot;
+            &quot;method&quot;
+        )</pre></div></div>
+<h2>item002</h2><div class='pair'><div><h3>Version A</h3><pre>def log_response(
+    message,
+    *args,
+    response=None,
+    request=None,
+    logger=request_logger,
+    level=None,
+    exception=None,
+):
+    &quot;&quot;&quot;
+    Log errors based on HttpResponse status.
+
+    Log 5xx responses as errors and 4xx responses as warnings (unless a level
+    is given as a keyword argument). The HttpResponse status_code and the
+    request are passed to the logger&#x27;s extra parameter.
+    &quot;&quot;&quot;
+    # Check if the response has already been logged. Multiple requests to log
+    # the same response can be received in some cases, e.g., when the
+    # response is the result of an exception and is logged when the exception
+    # is caught, to record the exception.
+    if getattr(response, &quot;_has_been_logged&quot;, False):
+        return
+
+    log_message(
+        logger,
+        message,
+        *args,
+        level=level,
+        status_code=response.status_code,
+        request=request,
+        exception=exception,
+    )
+    response._has_been_logged = True</pre></div><div><h3>Version B</h3><pre>def log_response(
+    message,
+    *args,
+    response=None,
+    request=None,
+    logger=request_logger,
+    level=None,
+    exception=None,
+):
+    &quot;&quot;&quot;
+    Log errors based on HttpResponse status.
+
+    Log 5xx responses as errors and 4xx responses as warnings (unless a level
+    is given as a keyword argument). The HttpResponse status_code and the
+    request are passed to the logger&#x27;s extra parameter.
+    &quot;&quot;&quot;
+    # Check if the response has already been logged. Multiple requests to log
+    # the same response can be received in some cases, e.g., when the
+    # response is the result of an exception and is logged when the exception
+    # is caught, to record the exception.
+    if getattr(response, &quot;_has_been_logged&quot;, False):
+        return
+
+    _log_response_impl(
+        logger,
+        message,
+        *args,
+        level=level,
+        status_code=response.status_code,
+        request=request,
+        exception=exception,
+    )
+    response._has_been_logged = True
+
+
+def _log_response_impl(
+    logger,
+    message,
+    *args,
+    level=None,
+    status_code=None,
+    request=None,
+    exception=None,
+):
+    log_message(
+        logger,
+        message,
+        *args,
+        level=level,
+        status_code=status_code,
+        request=request,
+        exception=exception,
+    )</pre></div></div>
+<h2>item003</h2><div class='pair'><div><h3>Version A</h3><pre>@deprecate_posargs(
+    RemovedInDjango2028Warning,
+    [
+        &quot;fail_silently&quot;,
+        &quot;auth_user&quot;,
+        &quot;auth_password&quot;,
+        &quot;connection&quot;,
+        &quot;html_message&quot;,
+    ],
+)
+def send_mail(
+    subject,
+    message,
+    from_email,
+    recipient_list,
+    *,
+    fail_silently=False,
+    auth_user=None,
+    auth_password=None,
+    connection=None,
+    html_message=None,
+    using=None,
+):
+    &quot;&quot;&quot;
+    Easy wrapper for sending a single message to a recipient list. All members
+    of the recipient list will see the other recipients in the &#x27;To&#x27; field.
+
+    If from_email is None, use the DEFAULT_FROM_EMAIL setting.
+
+    Note: The API for this method is frozen. New code wanting to extend the
+    functionality should use the EmailMessage class directly.
+    &quot;&quot;&quot;
+    # RemovedInDjango2028Warning: change entire implementation to:
+    #   email = EmailMultiAlternatives(
+    #       subject, message, from_email, recipient_list
+    #   )
+    #   if html_message:
+    #       email.attach_alternative(html_message, &quot;text/html&quot;)
+    #   return email.send(using=using)
+    _warn_deprecated_args(
+        fail_silently=fail_silently,
+        auth_user=auth_user,
+        auth_password=auth_password,
+        connection=connection,
+    )
+    connection = _resolve_connection(
+        connection=connection,
+        fail_silently=fail_silently,
+        auth_user=auth_user,
+        auth_password=auth_password,
+    )
+    mail = EmailMultiAlternatives(
+        subject, message, from_email, recipient_list, connection=connection
+    )
+    if html_message:
+        mail.attach_alternative(html_message, &quot;text/html&quot;)
+
+    return mail.send(using=using)
+
+
+def _warn_deprecated_args(*, fail_silently, auth_user, auth_password, connection):
+    if fail_silently:
+        warn_about_external_use(
+            FAIL_SILENTLY_ARG_WARNING, RemovedInDjango2028Warning, skip_frames=2
+        )
+    if auth_user is not None or auth_password is not None:
+        warn_about_external_use(
+            AUTH_ARGS_WARNING, RemovedInDjango2028Warning, skip_frames=2
+        )
+    if connection is not None:
+        warn_about_external_use(
+            CONNECTION_ARG_WARNING, RemovedInDjango2028Warning, skip_frames=2
+        )
+
+
+def _resolve_connection(*, connection, fail_silently, auth_user, auth_password):
+    if using is not None:
+        report_using_incompatibility(
+            connection, fail_silently, auth_user, auth_password
+        )
+    elif connection is None:
+        options = {&quot;fail_silently&quot;: fail_silently}
+        if auth_user is not None:
+            options[&quot;username&quot;] = auth_user
+        if auth_password is not None:
+            options[&quot;password&quot;] = auth_password
+        connection = get_connection(**options)
+    else:
+        if fail_silently:
+            raise TypeError(
+                &quot;fail_silently cannot be used with a connection. &quot;
+                &quot;Pass fail_silently to get_connection() instead.&quot;
+            )
+        if auth_user is not None or auth_password is not None:
+            raise TypeError(
+                &quot;auth_user and auth_password cannot be used with a connection. &quot;
+                &quot;Pass auth_user and auth_password to get_connection() instead.&quot;
+            )
+    return connection</pre></div><div><h3>Version B</h3><pre>@deprecate_posargs(
+    RemovedInDjango2028Warning,
+    [
+        &quot;fail_silently&quot;,
+        &quot;auth_user&quot;,
+        &quot;auth_password&quot;,
+        &quot;connection&quot;,
+        &quot;html_message&quot;,
+    ],
+)
+def send_mail(
+    subject,
+    message,
+    from_email,
+    recipient_list,
+    *,
+    fail_silently=False,
+    auth_user=None,
+    auth_password=None,
+    connection=None,
+    html_message=None,
+    using=None,
+):
+    &quot;&quot;&quot;
+    Easy wrapper for sending a single message to a recipient list. All members
+    of the recipient list will see the other recipients in the &#x27;To&#x27; field.
+
+    If from_email is None, use the DEFAULT_FROM_EMAIL setting.
+
+    Note: The API for this method is frozen. New code wanting to extend the
+    functionality should use the EmailMessage class directly.
+    &quot;&quot;&quot;
+    # RemovedInDjango2028Warning: change entire implementation to:
+    #   email = EmailMultiAlternatives(
+    #       subject, message, from_email, recipient_list
+    #   )
+    #   if html_message:
+    #       email.attach_alternative(html_message, &quot;text/html&quot;)
+    #   return email.send(using=using)
+    if fail_silently:
+        warn_about_external_use(
+            FAIL_SILENTLY_ARG_WARNING, RemovedInDjango2028Warning, skip_frames=1
+        )
+    if auth_user is not None or auth_password is not None:
+        warn_about_external_use(
+            AUTH_ARGS_WARNING, RemovedInDjango2028Warning, skip_frames=1
+        )
+    if connection is not None:
+        warn_about_external_use(
+            CONNECTION_ARG_WARNING, RemovedInDjango2028Warning, skip_frames=1
+        )
+
+    if using is not None:
+        report_using_incompatibility(
+            connection, fail_silently, auth_user, auth_password
+        )
+    elif connection is None:
+        options = {&quot;fail_silently&quot;: fail_silently}
+        if auth_user is not None:
+            options[&quot;username&quot;] = auth_user
+        if auth_password is not None:
+            options[&quot;password&quot;] = auth_password
+        connection = get_connection(**options)
+    else:
+        if fail_silently:
+            raise TypeError(
+                &quot;fail_silently cannot be used with a connection. &quot;
+                &quot;Pass fail_silently to get_connection() instead.&quot;
+            )
+        if auth_user is not None or auth_password is not None:
+            raise TypeError(
+                &quot;auth_user and auth_password cannot be used with a connection. &quot;
+                &quot;Pass auth_user and auth_password to get_connection() instead.&quot;
+            )
+    mail = EmailMultiAlternatives(
+        subject, message, from_email, recipient_list, connection=connection
+    )
+    if html_message:
+        mail.attach_alternative(html_message, &quot;text/html&quot;)
+
+    return mail.send(using=using)</pre></div></div>
+<h2>item004</h2><div class='pair'><div><h3>Version A</h3><pre>def log_response(
+    message,
+    *args,
+    response=None,
+    request=None,
+    logger=request_logger,
+    level=None,
+    exception=None,
+):
+    &quot;&quot;&quot;
+    Log errors based on HttpResponse status.
+
+    Log 5xx responses as errors and 4xx responses as warnings (unless a level
+    is given as a keyword argument). The HttpResponse status_code and the
+    request are passed to the logger&#x27;s extra parameter.
+    &quot;&quot;&quot;
+    # Check if the response has already been logged. Multiple requests to log
+    # the same response can be received in some cases, e.g., when the
+    # response is the result of an exception and is logged when the exception
+    # is caught, to record the exception.
+    if getattr(response, &quot;_has_been_logged&quot;, False):
+        return
+
+    log_message(
+        logger,
+        message,
+        *args,
+        level=level,
+        status_code=response.status_code,
+        request=request,
+        exception=exception,
+    )
+    response._has_been_logged = True</pre></div><div><h3>Version B</h3><pre>def log_response(message, *args, **kwargs):
+    &quot;&quot;&quot;
+    Log errors based on HttpResponse status.
+
+    Log 5xx responses as errors and 4xx responses as warnings (unless a level
+    is given as a keyword argument). The HttpResponse status_code and the
+    request are passed to the logger&#x27;s extra parameter.
+    &quot;&quot;&quot;
+    response = kwargs.get(&#x27;response&#x27;)
+    request = kwargs.get(&#x27;request&#x27;)
+    logger = kwargs.get(&#x27;logger&#x27;, request_logger)
+    level = kwargs.get(&#x27;level&#x27;)
+    exception = kwargs.get(&#x27;exception&#x27;)
+
+    # Check if the response has already been logged. Multiple requests to log
+    # the same response can be received in some cases, e.g., when the
+    # response is the result of an exception and is logged when the exception
+    # is caught, to record the exception.
+    if getattr(response, &quot;_has_been_logged&quot;, False):
+        return
+
+    log_message(
+        logger,
+        message,
+        *args,
+        level=level,
+        status_code=response.status_code,
+        request=request,
+        exception=exception,
+    )
+    response._has_been_logged = True</pre></div></div>
+<h2>item005</h2><div class='pair'><div><h3>Version A</h3><pre>class BaseDatabaseIntrospection:
+    &quot;&quot;&quot;Encapsulate backend-specific introspection utilities.&quot;&quot;&quot;
+
+    data_types_reverse = {}
+    on_delete_types = {
+        &quot;CASCADE&quot;: DB_CASCADE,
+        &quot;NO ACTION&quot;: DO_NOTHING,
+        &quot;SET DEFAULT&quot;: DB_SET_DEFAULT,
+        &quot;SET NULL&quot;: DB_SET_NULL,
+        # DB_RESTRICT - &quot;RESTRICT&quot; is not supported.
+    }
+
+    def __init__(self, connection):
+        self.connection = connection
+
+    def __del__(self):
+        del self.connection
+
+    def get_field_type(self, data_type, description):
+        &quot;&quot;&quot;
+        Hook for a database backend to use the cursor description to
+        match a Django field type to a database column.
+
+        For Oracle, the column data_type on its own is insufficient to
+        distinguish between a FloatField and IntegerField, for example.
+        &quot;&quot;&quot;
+        return self.data_types_reverse[data_type]
+
+    def identifier_converter(self, name):
+        &quot;&quot;&quot;
+        Apply a conversion to the identifier for the purposes of comparison.
+
+        The default identifier converter is for case sensitive comparison.
+        &quot;&quot;&quot;
+        return name
+
+    def table_names(self, cursor=None, include_views=False):
+        &quot;&quot;&quot;
+        Return a list of names of all tables that exist in the database.
+        Sort the returned table list by Python&#x27;s default sorting. Do NOT use
+        the database&#x27;s ORDER BY here to avoid subtle differences in sorting
+        order between databases.
+        &quot;&quot;&quot;
+
+        def get_names(cursor):
+            return sorted(
+                ti.name
+                for ti in self.get_table_list(cursor)
+                if include_views or ti.type == &quot;t&quot;
+            )
+
+        if cursor is None:
+            with self.connection.cursor() as cursor:
+                return get_names(cursor)
+        return get_names(cursor)
+
+    def get_table_list(self, cursor):
+        &quot;&quot;&quot;
+        Return an unsorted list of TableInfo named tuples of all tables and
+        views that exist in the database.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_table_list() &quot;
+            &quot;method&quot;
+        )
+
+    def get_table_description(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return a description of the table with the DB-API cursor.description
+        interface.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a &quot;
+            &quot;get_table_description() method.&quot;
+        )
+
+    def get_migratable_models(self):
+        from django.apps import apps
+        from django.db import router
+
+        return (
+            model
+            for app_config in apps.get_app_configs()
+            for model in router.get_migratable_models(app_config, self.connection.alias)
+            if model._meta.can_migrate(self.connection)
+        )
+
+    def django_table_names(self, only_existing=False, include_views=True):
+        &quot;&quot;&quot;
+        Return a list of all table names that have associated Django models and
+        are in INSTALLED_APPS.
+
+        If only_existing is True, include only the tables in the database.
+        &quot;&quot;&quot;
+        tables = set()
+        for model in self.get_migratable_models():
+            if not model._meta.managed:
+                continue
+            tables.add(model._meta.db_table)
+            tables.update(
+                f.m2m_db_table()
+                for f in model._meta.local_many_to_many
+                if f.remote_field.through._meta.managed
+            )
+        tables = list(tables)
+        if only_existing:
+            existing_tables = set(self.table_names(include_views=include_views))
+            tables = [
+                t for t in tables if self.identifier_converter(t) in existing_tables
+            ]
+        return tables
+
+    def installed_models(self, tables):
+        &quot;&quot;&quot;
+        Return a set of all models represented by the provided list of table
+        names.
+        &quot;&quot;&quot;
+        tables = set(map(self.identifier_converter, tables))
+        return {
+            m
+            for m in self.get_migratable_models()
+            if self.identifier_converter(m._meta.db_table) in tables
+        }
+
+    def sequence_list(self):
+        &quot;&quot;&quot;
+        Return a list of information about all DB sequences for all models in
+        all apps.
+        &quot;&quot;&quot;
+        sequence_list = []
+        with self.connection.cursor() as cursor:
+            for model in self.get_migratable_models():
+                if not model._meta.managed:
+                    continue
+                if model._meta.swapped:
+                    continue
+                sequence_list.extend(
+                    self.get_sequences(
+                        cursor, model._meta.db_table, model._meta.local_fields
+                    )
+                )
+                for f in model._meta.local_many_to_many:
+                    # If this is an m2m using an intermediate table,
+                    # we don&#x27;t need to reset the sequence.
+                    if f.remote_field.through._meta.auto_created:
+                        sequence = self.get_sequences(cursor, f.m2m_db_table())
+                        sequence_list.extend(
+                            sequence or [{&quot;table&quot;: f.m2m_db_table(), &quot;column&quot;: None}]
+                        )
+        return sequence_list
+
+    def get_sequences(self, cursor, table_name, table_fields=()):
+        &quot;&quot;&quot;
+        Return a list of introspected sequences for table_name. Each sequence
+        is a dict: {&#x27;table&#x27;: &lt;table_name&gt;, &#x27;column&#x27;: &lt;column_name&gt;}. An
+        optional &#x27;name&#x27; key can be added if the backend supports named
+        sequences.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_sequences() &quot;
+            &quot;method&quot;
+        )
+
+    def get_relations(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return a dictionary of
+            {
+                field_name: (field_name_other_table, other_table, db_on_delete)
+            }
+        representing all foreign keys in the given table.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a &quot;
+            &quot;get_relations() method.&quot;
+        )
+
+    def get_primary_key_column(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return the name of the primary key column for the given table.
+        &quot;&quot;&quot;
+        columns = self.get_primary_key_columns(cursor, table_name)
+        return columns[0] if columns else None
+
+    def get_primary_key_columns(self, cursor, table_name):
+        &quot;&quot;&quot;Return a list of primary key columns for the given table.&quot;&quot;&quot;
+        for constraint in self.get_constraints(cursor, table_name).values():
+            if constraint[&quot;primary_key&quot;]:
+                return constraint[&quot;columns&quot;]
+        return None
+
+    def get_constraints(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Retrieve any constraints or keys (unique, pk, fk, check, index)
+        across one or more columns.
+
+        Return a dict mapping constraint names to their attributes,
+        where attributes is a dict with keys:
+         * columns: List of columns this covers
+         * primary_key: True if primary key, False otherwise
+         * unique: True if this is a unique constraint, False otherwise
+         * foreign_key: (table, column) of target, or None
+         * check: True if check constraint, False otherwise
+         * index: True if index, False otherwise.
+         * orders: The order (ASC/DESC) defined for the columns of indexes
+         * type: The type of the index (btree, hash, etc.)
+
+        Some backends may return special constraint names that don&#x27;t exist
+        if they don&#x27;t name constraints of a certain type (e.g. SQLite)
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_constraints() &quot;
+            &quot;method&quot;
+        )</pre></div><div><h3>Version B</h3><pre>class BaseDatabaseIntrospection:
+    &quot;&quot;&quot;Encapsulate backend-specific introspection utilities.&quot;&quot;&quot;
+
+    data_types_reverse = {}
+    on_delete_types = {
+        &quot;CASCADE&quot;: DB_CASCADE,
+        &quot;NO ACTION&quot;: DO_NOTHING,
+        &quot;SET DEFAULT&quot;: DB_SET_DEFAULT,
+        &quot;SET NULL&quot;: DB_SET_NULL,
+        # DB_RESTRICT - &quot;RESTRICT&quot; is not supported.
+    }
+
+    def __init__(self, connection):
+        self.connection = connection
+
+    def __del__(self):
+        del self.connection
+
+    def get_field_type(self, data_type, description):
+        &quot;&quot;&quot;
+        Hook for a database backend to use the cursor description to
+        match a Django field type to a database column.
+
+        For Oracle, the column data_type on its own is insufficient to
+        distinguish between a FloatField and IntegerField, for example.
+        &quot;&quot;&quot;
+        return self.data_types_reverse[data_type]
+
+    def identifier_converter(self, name):
+        &quot;&quot;&quot;
+        Apply a conversion to the identifier for the purposes of comparison.
+
+        The default identifier converter is for case sensitive comparison.
+        &quot;&quot;&quot;
+        return name
+
+    def table_names(self, cursor=None, include_views=False):
+        &quot;&quot;&quot;
+        Return a list of names of all tables that exist in the database.
+        Sort the returned table list by Python&#x27;s default sorting. Do NOT use
+        the database&#x27;s ORDER BY here to avoid subtle differences in sorting
+        order between databases.
+        &quot;&quot;&quot;
+
+        def get_names(cursor):
+            return sorted(
+                ti.name
+                for ti in self.get_table_list(cursor)
+                if include_views or ti.type == &quot;t&quot;
+            )
+
+        if cursor is None:
+            with self.connection.cursor() as cursor:
+                return get_names(cursor)
+        return get_names(cursor)
+
+    def get_table_list(self, cursor):
+        &quot;&quot;&quot;
+        Return an unsorted list of TableInfo named tuples of all tables and
+        views that exist in the database.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_table_list() &quot;
+            &quot;method&quot;
+        )
+
+    def get_table_description(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return a description of the table with the DB-API cursor.description
+        interface.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a &quot;
+            &quot;get_table_description() method.&quot;
+        )
+
+    def get_migratable_models(self):
+        from django.apps import apps
+        from django.db import router
+
+        return (
+            model
+            for app_config in apps.get_app_configs()
+            for model in router.get_migratable_models(app_config, self.connection.alias)
+            if model._meta.can_migrate(self.connection)
+        )
+
+    def _get_m2m_table_names(self, model):
+        &quot;&quot;&quot;
+        Return a set of m2m table names for the given model, including only
+        managed through tables.
+        &quot;&quot;&quot;
+        return {
+            f.m2m_db_table()
+            for f in model._meta.local_many_to_many
+            if f.remote_field.through._meta.managed
+        }
+
+    def django_table_names(self, only_existing=False, include_views=True):
+        &quot;&quot;&quot;
+        Return a list of all table names that have associated Django models and
+        are in INSTALLED_APPS.
+
+        If only_existing is True, include only the tables in the database.
+        &quot;&quot;&quot;
+        tables = set()
+        for model in self.get_migratable_models():
+            if not model._meta.managed:
+                continue
+            tables.add(model._meta.db_table)
+            tables.update(self._get_m2m_table_names(model))
+        tables = list(tables)
+        if only_existing:
+            existing_tables = set(self.table_names(include_views=include_views))
+            tables = [
+                t for t in tables if self.identifier_converter(t) in existing_tables
+            ]
+        return tables
+
+    def installed_models(self, tables):
+        &quot;&quot;&quot;
+        Return a set of all models represented by the provided list of table
+        names.
+        &quot;&quot;&quot;
+        tables = set(map(self.identifier_converter, tables))
+        return {
+            m
+            for m in self.get_migratable_models()
+            if self.identifier_converter(m._meta.db_table) in tables
+        }
+
+    def _get_m2m_sequences(self, cursor, model):
+        &quot;&quot;&quot;
+        Return a list of sequence info for the m2m fields of the given model.
+        &quot;&quot;&quot;
+        sequences = []
+        for f in model._meta.local_many_to_many:
+            # If this is an m2m using an intermediate table,
+            # we don&#x27;t need to reset the sequence.
+            if f.remote_field.through._meta.auto_created:
+                sequence = self.get_sequences(cursor, f.m2m_db_table())
+                sequences.extend(
+                    sequence or [{&quot;table&quot;: f.m2m_db_table(), &quot;column&quot;: None}]
+                )
+        return sequences
+
+    def sequence_list(self):
+        &quot;&quot;&quot;
+        Return a list of information about all DB sequences for all models in
+        all apps.
+        &quot;&quot;&quot;
+        sequence_list = []
+        with self.connection.cursor() as cursor:
+            for model in self.get_migratable_models():
+                if not model._meta.managed:
+                    continue
+                if model._meta.swapped:
+                    continue
+                sequence_list.extend(
+                    self.get_sequences(
+                        cursor, model._meta.db_table, model._meta.local_fields
+                    )
+                )
+                sequence_list.extend(self._get_m2m_sequences(cursor, model))
+        return sequence_list
+
+    def get_sequences(self, cursor, table_name, table_fields=()):
+        &quot;&quot;&quot;
+        Return a list of introspected sequences for table_name. Each sequence
+        is a dict: {&#x27;table&#x27;: &lt;table_name&gt;, &#x27;column&#x27;: &lt;column_name&gt;}. An
+        optional &#x27;name&#x27; key can be added if the backend supports named
+        sequences.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_sequences() &quot;
+            &quot;method&quot;
+        )
+
+    def get_relations(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return a dictionary of
+            {
+                field_name: (field_name_other_table, other_table, db_on_delete)
+            }
+        representing all foreign keys in the given table.
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a &quot;
+            &quot;get_relations() method.&quot;
+        )
+
+    def get_primary_key_column(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Return the name of the primary key column for the given table.
+        &quot;&quot;&quot;
+        columns = self.get_primary_key_columns(cursor, table_name)
+        return columns[0] if columns else None
+
+    def get_primary_key_columns(self, cursor, table_name):
+        &quot;&quot;&quot;Return a list of primary key columns for the given table.&quot;&quot;&quot;
+        for constraint in self.get_constraints(cursor, table_name).values():
+            if constraint[&quot;primary_key&quot;]:
+                return constraint[&quot;columns&quot;]
+        return None
+
+    def get_constraints(self, cursor, table_name):
+        &quot;&quot;&quot;
+        Retrieve any constraints or keys (unique, pk, fk, check, index)
+        across one or more columns.
+
+        Return a dict mapping constraint names to their attributes,
+        where attributes is a dict with keys:
+         * columns: List of columns this covers
+         * primary_key: True if primary key, False otherwise
+         * unique: True if this is a unique constraint, False otherwise
+         * foreign_key: (table, column) of target, or None
+         * check: True if check constraint, False otherwise
+         * index: True if index, False otherwise.
+         * orders: The order (ASC/DESC) defined for the columns of indexes
+         * type: The type of the index (btree, hash, etc.)
+
+        Some backends may return special constraint names that don&#x27;t exist
+        if they don&#x27;t name constraints of a certain type (e.g. SQLite)
+        &quot;&quot;&quot;
+        raise NotImplementedError(
+            &quot;subclasses of BaseDatabaseIntrospection may require a get_constraints() &quot;
+            &quot;method&quot;
+        )</pre></div></div>
+<h2>item006</h2><div class='pair'><div><h3>Version A</h3><pre>class BaseAdapter:
+    &quot;&quot;&quot;The Base Transport Adapter&quot;&quot;&quot;
+
+    def __init__(self) -&gt; None:
+        super().__init__()
+
+    def send(
+        self,
+        request: PreparedRequest,
+        stream: bool = False,
+        timeout: _t.TimeoutType = None,
+        verify: _t.VerifyType = True,
+        cert: _t.CertType = None,
+        proxies: dict[str, str] | None = None,
+    ) -&gt; Response:
+        &quot;&quot;&quot;Sends PreparedRequest object. Returns Response object.
+
+        :param request: The :class:`PreparedRequest &lt;PreparedRequest&gt;` being sent.
+        :param stream: (optional) Whether to stream the request content.
+        :param timeout: (optional) How long to wait for the server to send
+            data before giving up, as a float, or a :ref:`(connect timeout,
+            read timeout) &lt;timeouts&gt;` tuple.
+        :type timeout: float or tuple
+        :param verify: (optional) Either a boolean, in which case it controls whether we verify
+            the server&#x27;s TLS certificate, or a string, in which case it must be a path
+            to a CA bundle to use
+        :param cert: (optional) Any user-provided SSL certificate to be trusted.
+        :param proxies: (optional) The proxies dictionary to apply to the request.
+        &quot;&quot;&quot;
+        raise NotImplementedError
+
+    def close(self) -&gt; None:
+        &quot;&quot;&quot;Cleans up adapter specific items.&quot;&quot;&quot;
+        raise NotImplementedError</pre></div><div><h3>Version B</h3><pre>class BaseAdapter:
+    &quot;&quot;&quot;The Base Transport Adapter&quot;&quot;&quot;
+
+    def __init__(self) -&gt; None:
+        super().__init__()
+
+    def send(
+        self,
+        request: PreparedRequest,
+        stream: bool = False,
+        timeout: _t.TimeoutType = None,
+        verify: _t.VerifyType = True,
+        cert: _t.CertType = None,
+        proxies: dict[str, str] | None = None,
+    ) -&gt; Response:
+        &quot;&quot;&quot;Sends PreparedRequest object. Returns Response object.
+
+        :param request: The :class:`PreparedRequest &lt;PreparedRequest&gt;` being sent.
+        :param stream: (optional) Whether to stream the request content.
+        :param timeout: (optional) How long to wait for the server to send
+            data before giving up, as a float, or a :ref:`(connect timeout,
+            read timeout) &lt;timeouts&gt;` tuple.
+        :type timeout: float or tuple
+        :param verify: (optional) Either a boolean, in which case it controls whether we verify
+            the server&#x27;s TLS certificate, or a string, in which case it must be a path
+            to a CA bundle to use
+        :param cert: (optional) Any user-provided SSL certificate to be trusted.
+        :param proxies: (optional) The proxies dictionary to apply to the request.
+        &quot;&quot;&quot;
+        self._send_impl(
+            request=request,
+            stream=stream,
+            timeout=timeout,
+            verify=verify,
+            cert=cert,
+            proxies=proxies,
+        )
+
+    def _send_impl(
+        self,
+        request: PreparedRequest,
+        stream: bool,
+        timeout: _t.TimeoutType,
+        verify: _t.VerifyType,
+        cert: _t.CertType,
+        proxies: dict[str, str] | None,
+    ) -&gt; Response:
+        &quot;&quot;&quot;Internal implementation for sending a request.
+
+        Subclasses should override this method to provide the actual
+        transport logic.
+        &quot;&quot;&quot;
+        raise NotImplementedError
+
+    def close(self) -&gt; None:
+        &quot;&quot;&quot;Cleans up adapter specific items.&quot;&quot;&quot;
+        raise NotImplementedError</pre></div></div>
+<h2>item007</h2><div class='pair'><div><h3>Version A</h3><pre>@deprecate_posargs(
+    RemovedInDjango2028Warning,
+    [
+        &quot;fail_silently&quot;,
+        &quot;auth_user&quot;,
+        &quot;auth_password&quot;,
+        &quot;connection&quot;,
+        &quot;html_message&quot;,
+    ],
+)
+def send_mail(
+    subject,
+    message,
+    from_email,
+    recipient_list,
+    *,
+    fail_silently=False,
+    auth_user=None,
+    auth_password=None,
+    connection=None,
+    html_message=None,
+    using=None,
+):
+    &quot;&quot;&quot;
+    Easy wrapper for sending a single message to a recipient list. All members
+    of the recipient list will see the other recipients in the &#x27;To&#x27; field.
+
+    If from_email is None, use the DEFAULT_FROM_EMAIL setting.
+
+    Note: The API for this method is frozen. New code wanting to extend the
+    functionality should use the EmailMessage class directly.
+    &quot;&quot;&quot;
+    # RemovedInDjango2028Warning: change entire implementation to:
+    #   email = EmailMultiAlternatives(
+    #       subject, message, from_email, recipient_list
+    #   )
+    #   if html_message:
+    #       email.attach_alternative(html_message, &quot;text/html&quot;)
+    #   return email.send(using=using)
+    if fail_silently:
+        warn_about_external_use(
+            FAIL_SILENTLY_ARG_WARNING, RemovedInDjango2028Warning, skip_frames=1
+        )
+    if auth_user is not None or auth_password is not None:
+        warn_about_external_use(
+            AUTH_ARGS_WARNING, RemovedInDjango2028Warning, skip_frames=1
+        )
+    if connection is not None:
+        warn_about_external_use(
+            CONNECTION_ARG_WARNING, RemovedInDjango2028Warning, skip_frames=1
+        )
+
+    if using is not None:
+        report_using_incompatibility(
+            connection, fail_silently, auth_user, auth_password
+        )
+    elif connection is None:
+        options = {&quot;fail_silently&quot;: fail_silently}
+        if auth_user is not None:
+            options[&quot;username&quot;] = auth_user
+        if auth_password is not None:
+            options[&quot;password&quot;] = auth_password
+        connection = get_connection(**options)
+    else:
+        if fail_silently:
+            raise TypeError(
+                &quot;fail_silently cannot be used with a connection. &quot;
+                &quot;Pass fail_silently to get_connection() instead.&quot;
+            )
+        if auth_user is not None or auth_password is not None:
+            raise TypeError(
+                &quot;auth_user and auth_password cannot be used with a connection. &quot;
+                &quot;Pass auth_user and auth_password to get_connection() instead.&quot;
+            )
+    mail = EmailMultiAlternatives(
+        subject, message, from_email, recipient_list, connection=connection
+    )
+    if html_message:
+        mail.attach_alternative(html_message, &quot;text/html&quot;)
+
+    return mail.send(using=using)</pre></div><div><h3>Version B</h3><pre>from dataclasses import dataclass
+
+
+@dataclass
+class _SendMailOptions:
+    fail_silently: bool
+    auth_user: str | None
+    auth_password: str | None
+    connection: object | None
+    using: str | None
+
+    def _warn_deprecated(self):
+        if self.fail_silently:
+            warn_about_external_use(
+                FAIL_SILENTLY_ARG_WARNING, RemovedInDjango2028Warning, skip_frames=2
+            )
+        if self.auth_user is not None or self.auth_password is not None:
+            warn_about_external_use(
+                AUTH_ARGS_WARNING, RemovedInDjango2028Warning, skip_frames=2
+            )
+        if self.connection is not None:
+            warn_about_external_use(
+                CONNECTION_ARG_WARNING, RemovedInDjango2028Warning, skip_frames=2
+            )
+
+    def _resolve_connection(self):
+        if self.using is not None:
+            report_using_incompatibility(
+                self.connection, self.fail_silently, self.auth_user, self.auth_password
+            )
+            return self.connection
+        elif self.connection is None:
+            options = {&quot;fail_silently&quot;: self.fail_silently}
+            if self.auth_user is not None:
+                options[&quot;username&quot;] = self.auth_user
+            if self.auth_password is not None:
+                options[&quot;password&quot;] = self.auth_password
+            return get_connection(**options)
+        else:
+            if self.fail_silently:
+                raise TypeError(
+                    &quot;fail_silently cannot be used with a connection. &quot;
+                    &quot;Pass fail_silently to get_connection() instead.&quot;
+                )
+            if self.auth_user is not None or self.auth_password is not None:
+                raise TypeError(
+                    &quot;auth_user and auth_password cannot be used with a connection. &quot;
+                    &quot;Pass auth_user and auth_password to get_connection() instead.&quot;
+                )
+            return self.connection
+
+
+@deprecate_posargs(
+    RemovedInDjango2028Warning,
+    [
+        &quot;fail_silently&quot;,
+        &quot;auth_user&quot;,
+        &quot;auth_password&quot;,
+        &quot;connection&quot;,
+        &quot;html_message&quot;,
+    ],
+)
+def send_mail(
+    subject,
+    message,
+    from_email,
+    recipient_list,
+    *,
+    fail_silently=False,
+    auth_user=None,
+    auth_password=None,
+    connection=None,
+    html_message=None,
+    using=None,
+):
+    &quot;&quot;&quot;
+    Easy wrapper for sending a single message to a recipient list. All members
+    of the recipient list will see the other recipients in the &#x27;To&#x27; field.
+
+    If from_email is None, use the DEFAULT_FROM_EMAIL setting.
+
+    Note: The API for this method is frozen. New code wanting to extend the
+    functionality should use the EmailMessage class directly.
+    &quot;&quot;&quot;
+    # RemovedInDjango2028Warning: change entire implementation to:
+    #   email = EmailMultiAlternatives(
+    #       subject, message, from_email, recipient_list
+    #   )
+    #   if html_message:
+    #       email.attach_alternative(html_message, &quot;text/html&quot;)
+    #   return email.send(using=using)
+    options = _SendMailOptions(
+        fail_silently=fail_silently,
+        auth_user=auth_user,
+        auth_password=auth_password,
+        connection=connection,
+        using=using,
+    )
+    options._warn_deprecated()
+    resolved_connection = options._resolve_connection()
+
+    mail = EmailMultiAlternatives(
+        subject, message, from_email, recipient_list, connection=resolved_connection
+    )
+    if html_message:
+        mail.attach_alternative(html_message, &quot;text/html&quot;)
+
+    return mail.send(using=using)</pre></div></div>
+<h2>item008</h2><div class='pair'><div><h3>Version A</h3><pre>class BaseAdapter:
+    &quot;&quot;&quot;The Base Transport Adapter&quot;&quot;&quot;
+
+    def __init__(self) -&gt; None:
+        super().__init__()
+
+    def send(
+        self,
+        request: PreparedRequest,
+        *args: Any,
+        **kwargs: Any,
+    ) -&gt; Response:
+        &quot;&quot;&quot;Sends PreparedRequest object. Returns Response object.
+
+        :param request: The :class:`PreparedRequest &lt;PreparedRequest&gt;` being sent.
+        :param stream: (optional) Whether to stream the request content.
+        :param timeout: (optional) How long to wait for the server to send
+            data before giving up, as a float, or a :ref:`(connect timeout,
+            read timeout) &lt;timeouts&gt;` tuple.
+        :type timeout: float or tuple
+        :param verify: (optional) Either a boolean, in which case it controls whether we verify
+            the server&#x27;s TLS certificate, or a string, in which case it must be a path
+            to a CA bundle to use
+        :param cert: (optional) Any user-provided SSL certificate to be trusted.
+        :param proxies: (optional) The proxies dictionary to apply to the request.
+        &quot;&quot;&quot;
+        raise NotImplementedError
+
+    def close(self) -&gt; None:
+        &quot;&quot;&quot;Cleans up adapter specific items.&quot;&quot;&quot;
+        raise NotImplementedError</pre></div><div><h3>Version B</h3><pre>class BaseAdapter:
+    &quot;&quot;&quot;The Base Transport Adapter&quot;&quot;&quot;
+
+    def __init__(self) -&gt; None:
+        super().__init__()
+
+    def send(
+        self,
+        request: PreparedRequest,
+        stream: bool = False,
+        timeout: _t.TimeoutType = None,
+        verify: _t.VerifyType = True,
+        cert: _t.CertType = None,
+        proxies: dict[str, str] | None = None,
+    ) -&gt; Response:
+        &quot;&quot;&quot;Sends PreparedRequest object. Returns Response object.
+
+        :param request: The :class:`PreparedRequest &lt;PreparedRequest&gt;` being sent.
+        :param stream: (optional) Whether to stream the request content.
+        :param timeout: (optional) How long to wait for the server to send
+            data before giving up, as a float, or a :ref:`(connect timeout,
+            read timeout) &lt;timeouts&gt;` tuple.
+        :type timeout: float or tuple
+        :param verify: (optional) Either a boolean, in which case it controls whether we verify
+            the server&#x27;s TLS certificate, or a string, in which case it must be a path
+            to a CA bundle to use
+        :param cert: (optional) Any user-provided SSL certificate to be trusted.
+        :param proxies: (optional) The proxies dictionary to apply to the request.
+        &quot;&quot;&quot;
+        raise NotImplementedError
+
+    def close(self) -&gt; None:
+        &quot;&quot;&quot;Cleans up adapter specific items.&quot;&quot;&quot;
+        raise NotImplementedError</pre></div></div>

@@ -447,29 +447,62 @@ def _import_base(index, rel: str, node: ast.ImportFrom) -> str:
     return node.module or ""
 
 
+# Parsed files and module indexes, reused across calls: the caller check runs on every attempt and
+# repository_check runs it once per changed module, over repositories of thousands of files (django:
+# ~2,800). The trees are only read, never modified.
+_TREE_CACHE_MAX = 30000
+_trees: Dict[Tuple[str, int], Optional[ast.Module]] = {}
+_indexes: Dict[int, Any] = {}
+
+
+def _parsed(rel: str, code: str) -> Optional[ast.Module]:
+    key = (rel, hash(code))
+    if key not in _trees:
+        if len(_trees) >= _TREE_CACHE_MAX:
+            _trees.clear()
+        try:
+            _trees[key] = ast.parse(code)
+        except (SyntaxError, ValueError, RecursionError):
+            _trees[key] = None
+    return _trees[key]
+
+
+def _module_index(sources: Dict[str, str]):
+    from src.api.projects import ModuleIndex
+    key = hash(frozenset(sources))
+    if key not in _indexes:
+        if len(_indexes) > 16:
+            _indexes.clear()
+        _indexes[key] = ModuleIndex(sources.keys())
+    return _indexes[key]
+
+
 def external_breaks(sources: Dict[str, str], rel: str, original: str, patched: str,
-                    collect: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                    collect: Optional[List[Dict[str, Any]]] = None, strict: bool = False) -> Dict[str, Any]:
     """Uses, in *other* files of the project, of names defined in module ``rel``, and the ones the
     patch breaks: a used name that no longer exists, or a call whose arguments (positional count and
     keyword names as written) no longer bind to the new signature. Private names count too.
 
     Calls through receivers that cannot be resolved to a class of the module are counted in
     ``external_callers`` but not checked (``resolved`` is the checked share). With ``collect``,
-    every resolved use is appended as {file, line, symbol, text} (graph_summary's repository level)."""
-    from src.api.projects import ModuleIndex
+    every resolved use is appended as {file, line, symbol, text} (graph_summary's repository level).
+
+    ``strict`` (repository mode, where ``sources`` are the *patched* files and the callers may have
+    been rewritten): a checked call that does not bind to the new signature is a break even if it
+    did not bind to the old one either. repository_check subtracts the calls that already failed
+    to bind before the patch, so a pre-existing mismatch is not blamed on it."""
     if not sources or rel not in sources:
         return {"external_callers": 0, "resolved": 0, "breaks": [], "files": 0}
-    index = ModuleIndex(sources.keys())
+    index = _module_index(sources)
     before, after = _ModuleAPI(original), _ModuleAPI(patched)
     method_names = {m for c in before.classes.values() for m in _class_members(c)}
     trees: Dict[str, ast.Module] = {}
     for f, code in sources.items():
         if f == rel or not f.endswith(".py"):
             continue
-        try:
-            trees[f] = ast.parse(code)
-        except SyntaxError:
-            continue
+        tree = _parsed(f, code)
+        if tree is not None:
+            trees[f] = tree
 
     def resolve(dotted: str) -> Optional[str]:
         return index.resolve(dotted) if dotted else None
@@ -537,7 +570,7 @@ def external_breaks(sources: Dict[str, str], rel: str, original: str, patched: s
             resolved += 1
             ok_old = _binds(before.names[sym], call, False) if sym in before.names else None
             ok_new = _binds(after.names[sym], call, False)
-        if ok_old and ok_new is False:
+        if (ok_old or strict) and ok_new is False:
             report(f, call, f"calls {ast.unparse(call)[:120]}: the arguments no longer fit the new signature")
 
     def check_member(f: str, node, cls: str, name: str, call: Optional[ast.Call], via_instance: bool) -> None:
@@ -556,7 +589,7 @@ def external_breaks(sources: Dict[str, str], rel: str, original: str, patched: s
         if call is not None and isinstance(old_m, _FN) and "property" not in _decorators(old_m):
             ok_old = _binds(old_m, call, _drop_for(old_m, via_instance))
             ok_new = _binds(new_m, call, _drop_for(new_m, via_instance))
-            if ok_old and ok_new is False:
+            if (ok_old or strict) and ok_new is False:
                 report(f, call, f"calls {ast.unparse(call)[:120]}: the arguments no longer fit "
                                 f"{cls}.{name}'s new signature")
 
@@ -691,6 +724,120 @@ def external_breaks(sources: Dict[str, str], rel: str, original: str, patched: s
         scan(tree.body, {}, None)
 
     return {"external_callers": uses, "resolved": resolved, "breaks": breaks, "files": len(files_using)}
+
+
+# ------------------------------------------------------------------------------------------
+# repository mode (instructions_agents_v2.md §4, R1)
+# ------------------------------------------------------------------------------------------
+def internal_call_mismatches(code: str) -> Set[str]:
+    """Calls inside a module that do not bind to the module's own definitions: ``f(...)`` of a
+    top-level function and ``self.m(...)`` / ``cls.m(...)`` of a method of the enclosing top-level
+    class. Name shadowing is not resolved, so the result is only meaningful as a difference between
+    the original and the patched module (repository_check)."""
+    tree = ast.parse(code)
+    tops = {n.name: n for n in tree.body if isinstance(n, _FN)}
+    out: Set[str] = set()
+
+    def calls(root, cls: Optional[ast.ClassDef]):
+        members = _class_members(cls) if cls is not None else {}
+        for node in ast.walk(root):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            target, drop = None, False
+            if isinstance(fn, ast.Name) and fn.id in tops:
+                target = tops[fn.id]
+            elif cls is not None and isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) \
+                    and fn.value.id in ("self", "cls") and isinstance(members.get(fn.attr), _FN):
+                target = members[fn.attr]
+                drop = _drop_for(target, True)
+            if target is not None and _binds(target, node, drop) is False:
+                out.add(" ".join(ast.unparse(node).split())[:160])
+
+    for n in tree.body:
+        calls(n, n if isinstance(n, ast.ClassDef) else None)
+    return out
+
+
+def _break_key(b: str) -> Tuple[str, str]:
+    """'file:line text' -> (file, text): the same mismatch at a shifted line is the same mismatch."""
+    head, _, text = b.partition(" ")
+    return head.rsplit(":", 1)[0], text
+
+
+_baseline: Dict[Tuple[str, int], Set[Tuple[str, str]]] = {}
+
+
+def _sources_key(sources: Dict[str, str]) -> int:
+    """A cheap in-process key of a repository version (str hashes are cached by Python)."""
+    return hash(frozenset((k, hash(v)) for k, v in sources.items()))
+
+
+def repository_check(sources: Dict[str, str], patched: Dict[str, str], rel: str, target: str,
+                     edited: Sequence[Tuple[str, str]] = ()) -> Dict[str, Any]:
+    """Checks of a multi-file patch (``patched``: the changed files) against the repository
+    ``sources``:
+
+    * interface    every public name (not private by convention) of every changed module keeps a
+                   call-compatible signature (interface_changes); modules with a private path
+                   component are internal and skipped;
+    * signatures   the edited call-site entities (every edited entity but the target) keep their
+                   own parameters;
+    * callers      every use of a changed module's names anywhere in the patched repository still
+                   resolves and binds (external_breaks, strict) and the module's own calls still bind
+                   (internal_call_mismatches), minus the mismatches that existed before the patch;
+    * smells       target smells resolved in the target module (smell_delta) and smells introduced
+                   in any changed module."""
+    from src.api import repo_patch as rp
+    after_sources = {**sources, **patched}
+    removed: List[str] = []
+    incompatible: List[str] = []
+    signature_changes: List[str] = []
+    breaks: List[str] = []
+    callers = resolved = 0
+    introduced: List[str] = []
+    repo_key = _sources_key(sources)
+    for f in sorted(patched):
+        old, new = sources.get(f, ""), patched[f]
+        label = "" if f == rel else f"{f}: "
+        if not rp.private_module(f):
+            ic = interface_changes(old, new)
+            removed += [label + x for x in ic["removed"]]
+            incompatible += [label + x for x in ic["changed"]]
+        # callers of this module anywhere in the patched repository
+        key = (f, repo_key)
+        if key not in _baseline:
+            pre = external_breaks(sources, f, old, old, strict=True)["breaks"]
+            _baseline[key] = {_break_key(b) for b in pre}
+        ext = external_breaks(after_sources, f, old, new, strict=True)
+        callers += ext["external_callers"]
+        resolved += ext["resolved"]
+        breaks += [b for b in ext["breaks"] if _break_key(b) not in _baseline[key]]
+        inner = internal_call_mismatches(new) - internal_call_mismatches(old)
+        breaks += [f"{f}: call {c} no longer fits the definition in the same module" for c in sorted(inner)]
+        if f != rel:
+            before_s = metric_smells(old)
+            introduced += [f"{t} @ {f}::{e}" for t, e in sorted(metric_smells(new) - before_s)]
+    top_target = target.split(".")[0]
+    for f, ent in edited:
+        if f == rel and ent.split(".")[0] == top_target:
+            continue
+        try:
+            o = rp.find_entity(ast.parse(sources[f]), ent)
+            n = rp.find_entity(ast.parse(after_sources[f]), ent)
+        except (KeyError, SyntaxError):
+            continue
+        if o is not None and n is None:
+            signature_changes.append(f"{f} :: {ent} was removed")
+        elif o is not None and rp.signature_text(o) != rp.signature_text(n):
+            signature_changes.append(f"{f} :: {ent} changed its parameters ({rp.signature_text(o)} -> "
+                                     f"{rp.signature_text(n)}); call-site entities keep their signatures")
+    target_code = patched.get(rel, sources[rel])
+    sd = smell_delta(sources[rel], target_code, top_target)
+    return {"removed": removed, "incompatible": incompatible, "signature_changes": signature_changes,
+            "breaks": breaks, "external_callers": callers, "external_resolved": resolved,
+            "smells": {**sd, "introduced": sd["introduced"] + introduced},
+            "target_missing": top_target not in _defined_names(target_code)}
 
 
 # ------------------------------------------------------------------------------------------

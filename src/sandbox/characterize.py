@@ -197,6 +197,7 @@ class Suite:
     usable: bool = False
     reason: str = ""
     usage: Optional[Dict[str, Any]] = None
+    boundary: List[str] = field(default_factory=list)   # repository mode: the caller entities the cases call
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), indent=1)
@@ -248,11 +249,13 @@ def _harness_files(cases: List[Dict[str, Any]]) -> Dict[str, str]:
 
 def _run_harness(project_root: Path, rel: str, code: str, cases: List[Dict[str, Any]], spec: dr.TestSpec,
                  image: str, *, hash_seed: int, coverage: Optional[Tuple[int, int]] = None,
-                 run_id: Optional[str] = None) -> Tuple[Optional[Any], str]:
-    """(parsed harness output, raw output). Coverage mode returns the coverage dict."""
+                 run_id: Optional[str] = None, files: Optional[Dict[str, str]] = None) -> Tuple[Optional[Any], str]:
+    """(parsed harness output, raw output). Coverage mode returns the coverage dict. ``files``:
+    other files of a repository-mode patch."""
     clean, _ = dr.clean_copy(project_root)
     rid = run_id or uuid.uuid4().hex[:16]
-    run = dr.make_run_dir(clean, rid, {rel: code, **_harness_files(cases)})
+    others = {f: c for f, c in (files or {}).items() if f != rel}
+    run = dr.make_run_dir(clean, rid, {**others, rel: code, **_harness_files(cases)})
     argv = ["python", f"/workspace/{HARNESS_DIR}/harness.py", f"/workspace/{HARNESS_DIR}/cases.json"]
     if coverage is not None:
         argv += ["--coverage", f"/workspace/{rel}", str(coverage[0]), str(coverage[1])]
@@ -334,11 +337,15 @@ def record_suite(project_root: Path, rel: str, code: str, *, target: str, kind: 
 
 
 def compare(project_root: Path, rel: str, patched: str, suite: Suite, spec: dr.TestSpec, *,
-            request_id: Optional[str] = None, attempt: int = 1) -> Optional[BehaviourRun]:
-    """Run the frozen suite on the patched module and compare with the recording. None when the
-    suite is not usable (< 3 cases or < 50 % coverage): no behaviour check happened."""
+            request_id: Optional[str] = None, attempt: int = 1,
+            files: Optional[Dict[str, str]] = None) -> Optional[BehaviourRun]:
+    """Run the frozen suite on the patched module (and, in repository mode, the other patched
+    ``files``) and compare with the recording. None when the suite is not usable (< 3 cases or
+    < 50 % coverage): no behaviour check happened."""
     from src.sandbox import snapshot as S
-    cmd = f"characterization: {len(suite.cases)} case(s) of {suite.target}"
+    cmd = (f"characterization: {len(suite.cases)} case(s) of {suite.target}" if not suite.boundary else
+           f"boundary characterization: {len(suite.cases)} case(s) through {len(suite.boundary)} caller(s) of "
+           f"{suite.target}")
 
     def br(verdict: str, rc_after: Optional[int], tail: str = "", ms: float = 0.0, timed_out: bool = False) -> BehaviourRun:
         return BehaviourRun(kind="characterization", sandbox="docker", command=cmd, returncode_before=0,
@@ -358,8 +365,9 @@ def compare(project_root: Path, rel: str, patched: str, suite: Suite, spec: dr.T
         return br("inconclusive", None, dep.error)
     import time
     t0 = time.perf_counter()
-    rid = f"{(request_id or uuid.uuid4().hex)[:24]}-{attempt}-char"
-    got, out = _run_harness(project_root, rel, patched, suite.cases, spec, dep.tag, hash_seed=0, run_id=rid)
+    rid = f"{dr.run_key(request_id)}-{attempt}-char"
+    got, out = _run_harness(project_root, rel, patched, suite.cases, spec, dep.tag, hash_seed=0, run_id=rid,
+                            files=files)
     ms = (time.perf_counter() - t0) * 1000.0
     if got is None:
         return br("error", None, "the harness did not finish on the patched code:\n" + dr.failure_tail(out), ms,
@@ -425,3 +433,75 @@ async def get_or_create_suite(llm: Any, project_root: Path, rel: str, code: str,
                                     end=end, cases=cases, spec=spec, import_name=import_name, usage=usage)
     store_suite(code, suite)
     return suite, True
+
+
+# ------------------------------------------------------------------------------------------
+# boundary characterization (repository mode, instructions_agents_v2.md §4)
+# ------------------------------------------------------------------------------------------
+async def generate_boundary_cases(llm: Any, *, target: str, target_import: str, target_source: str,
+                                  callers: List[Dict[str, str]], seed: int = 0
+                                  ) -> Tuple[List[CharacterizationCase], LLMUsage]:
+    """Call cases that exercise ``target`` only through its callers (``callers``: dicts with import,
+    entity, source). In repository mode the target's own signature may change, so a case may not call
+    it directly; the callers keep their signatures (repository_check), so cases on them stay valid."""
+    from src.agents import prompts
+    msgs = prompts.messages(prompts.CHARACTERIZER_SYSTEM,
+                            prompts.boundary_characterizer_prompt(target, target_import, target_source, callers,
+                                                                  MAX_CASES))
+    comp = await llm.complete(msgs, role="characterizer", temperature=0.0, max_tokens=CHARACTERIZER_MAX_TOKENS,
+                              seed=seed, json_schema=CharacterizationCases)
+    usage = LLMUsage(role="characterizer", step="characterize", model=comp.model,
+                     prompt_tokens=comp.prompt_tokens, cached_prompt_tokens=comp.cached_prompt_tokens,
+                     completion_tokens=comp.completion_tokens, estimated=comp.estimated,
+                     latency_ms=comp.latency_ms, finish_reason=comp.finish_reason)
+    return list(comp.parsed.cases)[:MAX_CASES], usage
+
+
+def calls_target_directly(case: Dict[str, Any], target: str) -> bool:
+    """A boundary case whose call expression names the target itself (not allowed: the target's
+    signature may change). Calls of callers that mention the target elsewhere in setup are fine."""
+    import ast
+    try:
+        tree = ast.parse(case.get("call", ""), mode="eval")
+    except SyntaxError:
+        return False
+    names = {target, target.split(".")[-1]}
+    fn = tree.body.func if isinstance(tree.body, ast.Call) else None
+    if isinstance(fn, ast.Name):
+        return fn.id in names
+    if isinstance(fn, ast.Attribute):
+        return fn.attr in names
+    return False
+
+
+async def get_or_create_boundary_suite(llm: Any, project_root: Path, rel: str, code: str, *, target: str,
+                                       start: int, end: int, target_source: str, callers: List[Dict[str, str]],
+                                       spec: dr.TestSpec, seed: int = 0) -> Tuple[Suite, bool]:
+    """(suite, created). Recorded on the original like a target suite; coverage is the target's line
+    coverage reached through the callers. Cases that call the target directly are dropped."""
+    key_target = f"{target}#boundary"
+    hit = cached_suite(code, key_target)
+    if hit is not None:
+        return hit, False
+    import asyncio
+    import_name = module_import_name(rel, spec.source_root)
+    cases, usage = await generate_boundary_cases(llm, target=target, target_import=import_name,
+                                                 target_source=target_source, callers=callers, seed=seed)
+    direct = [c for c in cases if calls_target_directly(c.model_dump(), target)]
+    kept = [c for c in cases if c not in direct]
+    suite = await asyncio.to_thread(record_suite, project_root, rel, code, target=target, kind="boundary",
+                                    start=start, end=end, cases=kept, spec=spec, import_name=import_name, usage=usage)
+    suite.proposed = len(cases)
+    suite.dropped = [{"case": c.model_dump(), "reason": "calls the target directly (its signature may change)"}
+                     for c in direct] + suite.dropped
+    suite.boundary = [c["entity"] for c in callers]
+    store_suite_as(code, key_target, suite)
+    return suite, True
+
+
+def store_suite_as(code: str, key_target: str, suite: Suite) -> None:
+    key = _suite_key(code, key_target)
+    _suites[key] = suite
+    p = dr.sandbox_dir() / "characterization" / f"{key}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(suite.to_json(), encoding="utf-8")

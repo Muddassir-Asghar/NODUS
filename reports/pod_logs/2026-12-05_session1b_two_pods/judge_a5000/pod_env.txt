@@ -1,0 +1,37 @@
+Sat Dec  5 12:13:01 UTC 2026
+Sat Dec  5 12:13:01 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 595.112.07             Driver Version: 595.112.07     CUDA Version: 13.2     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA RTX A5000               On  |   00000000:57:00.0 Off |                  Off |
+| 30%   32C    P8             24W /  230W |   22217MiB /  24564MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|    0   N/A  N/A            3662      C   VLLM::EngineCore                      22208MiB |
++-----------------------------------------------------------------------------------------+
+mistral_common==1.13.1
+torch==2.13.0
+torch_c_dlpack_ext==0.1.5
+torchaudio==2.11.0
+torchcodec==1.0.0
+torchvision==0.28.0
+transformers==5.16.1
+vllm==0.28.0
+xgrammar==0.2.9
+total 4
+drwxr-xr-x 5 root root 150 Dec  5 09:02 .
+drwxr-xr-x 4 root root 147 Dec  5 09:02 ..
+drwxr-xr-x 3 root root  91 Dec  5 09:02 .locks
+-rw-r--r-- 1 root root 191 Dec  5 09:02 CACHEDIR.TAG
+drwxr-xr-x 8 root root 131 Dec  5 09:03 blobs
+drwxr-xr-x 6 root root  81 Dec  5 09:02 models--RedHatAI--Mistral-Small-3.1-24B-Instruct-2503-quantized.w4a16

@@ -353,7 +353,9 @@ def write_reports(paths: Paths) -> Dict[str, Any]:
         cases = AC.load_cases(PROJECT_ROOT / manifest["case_file"])[0]
         hashes, buckets = case_hashes(cases), {c["id"]: c.get("size_bucket") for c in cases}
     records = load_records(paths, manifest or None, hashes)
-    review_path = PROJECT_ROOT / "reports" / "review" / "review_results.json"
+    # each design has its own human review (review_sheet.py --design); v2 must never read the v1 ratings
+    review_dir = "review_v2" if (manifest.get("design") or "v1") == "v2" else "review"
+    review_path = PROJECT_ROOT / "reports" / review_dir / "review_results.json"
     review = json.loads(review_path.read_text(encoding="utf-8")) if review_path.exists() else None
     summary = AR.summarize(records, manifest, buckets=buckets, review=review)
     paths.summary.write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -377,8 +379,8 @@ async def main_async(a, paths: Paths) -> int:
     from src.agents.llm_client import LLMClient, ResponseCache
     cases, digest = AC.load_cases(PROJECT_ROOT / a.cases)
     if a.sets:
-        keep = {s.strip().upper() for s in a.sets.split(",")}
-        cases = [c for c in cases if c["set"] in keep]
+        keep = {s.strip().lower() for s in a.sets.split(",")}      # v1 R/C/E, v2 entity/repository
+        cases = [c for c in cases if c["set"].lower() in keep]
     if a.limit:
         cases = cases[:a.limit]
     setup = DESIGN_SETUP[a.design]
@@ -437,20 +439,23 @@ async def main_async(a, paths: Paths) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--cases", default=str(AC.CASES_PATH.relative_to(PROJECT_ROOT)))
+    ap.add_argument("--cases", help="default: the Iteration 2 cases (v1), data/eval/agent_cases_v2.json (v2)")
     ap.add_argument("--design", choices=sorted(DESIGN_SETUP), default="v1",
                     help="v1: Iteration 2 (B3..F3, SN); v2: agents v2 (S-v2, M-v2, ..., SN-v2)")
     ap.add_argument("--conditions", default="", help="default: every condition of the design")
     ap.add_argument("--seeds", default="0")
     ap.add_argument("--phases", default="1,2,3")
     ap.add_argument("--concurrency", type=int, default=4)
-    ap.add_argument("--sets", default="", help="restrict to these sets (R,C,E)")
+    ap.add_argument("--sets", default="", help="restrict to these sets (v1: R,C,E; v2: entity,repository)")
     ap.add_argument("--limit", type=int, default=0, help="first N cases only (smoke runs)")
     ap.add_argument("--sn-n", type=int, default=0, help="override N of the equal-compute control")
-    ap.add_argument("--out", default="reports/agent_benchmark.json")
+    ap.add_argument("--out", help="default: reports/agent_benchmark.json (v1), reports/agent_benchmark_v2.json (v2)")
     ap.add_argument("--llm-cache", default="data/eval/llm_cache.sqlite")
     ap.add_argument("--report-only", action="store_true", help="regenerate the reports from the records")
     a = ap.parse_args()
+    v2 = a.design == "v2"                   # each design keeps its own cases, records and reports
+    a.cases = a.cases or ("data/eval/agent_cases_v2.json" if v2 else str(AC.CASES_PATH.relative_to(PROJECT_ROOT)))
+    a.out = a.out or ("reports/agent_benchmark_v2.json" if v2 else "reports/agent_benchmark.json")
     paths = Paths(PROJECT_ROOT / a.out)
     if a.report_only:
         s = write_reports(paths)

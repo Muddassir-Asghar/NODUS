@@ -149,3 +149,43 @@ def test_module_import_name():
     assert ch.module_import_name("src/requests/utils.py", "src") == "requests.utils"
     assert ch.module_import_name("pkg/__init__.py") == "pkg"
     assert ch.module_import_name("snippet.py") == "snippet"
+
+
+class FakeBoundary:
+    def __init__(self, cases):
+        self.cases = cases
+
+    async def complete(self, messages, *, role, temperature, max_tokens, seed, json_schema=None, top_p=1.0):
+        assert role == "characterizer" and json_schema is CharacterizationCases
+        assert "pkg.views" in messages[1]["content"] and "show" in messages[1]["content"]
+        return Completion(text="{}", role=role, model="fake", prompt_tokens=10, completion_tokens=5,
+                          cached_prompt_tokens=None, reasoning_tokens=0, estimated=False, latency_ms=1.0,
+                          finish_reason="stop", sampling={}, parsed=CharacterizationCases(cases=self.cases))
+
+
+def test_boundary_suite_checks_a_signature_change_through_the_callers(project):
+    """R1 in the real sandbox: the suite calls only the caller; a private signature change passes
+    when the caller is patched alongside it and fails when the caller is left behind or behaviour moves."""
+    fmt = "def _fmt(a, b, c):\n    if a < 0:\n        return 'neg'\n    return f'{a}:{b}:{c}'\n"
+    views = "from pkg.calc import _fmt\n\n\ndef show(x):\n    return _fmt(x[0], x[1], x[2])\n"
+    (project / "pkg" / "calc.py").write_text(fmt)
+    (project / "pkg" / "views.py").write_text(views)
+    via = "from pkg.views import show"
+    cases = [case(via, "show((1, 2, 3))"), case(via, "show((-1, 0, 0))"), case(via, "show((0, 'a', None))"),
+             case("from pkg.calc import _fmt", "_fmt(1, 2, 3)")]                        # direct: dropped
+    s, e, _ = span(fmt, "_fmt")
+    callers = [{"entity": "show", "import": "pkg.views", "source": views}]
+    suite, created = asyncio.run(ch.get_or_create_boundary_suite(
+        FakeBoundary(cases), project, REL, fmt, target="_fmt", start=s, end=e, target_source=fmt,
+        callers=callers, spec=SPEC))
+    assert created and suite.usable and suite.boundary == ["show"] and suite.proposed == 4, suite.reason
+    assert len(suite.cases) == 3 and suite.coverage == 1.0
+    assert "calls the target directly" in suite.dropped[0]["reason"]
+    new_fmt = "def _fmt(parts):\n    a, b, c = parts\n    if a < 0:\n        return 'neg'\n    return f'{a}:{b}:{c}'\n"
+    new_views = "from pkg.calc import _fmt\n\n\ndef show(x):\n    return _fmt(tuple(x))\n"
+    ok = ch.compare(project, REL, new_fmt, suite, SPEC, files={"pkg/views.py": new_views})
+    assert ok.verdict == "pass" and "boundary" in ok.command
+    assert ch.compare(project, REL, new_fmt, suite, SPEC).verdict == "regression"            # caller left behind
+    moved = new_fmt.replace("'neg'", "'negative'")
+    assert ch.compare(project, REL, moved, suite, SPEC, files={"pkg/views.py": new_views}).verdict == "regression"
+    assert (project / "pkg" / "views.py").read_text() == views

@@ -128,14 +128,35 @@ run, so there is no measurement fix to make there.
 - **Validated before use.** The oracle-strength method of Iteration 2 (`oracle_strength.py`): for each
   repository-mode case, a neutral rewrite must pass and a breaking variant of the target must fail.
   Cases whose oracle misses the breaking variant are dropped and counted.
+- **Implementation (2026-12-04, tested without a model or GPU).**
+  - `src/api/repo_patch.py`: the privacy rule (`is_private`; dunder names count as public, since
+    they are protocol names), labelled blocks (`# file:` / `# entity:`, one block per top-level name
+    or `Class.method`), splicing and the call-site finder.
+  - The editable entities are the target and its call sites, found and frozen when the case is
+    built. Moving a method to another file, or adding an entity outside these, is not supported in
+    this iteration.
+  - Call sites inside entities over 150 lines, and module-level uses, make a target ineligible:
+    such code cannot be rewritten as one block.
+  - `verification.repository_check` runs the strict caller check on the patched repository. Call
+    mismatches that already existed before the patch are subtracted, so that a pre-existing problem
+    is not blamed on the patch. It also checks:
+    - that no public name is removed or changed;
+    - that the call-site entities keep their own signatures;
+    - smells on the target, plus smells introduced in the other edited files.
+  - Behaviour: `docker_runner` runs multi-file patches only in the Docker sandbox. Boundary
+    characterization is `characterize.get_or_create_boundary_suite`; cases that call the target
+    directly are dropped, since they would test the old signature.
+  - Prompts: `prompts.SYSTEM_REPOSITORY` and `CODE_RULES_REPOSITORY`. The entity-mode prompt text is
+    byte-identical to before, so the prompt hash of entity tasks does not move.
+  - Tests: `tests/test_repository_mode.py` and `tests/test_build_agent_cases_v2.py`.
 
 ## 5. Benchmark v2
 
 ### 5.1 Cases
 - **Dev set**: the 76 Iteration 2 cases (already seen, so used only for development and the model
   go/no-go).
-- **Test set**: drawn fresh with `build_agent_cases.py`, excluding every dev-set target, frozen with a
-  SHA-256 before the first test run:
+- **Test set**: drawn fresh with `build_agent_cases_v2.py` (fixed selection seed 2, stratified
+  order), excluding every dev-set target, frozen with a SHA-256 before the first test run:
   - **entity set**: same eligibility as Iteration 2;
   - **repository set**: targets whose measured smells include Long Parameter List, Data Clumps or a
     class-hierarchy smell, that are internal (R1), have callers in other files, and pass the oracle
@@ -190,9 +211,10 @@ KV); 38.8 of 46.1 GiB in use, so about 1.6 GiB of other overhead.
 | Profile | GPU | Programmer / Architect | Evaluator | Fits? (estimate) | Cost to quality |
 |---|---|---|---|---|---|
 | **P1 A40-int4** | A40 48 GB | Qwen3.8-27B int4 | second model int4 | yes: ~30 GiB weights + ~3 GiB overhead leaves ~9–10 GiB KV for both at 0.92 utilisation | the Programmer changes from FP8 to int4: must pass the go/no-go below; KV for Qwen ~70–90k tokens vs 131k now, so lower concurrency and longer runs |
-| **P2 A100-fp8** | A100 80 GB | Qwen3.8-27B **FP8** (unchanged from Iteration 2) | second model int4 | yes: ~42 GiB weights + ~3 GiB overhead leaves ~25+ GiB KV | none on the Programmer; Iteration 2's model is unchanged |
+| **P2 A100-fp8** | A100 80 GB | Qwen3.8-27B **FP8** (unchanged from Iteration 2) | second model int4; **default since D2 (§8): Mistral-Small-3.2-24B FP8** | int4 judge: ~42 GiB weights + ~3 GiB overhead leaves ~25+ GiB KV. FP8 judge (D2): ~28 + ~23 GiB weights + ~5 GiB overhead leaves roughly 15–20 GiB KV for both at 0.92 (estimate, measured at §6.4) | none on the Programmer; Iteration 2's model is unchanged |
+| **SPLIT (used, D3)** | A40 48 GB + a 24 GB card, two pods | Qwen3.8-27B **FP8** at 0.90 (the Iteration 2 server, measured again) | Mistral-Small-3.1-24B w4a16 at 0.90 | coder: measured, 9.2 GiB KV = 131k tokens. Evaluator: ~13–14 GiB weights, ~8 GiB KV ≈ 50k tokens (estimate) | none on the Programmer; the Evaluator is 3.1, not 3.2 |
 
-Both profiles use the same scripts; the profile is an environment choice.
+All profiles use the same scripts; the profile is an environment choice.
 
 ### 6.4 Go/no-go (first pod session; all measured, recorded in README_RUN)
 - VRAM, KV tokens and load time of each server; `/metrics` prefix-cache counters for both.
@@ -205,15 +227,230 @@ Both profiles use the same scripts; the profile is an environment choice.
 
 ## 7. Order of work (GPU only where marked)
 1. Failure analysis and this plan. (done)
-2. S1, S2 (shared) with tests.
-3. M1–M4 in the orchestrator, per-role context/key settings, tests with fake LLMs.
+2. S1, S2 (shared) with tests. (done)
+3. M1–M4 in the orchestrator, per-role context/key settings, tests with fake LLMs. (done)
 4. R1: multi-entity patches, repository interface rule, boundary characterization; oracle-strength
-   validation of repository cases (Docker, no GPU).
+   validation of repository cases (Docker, no GPU). (done 2026-12-04; the oracle validation itself
+   runs while building the cases, and the boundary suites need the model, so in step 6)
 5. Case builder v2 (entity + repository sets), two-server RunPod scripts and tunnel (port 8002).
+   (done 2026-12-04: `src/evaluation/build_agent_cases_v2.py`, `scripts/runpod/setup_pod_v2.sh`,
+   `tunnel.sh --two`, `smoke_test.py` checks the Evaluator endpoint; the v2 review sheet is
+   `review_sheet.py --design v2`)
 6. **GPU session 1:** go/no-go (§6.4), choose the Evaluator model, characterization suites for the new
    cases, development runs on the dev set only.
 7. Freeze prompts (hash) and test cases; commit.
 8. **GPU session 2:** the test run (§5.2), report, human review sheet.
 
 ## 8. Deviations log
-(empty until the first test-set run)
+None of these entries were made after seeing a v2 test-set result: no test-set run exists yet.
+
+**D1. The repository set is far below its target (static funnel measured 2026-12-04).**
+
+- Source: `build_agent_cases_v2.py --dry-run`. That is the static part of the rule only (no model,
+  no Docker), applied to django, requests and BeautifulSoup4 at their locked commits.
+
+| Step | django | requests | BeautifulSoup4 | All |
+|---|---|---|---|---|
+| entities with an R1 smell (LPL, Data Clumps, a class-hierarchy smell) | 676 | 24 | 4 | 704 |
+| dropped: public (name, class or module path has no leading underscore) | 570 | 22 | 2 | 594 |
+| targets dropped: no call site in another file | 39 | 0 | 1 | 40 |
+| targets dropped: in the dev set | 1 | 1 | 0 | 2 |
+| **static candidates** | **6** | **0** | **0** | **6** |
+
+- The rows mix units. The first two count entities; the rest count targets, because the private
+  entities of one class are grouped under that class.
+- So at most 6 repository cases exist, against the target of ≥ 80. The oracle step (tests, or
+  boundary characterization with ≥ 3 stable cases and ≥ 50% coverage, then the neutral and breaking
+  variants) can only lower that. Its result is known only after it has run in GPU session 1.
+- The 6 candidates:
+  - `django/contrib/gis/utils/ogrinspect.py::_ogrinspect`;
+  - `django/db/backends/sqlite3/_functions.py::_sqlite_date_trunc` and `_sqlite_datetime_trunc`;
+  - private methods of `BaseDatabaseSchemaEditor`, of the postgresql `DatabaseSchemaEditor` and of
+    the oracle `DatabaseCreation`.
+- Why it is so small: R1 allows signature changes only on names that are private by convention.
+  Most smelly code in these libraries is public API.
+- What §5.1 already fixes for this case: the builder keeps every repository case that passes and
+  fills the rest of the 200 from the entity set. The report states the shortfall.
+- What follows for the analysis:
+  - The primary test (pooled M-v2 vs S-v2) is unaffected.
+  - The within-repository-set comparison and the hypothesis "the gain is larger on the repository
+    set" (§5.4) cannot be tested with any power on ≤ 6 cases. They will be reported as descriptive
+    only.
+- **Decision (2026-12-04, before the test set was built):** the rule is kept as written. The
+  repository set is whatever passes, at most 6 cases. The within-repository-set comparison and the
+  "larger gain on the repository set" hypothesis are reported as descriptive only, with no p-value
+  claimed. They stay in the Holm family as listed, so the correction of the other secondaries is
+  unchanged.
+  - Rejected: widening to more repositories, because the yield was unknown and it would need more
+    build time.
+  - Rejected: allowing public names to change, because that breaks the libraries' users outside the
+    repository, which is exactly what R1 was written to avoid.
+- **Outcome of the build (2026-12-04 22:47, `data/eval/agent_cases_v2.meta.json`):**
+  - Repository set: **0 of the 6** candidates passed the oracle step.
+    - 2 dropped because the Characterizer proposed no cases (the two sqlite functions).
+    - 3 dropped as too few cases or low coverage (`_ogrinspect`, the oracle `DatabaseCreation`,
+      `BaseDatabaseSchemaEditor`).
+    - 1 dropped as a schema-invalid answer (the postgresql `DatabaseSchemaEditor`).
+  - Widening was checked before it was rejected. The same static rule, run on the other
+    locked repositories in the project (scan only, nothing built), gives:
+    - pure Python: django (older version, overlapping the 6 above) 3, nltk 2, boto 2, ipython 0,
+      ansible 0;
+    - not pure Python, so not runnable in the sandbox: tornado 2, matplotlib 2, numpy 17.
+    - At most 7 more runnable candidates, before the oracle step that removed all 6 above.
+    - Widening would not reach a testable set. Future work is application code, which has no
+      outside users whose API must be kept.
+  - Entity set: the stratified pool was used up. **122 kept of 1,890 drawn**.
+    - Drops: 1,473 no target smell (`smell_delta` rules); 284 too few cases or low coverage;
+      5 harness did not finish on the original; 5 schema-invalid Characterizer answers;
+      1 no cases proposed.
+    - Kept by size bucket: 63 under 60 lines, 59 of 60–200 lines.
+  - **Test set: 122 cases, all entity, 78 below the target of 200.**
+    - sha256 `918d6b5cb3977aba67a28faf76b6a82b1db4bcbbf30c1629793ecbd0987016eb`.
+    - Build time 5,126 s at concurrency 12.
+  - Schema-invalid answers were all truncation. All 6 schema-invalid Characterizer answers cached
+    during the build window ended with `finish_reason = length` at the 6,000-token cap; 4 of them
+    were runs of repeated `\x00` or `0` characters. The 250 valid answers all ended with `stop`.
+    So these drops come from the token cap, not from a format problem in the prompt.
+  - Power (`agent_stats.mde`, discordant rate 0.158 from Iteration 2, α = 0.05, power 0.8): the
+    minimal detectable difference for the primary test is **10.1 points at n = 122**, against
+    7.9 at n = 200.
+  - Not done: the dev cases are not added to the test set. They are used to tune the prompts, so
+    adding them would bias the test.
+  - **Decision (2026-12-05, before any test-set run): the test set is the 122 cases as built**
+    (sha256 above).
+    - Enlarging the entity pool was rejected. It needs new repositories, and several of them are
+      not runnable in the sandbox, so the gain is uncertain. It would also cost about 1.5 h of
+      GPU time to build.
+    - The primary test is run at n = 122 with the MDE stated above. The report states the
+      shortfall.
+
+**D2. The P2 Evaluator is an 8-bit build, not int4 (§6.3, M1 said "a vLLM-servable 4-bit build").**
+**Withdrawn by D3:** P2 is no longer used. The Evaluator on the SPLIT setup is int4, as M1 asked.
+
+- Default on P2: `RedHatAI/Mistral-Small-3.2-24B-Instruct-2506-FP8`. M1 asked for a 4-bit build
+  so that two models fit on one GPU. On the A100 80 GB, an FP8 24B model is estimated to fit beside
+  Qwen FP8 (split 0.50 / 0.42 of the GPU). This is an estimate; the go/no-go measures it (§6.4).
+- An official W4A16 build of Mistral Small 3.2 was not found. RedHatAI publishes a w4a16 of **3.1**
+  (`RedHatAI/Mistral-Small-3.1-24B-Instruct-2503-quantized.w4a16`); 3.2 exists only as community
+  GPTQ builds. No W4A16 build of Devstral Small 2 was found.
+- The model card of the FP8 build gives the serve flags `--tokenizer_mode mistral --config_format
+  mistral --load_format mistral` and vLLM ≥ 0.9.1. It states no accuracy recovery for the FP8
+  build, so none is claimed. On Ampere, vLLM runs FP8 checkpoints with FP8 weights and 16-bit
+  compute (no FP8 tensor cores).
+- P1 (A40) still needs an int4 Evaluator. `setup_pod_v2.sh` refuses to start P1 without
+  `JUDGE_MODEL`.
+- The model actually used is chosen at the go/no-go. Its schema-valid rate on 20 dev cases (§6.4)
+  is recorded in README_RUN.
+
+**D3. Hardware: two pods, one server each (decided 2026-12-04, before any v2 run).**
+
+- What changed:
+  - The A100 (profile P2) cost too much. P1 (both servers int4 on one A40) would have put the
+    Programmer in int4.
+  - So the two servers run on two pods instead:
+    - an A40 48 GB for the coder (Qwen3.8-27B FP8 at 0.90). This is the exact Iteration 2 server
+      and command; its numbers were measured again, and are identical, in README_RUN §11;
+    - a 24 GB card for the Evaluator (`RedHatAI/Mistral-Small-3.1-24B-Instruct-2503-quantized.w4a16`,
+      at 0.90 of the card).
+  - The orchestrator runs on the laptop and calls each role's endpoint, so the servers need not
+    share a machine (`PROFILE=SPLIT`, `tunnel.sh --two` with `RUNPOD_JUDGE_SSH_HOST`).
+- Why this is the smallest compromise:
+  - The Programmer, which every condition depends on, is unchanged from Iteration 2. So the
+    int4 quality check (§6.4, P1 only) is not needed.
+  - Only the Evaluator is 4-bit, which is what M1 specified (so D2 is withdrawn).
+- What it costs:
+  - The Evaluator is Mistral Small **3.1**, not 3.2: no official 4-bit build of 3.2 was found.
+  - Its 24 GB card leaves an estimated ~8 GiB for the KV cache, about 50k tokens at 160 KiB per
+    token (40 layers × 8 KV heads × 128 × 2 bytes × K and V, from its `config.json`). Evaluator
+    prompts are a few thousand tokens. Measured at the go/no-go.
+  - The intended card (RTX PRO 4000) is a Blackwell GPU. That vLLM 0.28.0 runs this w4a16 build
+    on it is checked first at the go/no-go. gpt-oss-20b remains the backup Evaluator.
+- No effect on the analysis: same conditions, tests and decision rule. Latency (criterion 4) is
+  measured with both pods up the whole time, so every condition runs under the same setup.
+- **Update (2026-12-05, at the go/no-go, before any v2 test run):**
+  - Card: the Evaluator runs on an **RTX A5000 24 GB** (Ampere, $0.27/hr), not the RTX PRO 4000.
+    It was the cheapest 24 GB card available, and it is the same GPU generation as the A40, so
+    the Blackwell check is no longer needed.
+  - Measured on the A5000: weights 13.26 GiB; KV cache 42,832–48,464 tokens across two starts
+    of the same command; 20.8 of 24.6 GB in use.
+  - Two server settings were needed. Neither changes the model or its sampling:
+    - **`transformers` pinned to 5.16.1 on the Evaluator pod.** vLLM 0.28.0 asks only for
+      ≥ 5.5.3, so a fresh install takes the newest release. Its Mistral (Pixtral) code imports
+      `PixtralRotaryEmbedding`, which `transformers` renamed in 5.17.0, so the server did not
+      start. The coder pod is pinned to the 5.26.0 it already ran in session 1, so its software
+      is unchanged.
+    - **Compact JSON on the Evaluator server**
+      (`--structured-outputs-config '{"backend": "xgrammar", "disable_any_whitespace": true}'`).
+      Under the Diagnosis schema, Mistral wrote one field and then whitespace until `max_tokens`:
+      2,000 tokens of spaces in the probe. With whitespace disallowed the same request returns
+      valid JSON in 33 tokens. The coder server is unchanged.
+  - The client sends no `chat_template_kwargs` to the Evaluator
+    (`NODUS_LLM_EVALUATOR_TEMPLATE_KWARGS=0`). Mistral's tokenizer rejects the field, which only
+    switches off Qwen's thinking.
+  - The smoke test passes on both servers: Evaluator PatchVerdict, PlanCritique and Diagnosis
+    all schema-valid.
+  - First dev run with the Mistral Evaluator (prompts `agents-v2`, stopped after 52 runs; kept as
+    `reports/agent_benchmark_dev_v2_aborted_prompt_v2.0.*`):
+    - Patch verdicts: 38 of 38 valid.
+    - Diagnoses: 33 of 36 valid. The 3 invalid ones ran to the 2,000-token cap as repetition
+      loops: 1,763 words with 108 distinct.
+    - A failed answer was retried with only the seed changed. At temperature 0 that repeated the
+      identical loop.
+  - Two changes followed, both before the prompts are frozen:
+    - **Prompts `agents-v2.1`:** the diagnosis asks for at most three sentences per field, each
+      naming the code it means.
+    - **A schema retry of a temperature-0 call samples at 0.2** (`RETRY_TEMPERATURE`, the
+      Programmer's and Architect's temperature), so that the retry is a new sample. The first
+      try is unchanged.
+    - All dev runs of the Evaluator conditions were restarted with these changes.
+  - The coder server has the same whitespace runaway, but rarely: Qwen's diagnosis ended in
+    `"\r "` repeated to the cap on 1 of about 15 diagnoses in the restarted dev run, and on 2 of
+    the 54 cut-off answers of the A40 run. So compact JSON is now the default for every server
+    (`COMPACT_JSON=1` in `setup_vllm.sh`).
+    - The coder server is restarted with it at the start of GPU session 2, not in the middle of
+      the running dev run.
+    - It is checked there with the smoke test and a short dev batch before the test run.
+    - All test-run conditions then use the same two servers. The setting affects only
+      schema-constrained answers, not the code the Programmer writes.
+  - **Sandbox bug found by the dev run, fixed before any test run:**
+    - Run directories were named from the request id cut to 24 characters
+      (`characterize.py`; 32 in `docker_runner.py`). So M-v2, M-v2-same, M-v2-K1 and
+      M-v2-nodiag of one case shared a directory (`bench-<case>-M-v2-`).
+    - Concurrent runs then deleted each other's files: 23 of 192 runs crashed ("Directory not
+      empty", "File exists").
+    - Successful runs may also have read another condition's files, and the records cannot show
+      which. So the whole run is discarded, kept as
+      `reports/agent_benchmark_dev_v2_collided_rundirs.*`, and rerun.
+    - Fix: `docker_runner.run_key()`, a readable prefix plus a hash of the whole request id, used
+      by both, with a test.
+    - Earlier runs are not affected: B3/S3/F3, and S-v2 next to M-v2-same, differ within the
+      first 24 characters.
+
+**D4. Human review: a written scoring guide and a calibration round (decided 2026-12-05, before any
+v2 test run and before the v2 review sheet exists).**
+
+- Why:
+  - The Iteration 2 review (99 items, both raters) had low agreement. Quadratic-weighted kappa was
+    0.11–0.13 on design, 0.26–0.35 on readability and −0.02 on "behaviour obviously the same".
+  - The raters used the scales differently. One rated the two versions identically on 42 items,
+    the other on 12. Behaviour got a 5 on 62 items from one rater and on 3 from the other.
+  - §5.3 defined the scales only by their ends, so each rater filled in the middle their own way.
+- What changes:
+  - The v2 sheet carries a scoring guide with a written anchor for every score (1–5) of each scale,
+    and rules: score each version on its own; use the whole scale; "5" for behaviour means certain.
+    The guide is `GUIDE` in `src/evaluation/review_sheet.py`, and each sheet writes it to
+    `scoring_guide.md`.
+  - Before the v2 review, the raters do two calibration rounds (`--design v2-cal1`, `v2-cal2`):
+    - 8 and 6 items on **dev cases only**: S-v2 and M-v2-same patches from the A40 dev run;
+    - none of these cases was in the Iteration 2 review;
+    - each rater rates alone; then `review_sheet.py compare` lists the items where the two differ
+      by 2 or more, without unblinding; the raters discuss those against the guide;
+    - agreed rules are written into `reports/review_v2_calibration/README.md` before the v2
+      review.
+  - Only 7 dev cases qualified: improved under one condition, a patch under both, and not in the
+    Iteration 2 review. Hence 4 + 3 cases.
+- Kept the same: the v2 review itself is rated independently, blind, with the same fields and the
+  same analysis (§5.3, §5.4 criterion 3). The calibration ratings are never analysed as results
+  (`analyze` refuses the calibration designs).
+- Iteration 2's review is not redone. Its result is reported with its low agreement
+  (README_RUN §10).

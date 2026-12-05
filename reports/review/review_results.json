@@ -1,0 +1,70 @@
+{
+  "raters": [
+    "data/human/muddassir_ratings.csv",
+    "data/human/haider_ratings.csv"
+  ],
+  "items_rated": [
+    99,
+    99
+  ],
+  "means": {
+    "B3": {
+      "readability": 3.32,
+      "design": 3.18,
+      "design_improvement": -0.02,
+      "readability_improvement": 0.23,
+      "behaviour_same": 3.92
+    },
+    "S3": {
+      "readability": 3.42,
+      "design": 3.23,
+      "design_improvement": 0.08,
+      "readability_improvement": 0.33,
+      "behaviour_same": 3.68
+    },
+    "F3": {
+      "readability": 3.44,
+      "design": 3.24,
+      "design_improvement": 0.05,
+      "readability_improvement": 0.29,
+      "behaviour_same": 3.68
+    }
+  },
+  "wilcoxon": {
+    "S3 vs B3": {
+      "design_improvement": {
+        "n": 33,
+        "p": 0.5402164552206383
+      },
+      "readability": {
+        "n": 33,
+        "p": 0.15244443090432666
+      },
+      "behaviour_same": {
+        "n": 33,
+        "p": 0.04765670940600927
+      }
+    },
+    "F3 vs S3": {
+      "design_improvement": {
+        "n": 33,
+        "p": 0.6724564228400705
+      },
+      "readability": {
+        "n": 33,
+        "p": 0.9797814843371325
+      },
+      "behaviour_same": {
+        "n": 33,
+        "p": 0.5888770776047565
+      }
+    }
+  },
+  "weighted_kappa": {
+    "a_readability": 0.26188257222739975,
+    "a_design": 0.10591133004926123,
+    "b_readability": 0.34592580044045407,
+    "b_design": 0.13133832086450536,
+    "behaviour_same": -0.021469515372589898
+  }
+}

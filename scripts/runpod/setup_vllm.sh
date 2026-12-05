@@ -20,7 +20,14 @@
 #                                                  8081, 3001, 7270, 7861 and 9091)
 #   HOST           default 127.0.0.1             (reach it through the SSH tunnel; 0.0.0.0 only with API_KEY)
 #   API_KEY        unset                          (required when HOST is not loopback)
+#   SERVED_NAME    default nodus-coder            (the name clients ask for; the Evaluator server uses nodus-judge)
+#   LOG / PID_FILE default /root/vllm.log, /root/vllm.pid on 18001; /root/vllm-<PORT>.log / .pid otherwise
 #   EXTRA_ARGS     extra `vllm serve` arguments
+#   COMPACT_JSON   default 1                      (schema-constrained JSON without free whitespace; 0 = the session-1 command)
+#   TRANSFORMERS_VERSION  unset                    (pin transformers; setup_pod_v2.sh sets it per server)
+#
+# Two servers on one GPU (agents v2, the Evaluator on a second model family): see setup_pod_v2.sh,
+# which runs this script twice with different MODEL / PORT / SERVED_NAME / GPU_UTIL.
 # ==============================================================================
 set -euo pipefail
 
@@ -33,9 +40,13 @@ PORT="${PORT:-18001}"
 HOST="${HOST:-127.0.0.1}"
 API_KEY="${API_KEY:-}"
 EXTRA_ARGS="${EXTRA_ARGS:-}"
-SERVED_NAME="nodus-coder"
+SERVED_NAME="${SERVED_NAME:-nodus-coder}"
 VENV=/root/venv
-LOG=/root/vllm.log
+if [[ "$PORT" == "18001" ]]; then
+  LOG="${LOG:-/root/vllm.log}"; PID_FILE="${PID_FILE:-/root/vllm.pid}"
+else
+  LOG="${LOG:-/root/vllm-$PORT.log}"; PID_FILE="${PID_FILE:-/root/vllm-$PORT.pid}"
+fi
 export HF_HOME=/root/hf
 export PIP_NO_CACHE_DIR=1
 export HF_HUB_ENABLE_HF_TRANSFER=1
@@ -65,10 +76,18 @@ if [[ ! -x "$VENV/bin/vllm" ]] || ! "$VENV/bin/python" -c "import vllm,sys; sys.
   "$VENV/bin/pip" install -q --upgrade pip
   "$VENV/bin/pip" install -q "vllm==$VLLM_VERSION" huggingface_hub hf_transfer
 fi
+# transformers is not pinned by vLLM (it asks for >= 5.5.3), so a fresh install takes the newest release.
+# vLLM 0.28.0's Pixtral code (Mistral Small 3.x) imports PixtralRotaryEmbedding, which transformers
+# renamed in 5.17.0; setup_pod_v2.sh pins a version per server (README_RUN §11)
+if [[ -n "${TRANSFORMERS_VERSION:-}" ]] && \
+   ! "$VENV/bin/python" -c "import importlib.metadata as m,sys; sys.exit(m.version('transformers') != '$TRANSFORMERS_VERSION')" 2>/dev/null; then
+  say "pinning transformers==$TRANSFORMERS_VERSION"
+  "$VENV/bin/pip" install -q "transformers==$TRANSFORMERS_VERSION"
+fi
 # ninja: kernels are JIT-compiled during warm-up; it must be on PATH, not just in the venv
 [[ -x "$VENV/bin/ninja" ]] || "$VENV/bin/pip" install -q ninja
 export PATH="$VENV/bin:$PATH"
-say "vllm $("$VENV/bin/python" -c 'import vllm; print(vllm.__version__)')"
+say "vllm $("$VENV/bin/python" -c 'import vllm; print(vllm.__version__)'), transformers $("$VENV/bin/python" -c 'import importlib.metadata as m; print(m.version("transformers"))')"
 df -h / | tail -1
 
 # 2. model ------------------------------------------------------------------------
@@ -90,8 +109,28 @@ else
   #  --mamba-cache-mode align  lets prefix caching reuse the recurrent state of shared prefixes
   #  --max-num-seqs  each running sequence holds one recurrent-state block; the default 256 does
   #                  not fit next to 32k context (202 blocks on an A40). The benchmark runs 4 at once.
-  if [[ "$MODEL" == Qwen/Qwen3.* ]]; then
+  # (also the int4 build RedHatAI/Qwen3.8-27B-INT4: same architecture)
+  if [[ "$MODEL" == */Qwen3.* ]]; then
     ARGS+=(--language-model-only --mamba-cache-mode align --max-num-seqs "$MAX_SEQS")
+  fi
+  # Mistral Small / Devstral: Mistral's tokenizer and params.json, as their model cards serve them.
+  # --load-format mistral only for weights in Mistral's own layout (consolidated*.safetensors, e.g.
+  # RedHatAI/...-2506-FP8); the w4a16 builds ship Hugging Face shards (model-*.safetensors) and their
+  # card serves them without it. No images are ever sent: no memory reserved for image inputs.
+  if [[ "$MODEL" == *Mistral-Small* || "$MODEL" == *Devstral* ]]; then
+    ARGS+=(--tokenizer-mode mistral --config-format mistral)
+    if compgen -G "$HF_HOME/hub/models--${MODEL//\//--}/snapshots/*/consolidated*.safetensors" >/dev/null; then
+      ARGS+=(--load-format mistral)
+    fi
+    ARGS+=(--limit-mm-per-prompt '{"image":0}' --max-num-seqs "$MAX_SEQS")
+  fi
+  # Compact JSON for every server (default on; COMPACT_JSON=0 for the session-1 coder command).
+  # Under a JSON schema both models can stop writing after a field and emit whitespace until
+  # max_tokens, because the grammar allows any whitespace between tokens (2026-12-05: Mistral
+  # diagnoses of 2,000 tokens of spaces; Qwen "\r " repeated to the cap on 1 of ~15 diagnoses).
+  # Only schema-constrained answers (plans, critiques, verdicts, diagnoses, cases) are affected.
+  if [[ "${COMPACT_JSON:-1}" == "1" ]]; then
+    ARGS+=(--structured-outputs-config '{"backend": "xgrammar", "disable_any_whitespace": true}')
   fi
   [[ -n "$API_KEY" ]] && ARGS+=(--api-key "$API_KEY")
   # shellcheck disable=SC2206
@@ -99,7 +138,7 @@ else
   echo "vllm ${ARGS[*]}"
   START_TS=$(date +%s)
   nohup "$VENV/bin/vllm" "${ARGS[@]}" >"$LOG" 2>&1 &
-  echo $! > /root/vllm.pid
+  echo $! > "$PID_FILE"
 fi
 
 # 4. readiness ------------------------------------------------------------------------
@@ -108,15 +147,15 @@ AUTH=()
 [[ -n "$API_KEY" ]] && AUTH=(-H "Authorization: Bearer $API_KEY")
 for _ in $(seq 1 180); do
   if is_vllm; then
-    curl -sf "${AUTH[@]}" "http://127.0.0.1:$PORT/v1/models" >/tmp/models.json
+    curl -sf "${AUTH[@]}" "http://127.0.0.1:$PORT/v1/models" >"/tmp/models-$PORT.json"
     say "ready on 127.0.0.1:$PORT${START_TS:+ after $(( $(date +%s) - START_TS )) s}"
-    "$VENV/bin/python" -c "import json; print('served:', [m['id'] for m in json.load(open('/tmp/models.json'))['data']])"
+    "$VENV/bin/python" -c "import json; print('served:', [m['id'] for m in json.load(open('/tmp/models-$PORT.json'))['data']])"
     echo "model: $MODEL  vllm: $VLLM_VERSION  max_len: $MAX_LEN"
     df -h / | tail -1
     nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader
     exit 0
   fi
-  if [[ -f /root/vllm.pid ]] && ! kill -0 "$(cat /root/vllm.pid)" 2>/dev/null; then
+  if [[ -f "$PID_FILE" ]] && ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
     echo "vllm exited during start-up; last log lines:" >&2
     tail -40 "$LOG" >&2
     exit 1

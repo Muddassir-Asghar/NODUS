@@ -1,0 +1,119 @@
+{
+  "raters": [
+    "data/human/muddassir_r1.csv",
+    "data/human/haider_r1.csv"
+  ],
+  "items": 8,
+  "fields": {
+    "a_readability": {
+      "exact_agreement": 0.5,
+      "mean_abs_diff": 0.5,
+      "weighted_kappa": 0.7377049180327868,
+      "distribution_1_to_5": [
+        [
+          0,
+          1,
+          2,
+          2,
+          3
+        ],
+        [
+          0,
+          0,
+          5,
+          1,
+          2
+        ]
+      ]
+    },
+    "a_design": {
+      "exact_agreement": 0.38,
+      "mean_abs_diff": 0.62,
+      "weighted_kappa": 0.7619047619047619,
+      "distribution_1_to_5": [
+        [
+          0,
+          2,
+          2,
+          1,
+          3
+        ],
+        [
+          0,
+          3,
+          2,
+          3,
+          0
+        ]
+      ]
+    },
+    "b_readability": {
+      "exact_agreement": 0.5,
+      "mean_abs_diff": 0.5,
+      "weighted_kappa": 0.5,
+      "distribution_1_to_5": [
+        [
+          0,
+          1,
+          3,
+          3,
+          1
+        ],
+        [
+          0,
+          0,
+          6,
+          2,
+          0
+        ]
+      ]
+    },
+    "b_design": {
+      "exact_agreement": 0.62,
+      "mean_abs_diff": 0.38,
+      "weighted_kappa": 0.8064516129032258,
+      "distribution_1_to_5": [
+        [
+          0,
+          3,
+          2,
+          2,
+          1
+        ],
+        [
+          0,
+          4,
+          2,
+          2,
+          0
+        ]
+      ]
+    },
+    "behaviour_same": {
+      "exact_agreement": 0.38,
+      "mean_abs_diff": 0.62,
+      "weighted_kappa": 0.898989898989899,
+      "distribution_1_to_5": [
+        [
+          4,
+          0,
+          0,
+          1,
+          3
+        ],
+        [
+          1,
+          3,
+          0,
+          1,
+          3
+        ]
+      ]
+    }
+  },
+  "versions_rated_identically": [
+    0,
+    0
+  ],
+  "discuss": []
+}

@@ -429,6 +429,15 @@ def clean_copy(project_root: Path) -> Tuple[Path, str]:
     return dst, digest
 
 
+def run_key(request_id: Optional[str]) -> str:
+    """A short, unique name for one request's run directories and containers: a readable prefix plus a
+    hash of the WHOLE request id. Cutting the id instead (it was [:24] / [:32]) made different requests
+    share a directory: 'bench-<case>-M-v2-...' and 'bench-<case>-M-v2-same-...' both became
+    'bench-<case>-M-v2-', and concurrent runs then deleted each other's files (2026-12-05 dev run)."""
+    rid = request_id or uuid.uuid4().hex
+    return f"{rid[:20]}-{hashlib.sha256(rid.encode('utf-8')).hexdigest()[:12]}"
+
+
 def make_run_dir(clean: Path, run_id: str, replacements: Dict[str, str], writable: bool = False) -> Path:
     """Per-run copy: hard links (cp -al) or, for a writable workspace, a full copy. Each replaced
     file is unlinked first, so the clean copy keeps its content."""
@@ -583,10 +592,13 @@ def _verdict(before: ContainerResult, after: Optional[ContainerResult]) -> str:
 def run_project_tests(project_root: Path, rel: str, original: str, patched: str, spec: TestSpec, *,
                       request_id: Optional[str] = None, attempt: int = 1,
                       extra_files: Optional[Dict[str, str]] = None, timeout: Optional[float] = None,
-                      wheelhouse: Optional[Path] = None) -> BehaviourRun:
-    """Run the suite on the original and on the patched module in the Docker sandbox."""
+                      wheelhouse: Optional[Path] = None,
+                      patched_files: Optional[Dict[str, str]] = None) -> BehaviourRun:
+    """Run the suite on the original and on the patched module in the Docker sandbox.
+    ``patched_files`` (repository mode): other files the patch changes; they replace the clean copy's
+    files in the patched runs only."""
     timeout = float(timeout or int(os.environ.get("NODUS_TEST_TIMEOUT", "300")))
-    rid = (request_id or uuid.uuid4().hex)[:32]
+    rid = run_key(request_id)
     cmd_display = spec.display()
 
     def result(verdict: str, before: Optional[ContainerResult] = None, after: Optional[ContainerResult] = None,
@@ -616,7 +628,9 @@ def run_project_tests(project_root: Path, rel: str, original: str, patched: str,
 
     def run_one(code: str, tag: str) -> ContainerResult:
         run_id = f"{rid}-{attempt}-{tag}"
-        run = make_run_dir(clean, run_id, {rel: code, **extra}, spec.writable_workspace)
+        others = dict(patched_files or {}) if tag != "orig" else {}
+        others.pop(rel, None)
+        run = make_run_dir(clean, run_id, {**others, rel: code, **extra}, spec.writable_workspace)
         try:
             return run_container(dep.tag, run, argv, name=f"nodus-{run_id}", timeout=timeout,
                                  source_root=spec.source_root, writable=spec.writable_workspace)
@@ -671,7 +685,8 @@ def run_project_tests_unsandboxed(project_root: Path, rel: str, original: str, p
 
 def run_behaviour_tests(project_root: Path, rel: str, original: str, patched: str, spec: TestSpec, *,
                         trusted: bool, request_id: Optional[str] = None, attempt: int = 1,
-                        extra_files: Optional[Dict[str, str]] = None) -> BehaviourRun:
+                        extra_files: Optional[Dict[str, str]] = None,
+                        patched_files: Optional[Dict[str, str]] = None) -> BehaviourRun:
     """Dispatch on NODUS_SANDBOX: Docker (default) or the unsandboxed fallback (trusted code only,
     NODUS_ALLOW_UNSANDBOXED=1, no request-supplied test files)."""
     if sandbox_mode() == "none":
@@ -682,10 +697,12 @@ def run_behaviour_tests(project_root: Path, rel: str, original: str, patched: st
             reason = "uploaded / imported code never runs unsandboxed"
         elif extra_files:
             reason = "request-supplied test code runs only in the Docker sandbox"
+        elif patched_files:
+            reason = "multi-file (repository-mode) patches run only in the Docker sandbox"
         if reason:
             return BehaviourRun(kind="project_tests", sandbox="none", command=spec.command or spec.display(),
                                 returncode_before=None, returncode_after=None, timed_out=False, duration_ms=0.0,
                                 verdict="error", output_tail=f"behaviour not checked: {reason}")
         return run_project_tests_unsandboxed(project_root, rel, original, patched, spec)
     return run_project_tests(project_root, rel, original, patched, spec, request_id=request_id, attempt=attempt,
-                             extra_files=extra_files)
+                             extra_files=extra_files, patched_files=patched_files)

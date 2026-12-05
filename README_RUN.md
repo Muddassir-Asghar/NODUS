@@ -559,3 +559,142 @@ venv/bin/python src/evaluation/review_sheet.py analyze reports/review/ratings_ra
   pooled seed-0 results, criterion 2 from `reports/review/review_results.json` once the human
   review has been analysed (until then it is "pending"; any failed criterion already means
   "keep single").
+* Human review, analysed 2026-12-05. Both raters rated all 99 items: 33 cases × B3/S3/F3, blind.
+  The rating files are `data/human/*_ratings.csv`; the results are in
+  `reports/review/review_results.md`.
+  * Design improvement: B3 −0.02, S3 +0.08, F3 +0.05. F3 vs S3: Wilcoxon p = 0.67, so
+    criterion 2 holds.
+  * Verdict unchanged: keep single.
+  * Agreement between the raters is low: quadratic-weighted kappa 0.11–0.13 on design, 0.26–0.35
+    on readability, −0.02 on "behaviour obviously the same".
+  * The raters used the scales differently:
+    * one rated the two versions identically on 42 of 99 items, the other on 12;
+    * behaviour_same was 5 on 62 items for one rater and on 3 for the other.
+  * So the human ratings are weak evidence either way, and the report must say so.
+
+## 11. Agents v2 (`instructions/instructions_agents_v2.md`)
+
+Code for steps 2-5 of the plan is done and tested without a model. GPU session 1 started on
+2026-12-04 on the coder pod (A40); its measurements are below.
+
+### Coder pod, measured (2026-12-04, A40 48 GB, vLLM 0.28.0, Qwen3.8-27B-FP8, same command as Iteration 2)
+
+| Check | Result |
+| --- | --- |
+| Setup | vLLM install 2 min 7 s; model download (29 GB) 19 s; ready 231 s after launch |
+| VRAM | weights 28.02 GiB (loaded in 5.9 s); KV cache 9.2 GiB = 131,072 tokens (4.00x 32k requests); 38,763 / 46,068 MiB in use |
+| Smoke test | thinking off (0 reasoning tokens); JSON schema valid; 24,681-token prompt accepted (cold 22.1 s); prefix cache 24,304 tokens cached, warm 1.9 s; `/metrics` counters present |
+
+Identical to the Iteration 2 step-0 numbers, as expected for the same model, command and GPU.
+
+### Two pods: coder + Evaluator (`PROFILE=SPLIT`, deviation D3)
+
+| Pod | Port | Served name | Role | Model | GPU share |
+| --- | --- | --- | --- | --- | --- |
+| A40 48 GB | 18001 | `nodus-coder` | Architect, Programmer, Characterizer | `Qwen/Qwen3.8-27B-FP8` | 0.90 (Iteration 2) |
+| RTX A5000 24 GB (fallback RTX 3090 24 GB) | 18002 | `nodus-judge` | Evaluator (other model family, M1) | `RedHatAI/Mistral-Small-3.1-24B-Instruct-2503-quantized.w4a16` | 0.90 |
+
+The orchestrator runs on the laptop and calls each role's endpoint, so the two servers need not
+share a machine. Each pod runs one server on its whole card. Mistral checkpoints get
+`--tokenizer-mode mistral --config-format mistral` (as their model cards serve them), and
+`--load-format mistral` only when the download has `consolidated*.safetensors`: the FP8 3.2 build
+has it, the w4a16 3.1 build ships Hugging Face shards. Image inputs are set to 0.
+
+Evaluator pod, measured 2026-12-05 (RTX A5000, vLLM 0.28.0):
+
+| Check | Result |
+| --- | --- |
+| Setup | model download 15 GB; ready 156 s after launch (45 s on a restart, with the compile cache) |
+| VRAM | weights 13.26 GiB; KV cache 42,832–48,464 tokens over two starts (160 KiB per token); 20.8 of 24.6 GB in use |
+| Smoke test | PatchVerdict, PlanCritique and Diagnosis all schema-valid; JSON schema valid |
+
+Three settings are needed for this server; the coder server is unchanged from session 1:
+
+* `transformers==5.16.1` (`TRANSFORMERS_JUDGE`). vLLM 0.28.0's Mistral code imports a class
+  that `transformers` renamed in 5.17.0. The coder is pinned to the 5.26.0 it ran in session 1
+  (`TRANSFORMERS_CODER`).
+* `--structured-outputs-config '{"backend": "xgrammar", "disable_any_whitespace": true}'`.
+  Without it, Mistral can answer a JSON schema with one field and then whitespace until
+  `max_tokens`.
+* `NODUS_LLM_EVALUATOR_TEMPLATE_KWARGS=0` on the laptop. Mistral's tokenizer rejects the
+  `chat_template_kwargs` field, which only switches off Qwen's thinking.
+
+```bash
+# ~/.nodus_runpod (outside the repo): the coder pod and the Evaluator pod
+export RUNPOD_SSH_HOST=<coder ip>        RUNPOD_SSH_PORT=<coder port>
+export RUNPOD_JUDGE_SSH_HOST=<judge ip>  RUNPOD_JUDGE_SSH_PORT=<judge port>
+
+# each pod (every start)
+scp -P $RUNPOD_SSH_PORT -i ~/.ssh/id_ed25519_runpod scripts/runpod/setup_vllm.sh scripts/runpod/setup_pod_v2.sh root@$RUNPOD_SSH_HOST:/root/
+ssh -p $RUNPOD_SSH_PORT -i ~/.ssh/id_ed25519_runpod root@$RUNPOD_SSH_HOST 'PROFILE=SPLIT ROLE=coder bash /root/setup_pod_v2.sh'
+scp -P $RUNPOD_JUDGE_SSH_PORT -i ~/.ssh/id_ed25519_runpod scripts/runpod/setup_vllm.sh scripts/runpod/setup_pod_v2.sh root@$RUNPOD_JUDGE_SSH_HOST:/root/
+ssh -p $RUNPOD_JUDGE_SSH_PORT -i ~/.ssh/id_ed25519_runpod root@$RUNPOD_JUDGE_SSH_HOST 'PROFILE=SPLIT ROLE=judge bash /root/setup_pod_v2.sh'
+
+# laptop: 8001 -> coder pod 18001, 8002 -> Evaluator pod 18002 (two SSH connections; if one drops, both close)
+scripts/runpod/tunnel.sh --two --check
+scripts/runpod/tunnel.sh --two &
+export NODUS_LLM_BACKEND=openai
+export NODUS_LLM_EVALUATOR_BASE_URL=http://127.0.0.1:8002/v1 NODUS_LLM_EVALUATOR_MODEL=nodus-judge
+export NODUS_LLM_EVALUATOR_TEMPLATE_KWARGS=0
+venv/bin/python -m scripts.runpod.smoke_test     # also checks the Evaluator: health + PatchVerdict / PlanCritique / Diagnosis schemas
+```
+
+`PROFILE=P2` (one A100, both servers at 0.50 / 0.42) and `PROFILE=P1` (one A40, both int4) are still
+available. Without `RUNPOD_JUDGE_SSH_HOST`, `tunnel.sh --two` forwards both ports to the same pod.
+Each server logs to its own file: `/root/vllm.log` for 18001, `/root/vllm-18002.log` for 18002.
+
+The client sends `chat_template_kwargs {"enable_thinking": false}` (read by Qwen3 templates). A
+server that rejects the field can have it turned off per role (`NODUS_LLM_EVALUATOR_TEMPLATE_KWARGS=0`)
+or for every role (`NODUS_LLM_TEMPLATE_KWARGS=0`).
+
+### Test set, run and review
+
+```bash
+venv/bin/python src/evaluation/build_agent_cases_v2.py --dry-run     # static repository funnel only (no model, no Docker)
+venv/bin/python src/evaluation/build_agent_cases_v2.py               # pod up: boundary suites, oracle validation, entity set
+venv/bin/python src/evaluation/agent_benchmark.py --design v2 ...    # cases/out default to agent_cases_v2.json / agent_benchmark_v2.*
+venv/bin/python src/evaluation/review_sheet.py --design v2 make      # reports/review_v2/, key data/eval/review_key_v2.json (gitignored)
+venv/bin/python src/evaluation/review_sheet.py --design v2 analyze reports/review_v2/ratings_rater1.csv reports/review_v2/ratings_rater2.csv
+```
+
+* Each design has its own cases, records, reports and human review. With `--design v2`, the
+  benchmark reads `reports/review_v2/review_results.json` and never the Iteration 2 ratings.
+  `--sets` accepts `entity,repository` (v2) as well as `R,C,E` (v1).
+* Repository cases freeze their call sites with a SHA-256 of each call-site file. A task refuses
+  to start if any of those files has changed.
+* Static repository funnel (2026-12-04, dry run): 704 entities with an R1 smell, 594 of them
+  public, 6 static candidates (all in django). The target was ≥ 80; this is logged as deviation D1
+  in the plan, §8.
+
+### Built test set and A40 dev runs, measured (2026-12-04/05)
+
+| Item | Result |
+| --- | --- |
+| Test set (`data/eval/agent_cases_v2.json`) | **122 cases**, all entity (repository 0 of 6 passed the oracle); sha256 `918d6b5c…16eb`; 5,126 s at concurrency 12; accepted as the test set (D1) |
+| Dev run (`reports/agent_benchmark_dev_v2_a40.*`) | 76 dev cases × S-v2, M-v2-same, seed 0; 152 runs, 0 crashes; about 1 h 55 min wall time at concurrency 8 |
+| Improved (dev, not a test) | S-v2 25/76 (32.9%); M-v2-same 34/76 (44.7%); discordant pairs 12 for M-v2-same, 3 for S-v2 |
+| Median seconds per run | S-v2 239, M-v2-same 451 (ratio 1.9; the decision rule allows 2.5) |
+| Problem found | 54 of 127 diagnoses truncated at 800 tokens and lost; fixed by `DIAGNOSIS_TOKENS = 2000` (orchestrator). The M-v2-same dev run must be repeated with the fix |
+
+### Two-pod dev runs, measured (2026-12-05, A40 coder + A5000 Mistral Evaluator, prompts `agents-v2.1`)
+
+`reports/agent_benchmark_dev_v2.*` (76 dev cases, seed 0). There were 192 runs and 0 job errors.
+Logs are in `reports/pod_logs/2026-12-05_session1b_two_pods/`. The S-v2 comparison is the A40 run
+(25/76 improved); S-v2 does not use the Evaluator.
+
+| Condition | n | Improved | Only this condition improved / only S-v2 improved (same cases) | Verified | Introduced smells | Diagnosis lost |
+| --- | --- | --- | --- | --- | --- | --- |
+| M-v2 (Mistral Evaluator) | 76 | 29 (38.2%) | 8 / 4 | 62 | 10 | 2 |
+| M-v2-same (Qwen Evaluator) | 76 | 30 (39.5%) | 9 / 4 | 62 | 9 | 1 |
+| M-v2-K1 | 20 | 9 (S-v2 on these cases: 10) | 1 / 2 | 12 | 5 | 1 |
+| M-v2-nodiag | 20 | 14 (S-v2 on these cases: 10) | 5 / 1 | 16 | 1 | 0 |
+
+* These are dev results, used for tuning. They test nothing.
+* Run times are not comparable here. Many answers came from the LLM cache of the earlier
+  attempts, and K1/nodiag ran on 20 cases only.
+* Evaluator answers: 22 Diagnosis retries, of which 4 gave up; 2 PlanOptions retries.
+* Three earlier attempts were discarded, and kept for the record:
+  * `_aborted_prompt_v2.0`: looping diagnoses, before the prompt and retry fix;
+  * `_collided_rundirs`: the sandbox run-directory bug;
+  * a launch without Docker, which recorded nothing.
+  The fixes are in deviation D3.

@@ -16,7 +16,7 @@ Outcome levels (instructions_iteration_2.md §4.2), each including the one above
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -144,6 +144,8 @@ class Verification(BaseModel):
     behaviour_status: BehaviourStatus
     patch_review: Optional[PatchVerdict] = None
     problems: List[str]
+    files_changed: List[str] = Field(default_factory=list)       # repository mode: every file the patch changed
+    signature_changes: List[str] = Field(default_factory=list)   # repository mode: call-site entities re-signed
     safe: bool
     verified: bool
     improved: bool
@@ -162,6 +164,7 @@ class AttemptRecord(BaseModel):
     explanation: Optional[str] = None
     raw_answer: Optional[str] = None
     notes: List[str] = Field(default_factory=list)
+    files: Dict[str, str] = Field(default_factory=dict)   # repository mode: other changed files (rel -> content)
     plan_index: Optional[int] = None        # agents v2: which of the Architect's plans (0-based)
     diagnosis: Optional[Diagnosis] = None   # agents v2: the Evaluator's diagnosis this repair received
 
@@ -184,6 +187,8 @@ class RefactoringResponse(BaseModel):
     plan: Optional[RefactoringPlan]
     debate: List[DebateRound]
     final_code: Optional[str]               # full module after splice
+    final_files: Dict[str, str] = Field(default_factory=dict)  # repository mode: the other changed files
+    mode: Literal["entity", "repository"] = "entity"
     chosen_attempt: Optional[int] = None
     attempts: List[AttemptRecord]
     context: ContextMetrics
