@@ -253,7 +253,9 @@ All profiles use the same scripts; the profile is an environment choice.
 8. **GPU session 2:** the test run (§5.2), report, human review sheet.
 
 ## 8. Deviations log
-None of these entries were made after seeing a v2 test-set result: no test-set run exists yet.
+None of these entries were made after seeing a v2 test-set result: D1–D5 were all recorded before
+the test run started (2026-12-05 19:38 PKT). The run finished 2026-12-06 04:02 PKT with 852 of 852
+jobs; nothing was added to this log afterwards.
 
 **D1. The repository set is far below its target (static funnel measured 2026-12-04).**
 

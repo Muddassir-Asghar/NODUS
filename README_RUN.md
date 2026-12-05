@@ -699,7 +699,7 @@ Logs are in `reports/pod_logs/2026-12-05_session1b_two_pods/`. The S-v2 comparis
   * a launch without Docker, which recorded nothing.
   The fixes are in deviation D3.
 
-### GPU session 2: the v2 test run (A40 coder + A5000 Evaluator, both pods at once)
+### GPU session 2: the v2 test run (A40 coder + Evaluator pod, both at once; the Evaluator ran on an A40, plan D3)
 
 The test set and the code are frozen in `data/eval/agent_cases_v2.freeze.json`. This was done
 2026-12-05 at commit c8734b9. A `--design v2` run on `agent_cases_v2.json` first checks the
@@ -753,3 +753,29 @@ moved from the A5000 to an A40, plan D3):
 
 The smoke test passed on both: Evaluator PatchVerdict, PlanCritique and Diagnosis schema-valid;
 thinking off; 24,681-token prompt accepted; prefix cache hit 24,304 tokens.
+
+### Session 2 test run, results (2026-12-05 19:38 to 2026-12-06 04:02 PKT)
+
+Run in the D5 order (`s2_test.sh` in the pod-log folder), concurrency 8, git `7f1c38f`, prompts
+`agents-v2.1`. **852 of 852 jobs recorded, each once, none in an error status.** Report:
+`reports/agent_benchmark_v2.md` / `.json`; server logs, metrics and the run log:
+`reports/pod_logs/2026-12-05_session2_two_a40/` (addresses removed, `SHA256SUMS`).
+
+| Condition (122 cases, seed 0) | Improved | Verified | New smells | Median tokens | Median s |
+| --- | --- | --- | --- | --- | --- |
+| S-v2 | 18.9% | 73.8% | 13.1% | 10,508 | 118 |
+| SN-v2 (N = 11) | 16.4% | 64.8% | 10.7% | 35,665 | 455 |
+| M-v2 | 19.7% | 84.4% | 8.2% | 33,452 | 270 |
+| M-v2-same | 21.3% | 90.2% | 6.6% | 37,576 | 364 |
+| M-v2-K1 | 20.5% | 73.0% | 20.5% | 26,442 | 181 |
+| M-v2-nodiag | 17.2% | 86.1% | 8.2% | 27,539 | 277 |
+
+* Primary, M-v2 vs S-v2: 6 / 5 discordant, +0.8 [-4.1, +5.7], p = 1: difference not detected.
+  Comparisons 2-5 (SN-v2, M-v2-same, K1, nodiag): none significant after Holm.
+* Decision (plan §5.4): criterion 1 fails, 2 and 4 hold (time ratio 2.28), 3 waits for the human
+  review. **`single` stays the default.**
+* Exploratory, uncorrected: verified M-v2 vs S-v2 22 / 9 (p 0.029); vs K1 23 / 9 (p 0.020); new
+  smells M-v2 vs K1 5 / 20 (p 0.004); nodiag does not differ from M-v2.
+* Run-to-run (seeds 0-2, 30 cases): the improved outcome flips on 1 of 30 cases for S-v2 and 5 of
+  30 for M-v2.
+* Human review: `reports/review_v2/` (35 cases, 70 items), generated after the run; see its README.
