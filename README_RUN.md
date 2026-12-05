@@ -723,7 +723,7 @@ following against that file, and refuses to start if any of them differs:
    export NODUS_LLM_EVALUATOR_BASE_URL=http://127.0.0.1:8002/v1
    export NODUS_LLM_EVALUATOR_MODEL=nodus-judge
    export NODUS_LLM_EVALUATOR_TEMPLATE_KWARGS=0
-   venv/bin/python scripts/runpod/smoke_test.py
+   venv/bin/python -m scripts.runpod.smoke_test
    ```
 
 3. **Short dev batch (dev cases, not frozen).** This checks that the coder's compact JSON changes
@@ -740,3 +740,16 @@ following against that file, and refuses to start if any of them differs:
 5. **Before stopping the pods.** Pull the pod logs into `reports/pod_logs/<date>_session2/`.
 6. **After the run, no GPU needed.** Make the review sheet (`review_sheet.py --design v2 make`).
    Each rater rates alone. Then `analyze` and the report.
+
+### Session 2 servers, measured
+
+Measured at the start of session 2 (2026-12-05, both pods A40 48 GB, vLLM 0.28.0; the Evaluator
+moved from the A5000 to an A40, plan D3):
+
+| Server | transformers | Weights | KV cache | GPU memory in use | Ready after |
+| --- | --- | --- | --- | --- | --- |
+| coder (Qwen3.8-27B-FP8, compact JSON) | 5.26.0 | 28.02 GiB | 131,072 tokens (4.00× of 32,768) | 38.8 of 46.1 GB | 232 s |
+| Evaluator (Mistral Small 3.1 w4a16) | 5.16.1 | 13.26 GiB | 165,904 tokens (5.06× of 32,768) | 40.1 of 46.1 GB | 146 s |
+
+The smoke test passed on both: Evaluator PatchVerdict, PlanCritique and Diagnosis schema-valid;
+thinking off; 24,681-token prompt accepted; prefix cache hit 24,304 tokens.

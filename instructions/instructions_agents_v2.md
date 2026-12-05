@@ -436,6 +436,21 @@ None of these entries were made after seeing a v2 test-set result: no test-set r
       by both, with a test.
     - Earlier runs are not affected: B3/S3/F3, and S-v2 next to M-v2-same, differ within the
       first 24 characters.
+- **Update (2026-12-05, GPU session 2, before the test run):** the Evaluator runs on an **A40
+  48 GB**, not the A5000.
+  - Why: no A5000 was available. The other cards on offer were:
+    - 16–20 GB cards: too little KV cache for one 32,768-token request after the 13.26 GiB of
+      weights;
+    - L4 and RTX 4000 Ada: under half the A5000's memory bandwidth;
+    - RTX PRO 4000: a Blackwell GPU, not checked with vLLM 0.28.0.
+  - The A40 is Ampere, like the A5000, and costs less than the A6000.
+  - The same model, setup script, transformers pin and server flags are used (`ROLE=judge`). Only
+    the card and the size of the KV cache change.
+  - What it can change: the GPU and its batching can change temperature-0 outputs slightly. This
+    does not bias the comparison: every test-run condition uses the same two servers for the whole
+    run. The dev results (A5000) were used only for tuning.
+  - The frozen record (`data/eval/agent_cases_v2.freeze.json`, `servers`) names the A5000. Server
+    hardware is not part of the freeze check, so it is not refrozen; this entry records the change.
 
 **D4. Human review: a written scoring guide and a calibration round (decided 2026-12-05, before any
 v2 test run and before the v2 review sheet exists).**
@@ -465,3 +480,30 @@ v2 test run and before the v2 review sheet exists).**
   (`analyze` refuses the calibration designs).
 - Iteration 2's review is not redone. Its result is reported with its low agreement
   (README_RUN §10).
+
+**D5. Test-run order: the primary comparison first (decided 2026-12-05 19:40 PKT, before any
+test-set job had run).**
+
+- What changed: only the order of the jobs. The pods may have to be stopped at 07:30 on
+  2026-12-06. So the test run is split into three batches on the same output
+  (`reports/agent_benchmark_v2.*`), run one after the other:
+  - A: S-v2 and M-v2, phase 1, seed 0, all 122 cases (the primary test);
+  - B: M-v2-same (phase 1), then SN-v2 (phase 2);
+  - C: M-v2-K1 and M-v2-nodiag (phase 1), then the phase-3 repeat seeds.
+- Unchanged:
+  - the frozen code, prompts, sampling, role models and test set (the freeze check passes, and it
+    does not depend on the conditions run);
+  - the concurrency (8), and the jobs themselves.
+  - A+B+C are the same 852 jobs as the single command in §7, each run once. This was checked
+    with the benchmark's own `phase_jobs` and resume filter before the run.
+- SN-v2's N is computed from the median tokens of all 122 M-v2 and S-v2 records, as in the
+  single command. B starts only after A has a record for every one of its 244 jobs.
+- What it can change:
+  - In the single command, all conditions of a case run interleaved. Here S-v2 and M-v2 run
+    together, and M-v2-same, SN-v2, K1 and nodiag run later under a different load.
+  - Wall-clock latency (§5.4 criterion 4) is therefore compared only between conditions of the
+    same batch. S-v2 and M-v2, the pair the criterion is about, share batch A. Token counts are
+    not affected.
+- If the run is stopped before C ends, the report states which conditions and cases are
+  complete. Any condition that is incomplete is reported as such and left out of tests that
+  need it.
