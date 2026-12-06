@@ -203,3 +203,33 @@ def test_spec_from_command():
     assert s.container_argv()[-3:] == ["no:cacheprovider", "--basetemp=/tmp/pytest", "--timeout=60"]
     with pytest.raises(ValueError):
         dr.TestSpec.from_command("make test")
+
+
+def test_repository_mode_patch_changes_target_and_caller_together(sandbox_dir, tmp_path):
+    """R1 in the real sandbox: a private signature change passes only when the caller in the other
+    file is patched in the same run, and the original run never sees the patched caller."""
+    core = "def _render(a, b, c):\n    return f'{a}-{b}-{c}'\n"
+    views = "from pkg.mod import _render\n\n\ndef show(x):\n    return _render(x[0], x[1], x[2])\n"
+    test = "from pkg.views import show\n\n\ndef test_show():\n    assert show((1, 2, 3)) == '1-2-3'\n"
+    proj = make_project(tmp_path / "repo", mod=core, test=test, extra={"pkg/views.py": views})
+    new_core = "def _render(parts):\n    return '-'.join(str(p) for p in parts)\n"
+    new_views = "from pkg.mod import _render\n\n\ndef show(x):\n    return _render(x)\n"
+    rid = uuid.uuid4().hex[:12]
+    alone = dr.run_project_tests(proj, "pkg/mod.py", core, new_core, SPEC, request_id=rid)
+    assert alone.returncode_before == 0 and alone.verdict == "regression"        # caller left broken
+    both = dr.run_project_tests(proj, "pkg/mod.py", core, new_core, SPEC, request_id=rid, attempt=2,
+                                patched_files={"pkg/views.py": new_views})
+    assert both.verdict == "pass" and both.returncode_before == 0
+    assert (proj / "pkg" / "views.py").read_text() == views                       # the project is untouched
+    assert leftovers(rid, sandbox_dir)[0] == []
+
+
+def test_run_key_keeps_requests_apart():
+    """2026-12-05: cutting the request id to 24 characters gave M-v2 and M-v2-same of one case the same
+    run directory, and concurrent runs deleted each other's files."""
+    ids = [f"bench-60ddce9b8b9a-{c}-0-{u}" for c in ("M-v2", "M-v2-same", "M-v2-K1", "M-v2-nodiag")
+           for u in ("a1b2c3", "d4e5f6")]
+    keys = [dr.run_key(i) for i in ids]
+    assert len(set(keys)) == len(ids)
+    assert all(k.startswith("bench-60ddce9b8b9a") and len(k) <= 33 for k in keys)
+    assert dr.run_key("x") == dr.run_key("x")                 # deterministic for one request

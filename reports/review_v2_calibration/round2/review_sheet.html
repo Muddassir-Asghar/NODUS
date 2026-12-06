@@ -1,0 +1,3305 @@
+<!doctype html><meta charset='utf-8'><title>Nodus refactoring review</title>
+<style>body{font-family:system-ui;max-width:1400px;margin:auto}pre{background:#f6f8fa;padding:8px;overflow:auto;font-size:12px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}h2{border-top:2px solid #ccc;padding-top:12px}</style>
+<h1>Blinded refactoring review</h1><p>For each item rate, from 1 (poor) to 5 (excellent): the readability and the design quality of Version A and of Version B, and whether the two versions obviously behave the same (1 = clearly not, 5 = obviously the same). Fill in your copy of ratings_template.csv. Do not open data/eval/review_key_v2_cal2.json before both raters are done.</p>
+<details open><summary><b>Scoring guide</b> (read before rating; it is the same for every item)</summary><h3>Readability</h3><p>How easily a maintainer who has never seen this code understands what it does.</p><ul><li>1: very hard to follow. I had to trace it line by line and still am not sure what it does.</li><li>2: hard. Deep nesting, misleading or meaningless names, or logic scattered over helpers that I have to jump between.</li><li>3: understandable with effort. Some long blocks, a few unclear names, or one confusing step.</li><li>4: clear. Good names and an obvious flow; one small thing could be clearer.</li><li>5: very clear. I understood it on the first read; nothing to improve.</li></ul><h3>Design</h3><p>How well the code is structured: one job per function or class, little duplication, sensible parameters, data used where it lives.</p><ul><li>1: badly structured. Several serious smells: a very long method doing many jobs, many parameters, duplication, or a class reaching into another class&#x27;s data.</li><li>2: poor. Two or more clear smells, or a split that only moves code around: helpers that are called once and pass the same long list of parameters through.</li><li>3: acceptable. One clear smell remains (e.g. a long method, a long parameter list or feature envy), the rest is fine.</li><li>4: good. Responsibilities are clear; at most a minor issue.</li><li>5: very good. Each part has one clear job, no duplication, parameters grouped sensibly; I would not change the structure.</li></ul><h3>Behaviour obviously the same (one score for the pair)</h3><p>Judged by reading only; you do not run anything.</p><ul><li>1: clearly different. I can name an input for which the two versions give a different result, error or side effect.</li><li>2: probably different. Something changed that can change behaviour, e.g. a default value, the order of side effects, an exception type, a condition, or what is returned on an edge case.</li><li>3: cannot tell without running it. The change is too large or too indirect to check by reading.</li><li>4: the same as far as I checked. One spot I did not fully verify.</li><li>5: certainly the same. A pure restructuring: every path does the same thing in both versions.</li></ul><h3>Rules</h3><ul><li>Score each version on its own against the anchors above, not relative to the other version. Two versions get the same score only when they really match the same anchor.</li><li>Use the whole scale. A 1 or a 5 is fine when the anchor fits.</li><li>More helpers or more lines do not by themselves mean a better design; neither does less code.</li><li>Do not try to guess which version is the original or which method produced a change.</li><li>Behaviour: 5 means you are sure. If you are not sure, it is 4 or lower.</li></ul></details>
+<h2>item001</h2><div class='pair'><div><h3>Version A</h3><pre>class SQLInsertCompiler(SQLCompiler):
+    returning_fields = None
+    returning_params = ()
+
+    def field_as_sql(self, field, get_placeholder_sql, val):
+        &quot;&quot;&quot;
+        Take a field and a value intended to be saved on that field, and
+        return placeholder SQL and accompanying params. Check for raw values,
+        fields with get_placeholder_sql(), and compilable defined in that
+        order.
+
+        When field is None, consider the value raw and use it as the
+        placeholder, with no corresponding parameters returned.
+        &quot;&quot;&quot;
+        if field is None:
+            # A field value of None means the value is raw.
+            sql, params = val, []
+        elif get_placeholder_sql is not None:
+            # Some fields (e.g. geo fields) need special munging before
+            # they can be inserted.
+            sql, params = get_placeholder_sql(val, self, self.connection)
+        elif hasattr(val, &quot;as_sql&quot;):
+            # This is an expression, let&#x27;s compile it.
+            sql, params = self.compile(val)
+        else:
+            # Return the common case for the placeholder
+            sql, params = &quot;%s&quot;, [val]
+
+        # The following hook is only used by Oracle Spatial, which sometimes
+        # needs to yield &#x27;NULL&#x27; and () as its placeholder and params instead
+        # of &#x27;%s&#x27; and (None,). The &#x27;NULL&#x27; placeholder is produced earlier by
+        # OracleOperations.get_geom_placeholder(). The following line removes
+        # the corresponding None parameter. See ticket #10888.
+        params = self.connection.ops.modify_insert_params(sql, params)
+
+        return sql, params
+
+    def prepare_value(self, field, value):
+        &quot;&quot;&quot;
+        Prepare a value to be used in a query by resolving it if it is an
+        expression and otherwise calling the field&#x27;s get_db_prep_save().
+        &quot;&quot;&quot;
+        if hasattr(value, &quot;resolve_expression&quot;):
+            value = value.resolve_expression(
+                self.query, allow_joins=False, for_save=True
+            )
+            # Don&#x27;t allow values containing Col expressions. They refer to
+            # existing columns on a row, but in the case of insert the row
+            # doesn&#x27;t exist yet.
+            if value.contains_column_references:
+                raise ValueError(
+                    &#x27;Failed to insert expression &quot;%s&quot; on %s. F() expressions &#x27;
+                    &quot;can only be used to update, not to insert.&quot; % (value, field)
+                )
+            if value.contains_aggregate:
+                raise FieldError(
+                    &quot;Aggregate functions are not allowed in this query &quot;
+                    &quot;(%s=%r).&quot; % (field.name, value)
+                )
+            if value.contains_over_clause:
+                raise FieldError(
+                    &quot;Window expressions are not allowed in this query (%s=%r).&quot;
+                    % (field.name, value)
+                )
+        return field.get_db_prep_save(value, connection=self.connection)
+
+    def pre_save_val(self, field, obj):
+        &quot;&quot;&quot;
+        Get the given field&#x27;s value off the given obj. pre_save() is used for
+        things like auto_now on DateTimeField. Skip it if this is a raw query.
+        &quot;&quot;&quot;
+        if self.query.raw:
+            return getattr(obj, field.attname)
+        return field.pre_save(obj, add=True)
+
+    def assemble_as_sql(self, fields, value_rows):
+        &quot;&quot;&quot;
+        Take a sequence of N fields and a sequence of M rows of values, and
+        generate placeholder SQL and parameters for each field and value.
+        Return a pair containing:
+         * a sequence of M rows of N SQL placeholder strings, and
+         * a sequence of M rows of corresponding parameter values.
+
+        Each placeholder string may contain any number of &#x27;%s&#x27; interpolation
+        strings, and each parameter row will contain exactly as many params
+        as the total number of &#x27;%s&#x27;s in the corresponding placeholder row.
+        &quot;&quot;&quot;
+        if not value_rows:
+            return [], []
+
+        # list of (sql, [params]) tuples for each object to be saved
+        # Shape: [n_objs][n_fields][2]
+        get_placeholder_sqls = [
+            getattr(field, &quot;get_placeholder_sql&quot;, None) for field in fields
+        ]
+        rows_of_fields_as_sql = (
+            (
+                self.field_as_sql(field, get_placeholder_sql, value)
+                for field, get_placeholder_sql, value in zip(
+                    fields, get_placeholder_sqls, row
+                )
+            )
+            for row in value_rows
+        )
+
+        # tuple like ([sqls], [[params]s]) for each object to be saved
+        # Shape: [n_objs][2][n_fields]
+        sql_and_param_pair_rows = (zip(*row) for row in rows_of_fields_as_sql)
+
+        # Extract separate lists for placeholders and params.
+        # Each of these has shape [n_objs][n_fields]
+        placeholder_rows, param_rows = zip(*sql_and_param_pair_rows)
+
+        # Params for each field are still lists, and need to be flattened.
+        param_rows = [[p for ps in row for p in ps] for row in param_rows]
+
+        return placeholder_rows, param_rows
+
+    def as_sql(self):
+        qn = self.quote_name
+        opts = self.query.get_meta()
+        insert_statement = self.connection.ops.insert_statement(
+            on_conflict=self.query.on_conflict,
+        )
+        result = [&quot;%s %s&quot; % (insert_statement, qn(opts.db_table))]
+
+        if fields := list(self.query.fields):
+            from django.db.models.expressions import DatabaseDefault
+
+            supports_default_keyword_in_bulk_insert = (
+                self.connection.features.supports_default_keyword_in_bulk_insert
+            )
+            value_cols = []
+            for field in list(fields):
+                field_prepare = partial(self.prepare_value, field)
+                field_pre_save = partial(self.pre_save_val, field)
+
+                field_values = []
+                for obj in self.query.objs:
+                    value = field_pre_save(obj)
+                    if not isinstance(value, DatabaseDefault):
+                        value = field_prepare(value)
+                    field_values.append(value)
+
+                if not field.has_db_default():
+                    value_cols.append(field_values)
+                    continue
+
+                # If all values are DEFAULT don&#x27;t include the field and its
+                # values in the query as they are redundant and could prevent
+                # optimizations. This cannot be done if we&#x27;re dealing with the
+                # last field as INSERT statements require at least one.
+                if len(fields) &gt; 1 and all(
+                    isinstance(value, DatabaseDefault) for value in field_values
+                ):
+                    fields.remove(field)
+                    continue
+
+                if supports_default_keyword_in_bulk_insert:
+                    value_cols.append(field_values)
+                    continue
+
+                # If the field cannot be excluded from the INSERT for the
+                # reasons listed above and the backend doesn&#x27;t support the
+                # DEFAULT keyword each values must be expanded into their
+                # underlying expressions.
+                prepared_db_default = field_prepare(field.db_default)
+                field_values = [
+                    (
+                        prepared_db_default
+                        if isinstance(value, DatabaseDefault)
+                        else value
+                    )
+                    for value in field_values
+                ]
+                value_cols.append(field_values)
+            value_rows = list(zip(*value_cols))
+            result.append(&quot;(%s)&quot; % &quot;, &quot;.join(qn(f.column) for f in fields))
+        else:
+            # No fields were specified but an INSERT statement must include at
+            # least one column. This can only happen when the model&#x27;s primary
+            # key is composed of a single auto-field so default to including it
+            # as a placeholder to generate a valid INSERT statement.
+            value_rows = [
+                [self.connection.ops.pk_default_value()] for _ in self.query.objs
+            ]
+            fields = [None]
+            result.append(&quot;(%s)&quot; % qn(opts.pk.column))
+
+        # Currently the backends just accept values when generating bulk
+        # queries and generate their own placeholders. Doing that isn&#x27;t
+        # necessary and it should be possible to use placeholders and
+        # expressions in bulk inserts too.
+        can_bulk = (
+            not self.returning_fields and self.connection.features.has_bulk_insert
+        )
+
+        placeholder_rows, param_rows = self.assemble_as_sql(fields, value_rows)
+
+        on_conflict_suffix_sql = self.connection.ops.on_conflict_suffix_sql(
+            fields,
+            self.query.on_conflict,
+            (f.column for f in self.query.update_fields),
+            (f.column for f in self.query.unique_fields),
+        )
+        if (
+            self.returning_fields
+            and self.connection.features.can_return_columns_from_insert
+        ):
+            if self.connection.features.can_return_rows_from_bulk_insert:
+                result.append(
+                    self.connection.ops.bulk_insert_sql(fields, placeholder_rows)
+                )
+                params = param_rows
+            else:
+                result.append(&quot;VALUES (%s)&quot; % &quot;, &quot;.join(placeholder_rows[0]))
+                params = [param_rows[0]]
+            if on_conflict_suffix_sql:
+                result.append(on_conflict_suffix_sql)
+            # Skip empty r_sql to allow subclasses to customize behavior for
+            # 3rd party backends. Refs #19096.
+            r_sql, self.returning_params = self.connection.ops.returning_columns(
+                self.returning_fields
+            )
+            if r_sql:
+                result.append(r_sql)
+                params += [self.returning_params]
+            return [(&quot; &quot;.join(result), tuple(chain.from_iterable(params)))]
+
+        if can_bulk:
+            result.append(self.connection.ops.bulk_insert_sql(fields, placeholder_rows))
+            if on_conflict_suffix_sql:
+                result.append(on_conflict_suffix_sql)
+            return [(&quot; &quot;.join(result), tuple(p for ps in param_rows for p in ps))]
+        else:
+            if on_conflict_suffix_sql:
+                result.append(on_conflict_suffix_sql)
+            return [
+                (&quot; &quot;.join([*result, &quot;VALUES (%s)&quot; % &quot;, &quot;.join(p)]), vals)
+                for p, vals in zip(placeholder_rows, param_rows)
+            ]
+
+    def execute_sql(self, returning_fields=None):
+        assert not (
+            returning_fields
+            and len(self.query.objs) != 1
+            and not self.connection.features.can_return_rows_from_bulk_insert
+        )
+        opts = self.query.get_meta()
+        self.returning_fields = returning_fields
+        cols = []
+        with self.connection.cursor() as cursor:
+            for sql, params in self.as_sql():
+                cursor.execute(sql, params)
+            if not self.returning_fields:
+                return []
+            obj_len = len(self.query.objs)
+            if (
+                self.connection.features.can_return_rows_from_bulk_insert
+                and obj_len &gt; 1
+            ) or (
+                self.connection.features.can_return_columns_from_insert and obj_len == 1
+            ):
+                rows = self.connection.ops.fetch_returned_rows(
+                    cursor, self.returning_params
+                )
+                cols = [field.get_col(opts.db_table) for field in self.returning_fields]
+            elif returning_fields and isinstance(
+                returning_field := returning_fields[0], AutoField
+            ):
+                cols = [returning_field.get_col(opts.db_table)]
+                rows = [
+                    (
+                        self.connection.ops.last_insert_id(
+                            cursor,
+                            opts.db_table,
+                            returning_field.column,
+                        ),
+                    )
+                ]
+            else:
+                # Backend doesn&#x27;t support returning fields and no auto-field
+                # that can be retrieved from `last_insert_id` was specified.
+                return []
+        converters = self.get_converters(cols)
+        if converters:
+            rows = self.apply_converters(rows, converters)
+        return list(rows)</pre></div><div><h3>Version B</h3><pre>class _InsertSQLBuilder:
+    &quot;&quot;&quot;
+    Helper for building the SQL and parameters for an INSERT statement.
+    &quot;&quot;&quot;
+
+    def __init__(self, compiler):
+        self.compiler = compiler
+        self.result = []
+        self.fields = []
+        self.placeholder_rows = []
+        self.param_rows = []
+        self.on_conflict_suffix_sql = &quot;&quot;
+
+    def _build_field_value_cols(self, fields):
+        from django.db.models.expressions import DatabaseDefault
+
+        supports_default_keyword_in_bulk_insert = (
+            self.compiler.connection.features.supports_default_keyword_in_bulk_insert
+        )
+        value_cols = []
+        for field in list(fields):
+            field_prepare = partial(self.compiler.prepare_value, field)
+            field_pre_save = partial(self.compiler.pre_save_val, field)
+
+            field_values = []
+            for obj in self.compiler.query.objs:
+                value = field_pre_save(obj)
+                if not isinstance(value, DatabaseDefault):
+                    value = field_prepare(value)
+                field_values.append(value)
+
+            if not field.has_db_default():
+                value_cols.append(field_values)
+                continue
+
+            # If all values are DEFAULT don&#x27;t include the field and its
+            # values in the query as they are redundant and could prevent
+            # optimizations. This cannot be done if we&#x27;re dealing with the
+            # last field as INSERT statements require at least one.
+            if len(fields) &gt; 1 and all(
+                isinstance(value, DatabaseDefault) for value in field_values
+            ):
+                fields.remove(field)
+                continue
+
+            if supports_default_keyword_in_bulk_insert:
+                value_cols.append(field_values)
+                continue
+
+            # If the field cannot be excluded from the INSERT for the
+            # reasons listed above and the backend doesn&#x27;t support the
+            # DEFAULT keyword each values must be expanded into their
+            # underlying expressions.
+            prepared_db_default = field_prepare(field.db_default)
+            field_values = [
+                (
+                    prepared_db_default
+                    if isinstance(value, DatabaseDefault)
+                    else value
+                )
+                for value in field_values
+            ]
+            value_cols.append(field_values)
+        return value_cols
+
+    def _build_no_fields_value_rows(self, opts):
+        # No fields were specified but an INSERT statement must include at
+        # least one column. This can only happen when the model&#x27;s primary
+        # key is composed of a single auto-field so default to including it
+        # as a placeholder to generate a valid INSERT statement.
+        value_rows = [
+            [self.compiler.connection.ops.pk_default_value()]
+            for _ in self.compiler.query.objs
+        ]
+        fields = [None]
+        return value_rows, fields
+
+    def _build_returning_sql(self):
+        if self.compiler.connection.features.can_return_rows_from_bulk_insert:
+            self.result.append(
+                self.compiler.connection.ops.bulk_insert_sql(
+                    self.fields, self.placeholder_rows
+                )
+            )
+            params = self.param_rows
+        else:
+            self.result.append(&quot;VALUES (%s)&quot; % &quot;, &quot;.join(self.placeholder_rows[0]))
+            params = [self.param_rows[0]]
+        if self.on_conflict_suffix_sql:
+            self.result.append(self.on_conflict_suffix_sql)
+        # Skip empty r_sql to allow subclasses to customize behavior for
+        # 3rd party backends. Refs #19096.
+        r_sql, self.compiler.returning_params = (
+            self.compiler.connection.ops.returning_columns(
+                self.compiler.returning_fields
+            )
+        )
+        if r_sql:
+            self.result.append(r_sql)
+            params += [self.compiler.returning_params]
+        return [(&quot; &quot;.join(self.result), tuple(chain.from_iterable(params)))]
+
+    def _build_bulk_sql(self):
+        self.result.append(
+            self.compiler.connection.ops.bulk_insert_sql(
+                self.fields, self.placeholder_rows
+            )
+        )
+        if self.on_conflict_suffix_sql:
+            self.result.append(self.on_conflict_suffix_sql)
+        return [(&quot; &quot;.join(self.result), tuple(p for ps in self.param_rows for p in ps))]
+
+    def _build_single_sql(self):
+        if self.on_conflict_suffix_sql:
+            self.result.append(self.on_conflict_suffix_sql)
+        return [
+            (&quot; &quot;.join([*self.result, &quot;VALUES (%s)&quot; % &quot;, &quot;.join(p)]), vals)
+            for p, vals in zip(self.placeholder_rows, self.param_rows)
+        ]
+
+    def build(self):
+        qn = self.compiler.quote_name
+        opts = self.compiler.query.get_meta()
+        insert_statement = self.compiler.connection.ops.insert_statement(
+            on_conflict=self.compiler.query.on_conflict,
+        )
+        self.result = [&quot;%s %s&quot; % (insert_statement, qn(opts.db_table))]
+
+        if fields := list(self.compiler.query.fields):
+            value_cols = self._build_field_value_cols(fields)
+            value_rows = list(zip(*value_cols))
+            self.result.append(&quot;(%s)&quot; % &quot;, &quot;.join(qn(f.column) for f in fields))
+            self.fields = fields
+        else:
+            value_rows, self.fields = self._build_no_fields_value_rows(opts)
+            self.result.append(&quot;(%s)&quot; % qn(opts.pk.column))
+
+        # Currently the backends just accept values when generating bulk
+        # queries and generate their own placeholders. Doing that isn&#x27;t
+        # necessary and it should be possible to use placeholders and
+        # expressions in bulk inserts too.
+        can_bulk = (
+            not self.compiler.returning_fields
+            and self.compiler.connection.features.has_bulk_insert
+        )
+
+        self.placeholder_rows, self.param_rows = self.compiler.assemble_as_sql(
+            self.fields, value_rows
+        )
+
+        self.on_conflict_suffix_sql = self.compiler.connection.ops.on_conflict_suffix_sql(
+            self.fields,
+            self.compiler.query.on_conflict,
+            (f.column for f in self.compiler.query.update_fields),
+            (f.column for f in self.compiler.query.unique_fields),
+        )
+        if (
+            self.compiler.returning_fields
+            and self.compiler.connection.features.can_return_columns_from_insert
+        ):
+            return self._build_returning_sql()
+
+        if can_bulk:
+            return self._build_bulk_sql()
+        else:
+            return self._build_single_sql()
+
+
+class SQLInsertCompiler(SQLCompiler):
+    returning_fields = None
+    returning_params = ()
+
+    def field_as_sql(self, field, get_placeholder_sql, val):
+        &quot;&quot;&quot;
+        Take a field and a value intended to be saved on that field, and
+        return placeholder SQL and accompanying params. Check for raw values,
+        fields with get_placeholder_sql(), and compilable defined in that
+        order.
+
+        When field is None, consider the value raw and use it as the
+        placeholder, with no corresponding parameters returned.
+        &quot;&quot;&quot;
+        if field is None:
+            # A field value of None means the value is raw.
+            sql, params = val, []
+        elif get_placeholder_sql is not None:
+            # Some fields (e.g. geo fields) need special munging before
+            # they can be inserted.
+            sql, params = get_placeholder_sql(val, self, self.connection)
+        elif hasattr(val, &quot;as_sql&quot;):
+            # This is an expression, let&#x27;s compile it.
+            sql, params = self.compile(val)
+        else:
+            # Return the common case for the placeholder
+            sql, params = &quot;%s&quot;, [val]
+
+        # The following hook is only used by Oracle Spatial, which sometimes
+        # needs to yield &#x27;NULL&#x27; and () as its placeholder and params instead
+        # of &#x27;%s&#x27; and (None,). The &#x27;NULL&#x27; placeholder is produced earlier by
+        # OracleOperations.get_geom_placeholder(). The following line removes
+        # the corresponding None parameter. See ticket #10888.
+        params = self.connection.ops.modify_insert_params(sql, params)
+
+        return sql, params
+
+    def prepare_value(self, field, value):
+        &quot;&quot;&quot;
+        Prepare a value to be used in a query by resolving it if it is an
+        expression and otherwise calling the field&#x27;s get_db_prep_save().
+        &quot;&quot;&quot;
+        if hasattr(value, &quot;resolve_expression&quot;):
+            value = value.resolve_expression(
+                self.query, allow_joins=False, for_save=True
+            )
+            # Don&#x27;t allow values containing Col expressions. They refer to
+            # existing columns on a row, but in the case of insert the row
+            # doesn&#x27;t exist yet.
+            if value.contains_column_references:
+                raise ValueError(
+                    &#x27;Failed to insert expression &quot;%s&quot; on %s. F() expressions &#x27;
+                    &quot;can only be used to update, not to insert.&quot; % (value, field)
+                )
+            if value.contains_aggregate:
+                raise FieldError(
+                    &quot;Aggregate functions are not allowed in this query &quot;
+                    &quot;(%s=%r).&quot; % (field.name, value)
+                )
+            if value.contains_over_clause:
+                raise FieldError(
+                    &quot;Window expressions are not allowed in this query (%s=%r).&quot;
+                    % (field.name, value)
+                )
+        return field.get_db_prep_save(value, connection=self.connection)
+
+    def pre_save_val(self, field, obj):
+        &quot;&quot;&quot;
+        Get the given field&#x27;s value off the given obj. pre_save() is used for
+        things like auto_now on DateTimeField. Skip it if this is a raw query.
+        &quot;&quot;&quot;
+        if self.query.raw:
+            return getattr(obj, field.attname)
+        return field.pre_save(obj, add=True)
+
+    def assemble_as_sql(self, fields, value_rows):
+        &quot;&quot;&quot;
+        Take a sequence of N fields and a sequence of M rows of values, and
+        generate placeholder SQL and parameters for each field and value.
+        Return a pair containing:
+         * a sequence of M rows of N SQL placeholder strings, and
+         * a sequence of M rows of corresponding parameter values.
+
+        Each placeholder string may contain any number of &#x27;%s&#x27; interpolation
+        strings, and each parameter row will contain exactly as many params
+        as the total number of &#x27;%s&#x27;s in the corresponding placeholder row.
+        &quot;&quot;&quot;
+        if not value_rows:
+            return [], []
+
+        # list of (sql, [params]) tuples for each object to be saved
+        # Shape: [n_objs][n_fields][2]
+        get_placeholder_sqls = [
+            getattr(field, &quot;get_placeholder_sql&quot;, None) for field in fields
+        ]
+        rows_of_fields_as_sql = (
+            (
+                self.field_as_sql(field, get_placeholder_sql, value)
+                for field, get_placeholder_sql, value in zip(
+                    fields, get_placeholder_sqls, row
+                )
+            )
+            for row in value_rows
+        )
+
+        # tuple like ([sqls], [[params]s]) for each object to be saved
+        # Shape: [n_objs][2][n_fields]
+        sql_and_param_pair_rows = (zip(*row) for row in rows_of_fields_as_sql)
+
+        # Extract separate lists for placeholders and params.
+        # Each of these has shape [n_objs][n_fields]
+        placeholder_rows, param_rows = zip(*sql_and_param_pair_rows)
+
+        # Params for each field are still lists, and need to be flattened.
+        param_rows = [[p for ps in row for p in ps] for row in param_rows]
+
+        return placeholder_rows, param_rows
+
+    def as_sql(self):
+        return _InsertSQLBuilder(self).build()
+
+    def _fetch_returned_rows(self, cursor, opts, returning_fields):
+        obj_len = len(self.query.objs)
+        if (
+            self.connection.features.can_return_rows_from_bulk_insert
+            and obj_len &gt; 1
+        ) or (
+            self.connection.features.can_return_columns_from_insert and obj_len == 1
+        ):
+            rows = self.connection.ops.fetch_returned_rows(
+                cursor, self.returning_params
+            )
+            cols = [field.get_col(opts.db_table) for field in returning_fields]
+        elif returning_fields and isinstance(
+            returning_field := returning_fields[0], AutoField
+        ):
+            cols = [returning_field.get_col(opts.db_table)]
+            rows = [
+                (
+                    self.connection.ops.last_insert_id(
+                        cursor,
+                        opts.db_table,
+                        returning_field.column,
+                    ),
+                )
+            ]
+        else:
+            # Backend doesn&#x27;t support returning fields and no auto-field
+            # that can be retrieved from `last_insert_id` was specified.
+            return None, None
+        return cols, rows
+
+    def execute_sql(self, returning_fields=None):
+        assert not (
+            returning_fields
+            and len(self.query.objs) != 1
+            and not self.connection.features.can_return_rows_from_bulk_insert
+        )
+        opts = self.query.get_meta()
+        self.returning_fields = returning_fields
+        cols = []
+        with self.connection.cursor() as cursor:
+            for sql, params in self.as_sql():
+                cursor.execute(sql, params)
+            if not self.returning_fields:
+                return []
+            cols, rows = self._fetch_returned_rows(cursor, opts, returning_fields)
+            if cols is None:
+                return []
+        converters = self.get_converters(cols)
+        if converters:
+            rows = self.apply_converters(rows, converters)
+        return list(rows)</pre></div></div>
+<h2>item002</h2><div class='pair'><div><h3>Version A</h3><pre>class _DigestState:
+    &quot;&quot;&quot;Encapsulates per-thread digest authentication state.&quot;&quot;&quot;
+
+    def __init__(self) -&gt; None:
+        self.last_nonce: str = &quot;&quot;
+        self.nonce_count: int = 0
+        self.chal: dict[str, str] = {}
+        self.pos: int | None = None
+        self.num_401_calls: int | None = None
+
+
+class HTTPDigestAuth(AuthBase):
+    &quot;&quot;&quot;Attaches HTTP Digest Authentication to the given Request object.&quot;&quot;&quot;
+
+    username: bytes | str
+    password: bytes | str
+    _thread_local: threading.local
+    last_nonce: str
+    nonce_count: int
+    chal: dict[str, str]
+    pos: int | None
+    num_401_calls: int | None
+
+    @overload
+    def __init__(self, username: str, password: str) -&gt; None: ...
+    @overload
+    def __init__(self, username: bytes, password: bytes) -&gt; None: ...
+
+    def __init__(self, username: bytes | str, password: bytes | str) -&gt; None:
+        self.username = username
+        self.password = password
+        # Keep state in per-thread local storage
+        self._thread_local = threading.local()
+
+    def init_per_thread_state(self) -&gt; None:
+        # Ensure state is initialized just once per-thread
+        if not hasattr(self._thread_local, &quot;init&quot;):
+            self._thread_local.init = True
+            self._thread_local.state = _DigestState()
+
+    def build_digest_header(self, method: str, url: str) -&gt; str | None:
+        &quot;&quot;&quot;
+        :rtype: str
+        &quot;&quot;&quot;
+
+        state = self._thread_local.state
+        realm = state.chal[&quot;realm&quot;]
+        nonce = state.chal[&quot;nonce&quot;]
+        qop = state.chal.get(&quot;qop&quot;)
+        algorithm = state.chal.get(&quot;algorithm&quot;)
+        opaque = state.chal.get(&quot;opaque&quot;)
+        hash_utf8 = None
+
+        if algorithm is None:
+            _algorithm = &quot;MD5&quot;
+        else:
+            _algorithm = algorithm.upper()
+        # lambdas assume digest modules are imported at the top level
+        if _algorithm == &quot;MD5&quot; or _algorithm == &quot;MD5-SESS&quot;:
+
+            def md5_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.md5(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = md5_utf8
+        elif _algorithm == &quot;SHA&quot;:
+
+            def sha_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.sha1(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = sha_utf8
+        elif _algorithm == &quot;SHA-256&quot;:
+
+            def sha256_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.sha256(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = sha256_utf8
+        elif _algorithm == &quot;SHA-512&quot;:
+
+            def sha512_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.sha512(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = sha512_utf8
+
+        if hash_utf8 is None:
+            return None
+
+        def KD(s: str, d: str) -&gt; str:
+            return hash_utf8(f&quot;{s}:{d}&quot;)
+
+        # XXX not implemented yet
+        entdig = None
+        p_parsed = urlparse(url)
+        #: path is request-uri defined in RFC 2616 which should not be empty
+        path = p_parsed.path or &quot;/&quot;
+        if p_parsed.query:
+            path += f&quot;?{p_parsed.query}&quot;
+
+        A1 = f&quot;{self.username}:{realm}:{self.password}&quot;
+        A2 = f&quot;{method}:{path}&quot;
+
+        HA1 = hash_utf8(A1)
+        HA2 = hash_utf8(A2)
+
+        if nonce == state.last_nonce:
+            state.nonce_count += 1
+        else:
+            state.nonce_count = 1
+        ncvalue = f&quot;{state.nonce_count:08x}&quot;
+        s = str(state.nonce_count).encode(&quot;utf-8&quot;)
+        s += nonce.encode(&quot;utf-8&quot;)
+        s += time.ctime().encode(&quot;utf-8&quot;)
+        s += os.urandom(8)
+
+        cnonce = hashlib.sha1(s, usedforsecurity=False).hexdigest()[:16]
+        if _algorithm == &quot;MD5-SESS&quot;:
+            HA1 = hash_utf8(f&quot;{HA1}:{nonce}:{cnonce}&quot;)  # type: ignore[reportConstantRedefinition]  # RFC 2617 terminology
+
+        if not qop:
+            respdig = KD(HA1, f&quot;{nonce}:{HA2}&quot;)
+        elif qop == &quot;auth&quot; or &quot;auth&quot; in qop.split(&quot;,&quot;):
+            noncebit = f&quot;{nonce}:{ncvalue}:{cnonce}:auth:{HA2}&quot;
+            respdig = KD(HA1, noncebit)
+        else:
+            # XXX handle auth-int.
+            return None
+
+        state.last_nonce = nonce
+
+        # XXX should the partial digests be encoded too?
+        base = (
+            f&#x27;username=&quot;{self.username}&quot;, realm=&quot;{realm}&quot;, nonce=&quot;{nonce}&quot;, &#x27;
+            f&#x27;uri=&quot;{path}&quot;, response=&quot;{respdig}&quot;&#x27;
+        )
+        if opaque:
+            base += f&#x27;, opaque=&quot;{opaque}&quot;&#x27;
+        if algorithm:
+            base += f&#x27;, algorithm=&quot;{algorithm}&quot;&#x27;
+        if entdig:
+            base += f&#x27;, digest=&quot;{entdig}&quot;&#x27;
+        if qop:
+            base += f&#x27;, qop=&quot;auth&quot;, nc={ncvalue}, cnonce=&quot;{cnonce}&quot;&#x27;
+
+        return f&quot;Digest {base}&quot;
+
+    def handle_redirect(self, r: Response, **kwargs: Any) -&gt; None:
+        &quot;&quot;&quot;Reset num_401_calls counter on redirects.&quot;&quot;&quot;
+        if r.is_redirect:
+            self._thread_local.state.num_401_calls = 1
+
+    def handle_401(self, r: Response, **kwargs: Any) -&gt; Response:
+        &quot;&quot;&quot;
+        Takes the given response and tries digest-auth, if needed.
+
+        :rtype: requests.Response
+        &quot;&quot;&quot;
+
+        state = self._thread_local.state
+
+        # If response is not 4xx, do not auth
+        # See https://github.com/psf/requests/issues/3772
+        if not 400 &lt;= r.status_code &lt; 500:
+            state.num_401_calls = 1
+            return r
+
+        if state.pos is not None:
+            # Rewind the file position indicator of the body to where
+            # it was to resend the request.
+            if (seek := getattr(r.request.body, &quot;seek&quot;, None)) is not None:
+                seek(state.pos)
+        s_auth = r.headers.get(&quot;www-authenticate&quot;, &quot;&quot;)
+
+        if &quot;digest&quot; in s_auth.lower() and state.num_401_calls &lt; 2:
+            state.num_401_calls += 1
+            pat = re.compile(r&quot;digest &quot;, flags=re.IGNORECASE)
+            state.chal = parse_dict_header(pat.sub(&quot;&quot;, s_auth, count=1))
+
+            # Consume content and release the original connection
+            # to allow our new request to reuse the same one.
+            r.content
+            r.close()
+            prep = r.request.copy()
+            cookie_jar = cast(&quot;CookieJar&quot;, prep._cookies)
+            extract_cookies_to_jar(cookie_jar, r.request, r.raw)
+            prep.prepare_cookies(cookie_jar)
+
+            _digest_auth = self.build_digest_header(
+                cast(str, prep.method), cast(str, prep.url)
+            )
+            if _digest_auth:
+                prep.headers[&quot;Authorization&quot;] = _digest_auth
+            _r = r.connection.send(prep, **kwargs)
+            _r.history.append(r)
+            _r.request = prep
+
+            return _r
+
+        state.num_401_calls = 1
+        return r
+
+    def __call__(self, r: PreparedRequest) -&gt; PreparedRequest:
+        # Initialize per-thread state, if needed
+        self.init_per_thread_state()
+        state = self._thread_local.state
+        # If we have a saved nonce, skip the 401
+        if state.last_nonce:
+            _digest_auth = self.build_digest_header(
+                cast(str, r.method), cast(str, r.url)
+            )
+            if _digest_auth:
+                r.headers[&quot;Authorization&quot;] = _digest_auth
+        if (tell := getattr(r.body, &quot;tell&quot;, None)) is not None:
+            state.pos = tell()
+        else:
+            # In the case of HTTPDigestAuth being reused and the body of
+            # the previous request was a file-like object, pos has the
+            # file position of the previous body. Ensure it&#x27;s set to
+            # None.
+            state.pos = None
+        r.register_hook(&quot;response&quot;, self.handle_401)
+        r.register_hook(&quot;response&quot;, self.handle_redirect)
+        state.num_401_calls = 1
+
+        return r
+
+    def __eq__(self, other: object) -&gt; bool:
+        return all(
+            [
+                self.username == getattr(other, &quot;username&quot;, None),
+                self.password == getattr(other, &quot;password&quot;, None),
+            ]
+        )
+
+    def __ne__(self, other: Any) -&gt; bool:
+        return not self == other</pre></div><div><h3>Version B</h3><pre>class HTTPDigestAuth(AuthBase):
+    &quot;&quot;&quot;Attaches HTTP Digest Authentication to the given Request object.&quot;&quot;&quot;
+
+    username: bytes | str
+    password: bytes | str
+    _thread_local: threading.local
+    last_nonce: str
+    nonce_count: int
+    chal: dict[str, str]
+    pos: int | None
+    num_401_calls: int | None
+
+    @overload
+    def __init__(self, username: str, password: str) -&gt; None: ...
+    @overload
+    def __init__(self, username: bytes, password: bytes) -&gt; None: ...
+
+    def __init__(self, username: bytes | str, password: bytes | str) -&gt; None:
+        self.username = username
+        self.password = password
+        # Keep state in per-thread local storage
+        self._thread_local = threading.local()
+
+    def init_per_thread_state(self) -&gt; None:
+        # Ensure state is initialized just once per-thread
+        if not hasattr(self._thread_local, &quot;init&quot;):
+            self._thread_local.init = True
+            self._thread_local.last_nonce = &quot;&quot;
+            self._thread_local.nonce_count = 0
+            self._thread_local.chal = {}
+            self._thread_local.pos = None
+            self._thread_local.num_401_calls = None
+
+    def build_digest_header(self, method: str, url: str) -&gt; str | None:
+        &quot;&quot;&quot;
+        :rtype: str
+        &quot;&quot;&quot;
+
+        realm = self._thread_local.chal[&quot;realm&quot;]
+        nonce = self._thread_local.chal[&quot;nonce&quot;]
+        qop = self._thread_local.chal.get(&quot;qop&quot;)
+        algorithm = self._thread_local.chal.get(&quot;algorithm&quot;)
+        opaque = self._thread_local.chal.get(&quot;opaque&quot;)
+        hash_utf8 = None
+
+        if algorithm is None:
+            _algorithm = &quot;MD5&quot;
+        else:
+            _algorithm = algorithm.upper()
+        # lambdas assume digest modules are imported at the top level
+        if _algorithm == &quot;MD5&quot; or _algorithm == &quot;MD5-SESS&quot;:
+
+            def md5_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.md5(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = md5_utf8
+        elif _algorithm == &quot;SHA&quot;:
+
+            def sha_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.sha1(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = sha_utf8
+        elif _algorithm == &quot;SHA-256&quot;:
+
+            def sha256_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.sha256(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = sha256_utf8
+        elif _algorithm == &quot;SHA-512&quot;:
+
+            def sha512_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.sha512(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = sha512_utf8
+
+        if hash_utf8 is None:
+            return None
+
+        def KD(s: str, d: str) -&gt; str:
+            return hash_utf8(f&quot;{s}:{d}&quot;)
+
+        # XXX not implemented yet
+        entdig = None
+        p_parsed = urlparse(url)
+        #: path is request-uri defined in RFC 2616 which should not be empty
+        path = p_parsed.path or &quot;/&quot;
+        if p_parsed.query:
+            path += f&quot;?{p_parsed.query}&quot;
+
+        A1 = f&quot;{self.username}:{realm}:{self.password}&quot;
+        A2 = f&quot;{method}:{path}&quot;
+
+        HA1 = hash_utf8(A1)
+        HA2 = hash_utf8(A2)
+
+        if nonce == self._thread_local.last_nonce:
+            self._thread_local.nonce_count += 1
+        else:
+            self._thread_local.nonce_count = 1
+        ncvalue = f&quot;{self._thread_local.nonce_count:08x}&quot;
+        s = str(self._thread_local.nonce_count).encode(&quot;utf-8&quot;)
+        s += nonce.encode(&quot;utf-8&quot;)
+        s += time.ctime().encode(&quot;utf-8&quot;)
+        s += os.urandom(8)
+
+        cnonce = hashlib.sha1(s, usedforsecurity=False).hexdigest()[:16]
+        if _algorithm == &quot;MD5-SESS&quot;:
+            HA1 = hash_utf8(f&quot;{HA1}:{nonce}:{cnonce}&quot;)  # type: ignore[reportConstantRedefinition]  # RFC 2617 terminology
+
+        if not qop:
+            respdig = KD(HA1, f&quot;{nonce}:{HA2}&quot;)
+        elif qop == &quot;auth&quot; or &quot;auth&quot; in qop.split(&quot;,&quot;):
+            noncebit = f&quot;{nonce}:{ncvalue}:{cnonce}:auth:{HA2}&quot;
+            respdig = KD(HA1, noncebit)
+        else:
+            # XXX handle auth-int.
+            return None
+
+        self._thread_local.last_nonce = nonce
+
+        # XXX should the partial digests be encoded too?
+        base = (
+            f&#x27;username=&quot;{self.username}&quot;, realm=&quot;{realm}&quot;, nonce=&quot;{nonce}&quot;, &#x27;
+            f&#x27;uri=&quot;{path}&quot;, response=&quot;{respdig}&quot;&#x27;
+        )
+        if opaque:
+            base += f&#x27;, opaque=&quot;{opaque}&quot;&#x27;
+        if algorithm:
+            base += f&#x27;, algorithm=&quot;{algorithm}&quot;&#x27;
+        if entdig:
+            base += f&#x27;, digest=&quot;{entdig}&quot;&#x27;
+        if qop:
+            base += f&#x27;, qop=&quot;auth&quot;, nc={ncvalue}, cnonce=&quot;{cnonce}&quot;&#x27;
+
+        return f&quot;Digest {base}&quot;
+
+    def handle_redirect(self, r: Response, **kwargs: Any) -&gt; None:
+        &quot;&quot;&quot;Reset num_401_calls counter on redirects.&quot;&quot;&quot;
+        if r.is_redirect:
+            self._thread_local.num_401_calls = 1
+
+    def handle_401(self, r: Response, **kwargs: Any) -&gt; Response:
+        &quot;&quot;&quot;
+        Takes the given response and tries digest-auth, if needed.
+
+        :rtype: requests.Response
+        &quot;&quot;&quot;
+
+        # If response is not 4xx, do not auth
+        # See https://github.com/psf/requests/issues/3772
+        if not 400 &lt;= r.status_code &lt; 500:
+            self._thread_local.num_401_calls = 1
+            return r
+
+        if self._thread_local.pos is not None:
+            # Rewind the file position indicator of the body to where
+            # it was to resend the request.
+            if (seek := getattr(r.request.body, &quot;seek&quot;, None)) is not None:
+                seek(self._thread_local.pos)
+        s_auth = r.headers.get(&quot;www-authenticate&quot;, &quot;&quot;)
+
+        if &quot;digest&quot; in s_auth.lower() and self._thread_local.num_401_calls &lt; 2:
+            self._thread_local.num_401_calls += 1
+            pat = re.compile(r&quot;digest &quot;, flags=re.IGNORECASE)
+            self._thread_local.chal = parse_dict_header(pat.sub(&quot;&quot;, s_auth, count=1))
+
+            # Consume content and release the original connection
+            # to allow our new request to reuse the same one.
+            r.content
+            r.close()
+            prep = r.request.copy()
+            cookie_jar = cast(&quot;CookieJar&quot;, prep._cookies)
+            extract_cookies_to_jar(cookie_jar, r.request, r.raw)
+            prep.prepare_cookies(cookie_jar)
+
+            _digest_auth = self.build_digest_header(
+                cast(str, prep.method), cast(str, prep.url)
+            )
+            if _digest_auth:
+                prep.headers[&quot;Authorization&quot;] = _digest_auth
+            _r = r.connection.send(prep, **kwargs)
+            _r.history.append(r)
+            _r.request = prep
+
+            return _r
+
+        self._thread_local.num_401_calls = 1
+        return r
+
+    def __call__(self, r: PreparedRequest) -&gt; PreparedRequest:
+        # Initialize per-thread state, if needed
+        self.init_per_thread_state()
+        # If we have a saved nonce, skip the 401
+        if self._thread_local.last_nonce:
+            _digest_auth = self.build_digest_header(
+                cast(str, r.method), cast(str, r.url)
+            )
+            if _digest_auth:
+                r.headers[&quot;Authorization&quot;] = _digest_auth
+        if (tell := getattr(r.body, &quot;tell&quot;, None)) is not None:
+            self._thread_local.pos = tell()
+        else:
+            # In the case of HTTPDigestAuth being reused and the body of
+            # the previous request was a file-like object, pos has the
+            # file position of the previous body. Ensure it&#x27;s set to
+            # None.
+            self._thread_local.pos = None
+        r.register_hook(&quot;response&quot;, self.handle_401)
+        r.register_hook(&quot;response&quot;, self.handle_redirect)
+        self._thread_local.num_401_calls = 1
+
+        return r
+
+    def __eq__(self, other: object) -&gt; bool:
+        return all(
+            [
+                self.username == getattr(other, &quot;username&quot;, None),
+                self.password == getattr(other, &quot;password&quot;, None),
+            ]
+        )
+
+    def __ne__(self, other: Any) -&gt; bool:
+        return not self == other</pre></div></div>
+<h2>item003</h2><div class='pair'><div><h3>Version A</h3><pre>class SessionRedirectMixin:
+    max_redirects: int
+    trust_env: bool
+    cookies: RequestsCookieJar
+
+    def send(self, request: PreparedRequest, **kwargs: Any) -&gt; Response: ...
+
+    def get_redirect_target(self, resp: Response) -&gt; str | None:
+        &quot;&quot;&quot;Receives a Response. Returns a redirect URI or ``None``&quot;&quot;&quot;
+        # Due to the nature of how requests processes redirects this method will
+        # be called at least once upon the original response and at least twice
+        # on each subsequent redirect response (if any).
+        # If a custom mixin is used to handle this logic, it may be advantageous
+        # to cache the redirect location onto the response object as a private
+        # attribute.
+        if resp.is_redirect:
+            location = resp.headers[&quot;location&quot;]
+            # Currently the underlying http module on py3 decode headers
+            # in latin1, but empirical evidence suggests that latin1 is very
+            # rarely used with non-ASCII characters in HTTP headers.
+            # It is more likely to get UTF8 header rather than latin1.
+            # This causes incorrect handling of UTF8 encoded location headers.
+            # To solve this, we re-encode the location in latin1.
+            location = location.encode(&quot;latin1&quot;)
+            return to_native_string(location, &quot;utf8&quot;)
+        return None
+
+    def should_strip_auth(self, old_url: str, new_url: str) -&gt; bool:
+        &quot;&quot;&quot;Decide whether Authorization header should be removed when redirecting&quot;&quot;&quot;
+        old_parsed = urlparse(old_url)
+        new_parsed = urlparse(new_url)
+        if old_parsed.hostname != new_parsed.hostname:
+            return True
+        # Special case: allow http -&gt; https redirect when using the standard
+        # ports. This isn&#x27;t specified by RFC 7235, but is kept to avoid
+        # breaking backwards compatibility with older versions of requests
+        # that allowed any redirects on the same host.
+        if (
+            old_parsed.scheme == &quot;http&quot;
+            and old_parsed.port in (80, None)
+            and new_parsed.scheme == &quot;https&quot;
+            and new_parsed.port in (443, None)
+        ):
+            return False
+
+        # Handle default port usage corresponding to scheme.
+        changed_port = old_parsed.port != new_parsed.port
+        changed_scheme = old_parsed.scheme != new_parsed.scheme
+        default_port = (DEFAULT_PORTS.get(old_parsed.scheme, None), None)
+        if (
+            not changed_scheme
+            and old_parsed.port in default_port
+            and new_parsed.port in default_port
+        ):
+            return False
+
+        # Standard case: root URI must match
+        return changed_port or changed_scheme
+
+    def resolve_redirects(
+        self,
+        resp: Response,
+        req: PreparedRequest,
+        stream: bool = False,
+        timeout: _t.TimeoutType = None,
+        verify: _t.VerifyType = True,
+        cert: _t.CertType = None,
+        proxies: dict[str, str] | None = None,
+        yield_requests: bool = False,
+        **adapter_kwargs: Any,
+    ) -&gt; Generator[Response, None, None]:
+        &quot;&quot;&quot;Receives a Response. Returns a generator of Responses or Requests.&quot;&quot;&quot;
+
+        hist: list[Response] = []  # keep track of history
+
+        url = self.get_redirect_target(resp)
+        previous_fragment = urlparse(req.url).fragment
+        while url:
+            prepared_request = req.copy()
+
+            # Update history and keep track of redirects.
+            resp.history = hist[:]
+            hist.append(resp)
+
+            try:
+                resp.content  # Consume socket so it can be released
+            except (ChunkedEncodingError, ContentDecodingError, RuntimeError):
+                resp.raw.read(decode_content=False)
+
+            if len(resp.history) &gt;= self.max_redirects:
+                raise TooManyRedirects(
+                    f&quot;Exceeded {self.max_redirects} redirects.&quot;, response=resp
+                )
+
+            # Release the connection back into the pool.
+            resp.close()
+
+            # Handle redirection without scheme (see: RFC 1808 Section 4)
+            if url.startswith(&quot;//&quot;):
+                parsed_rurl = urlparse(resp.url)
+                url = &quot;:&quot;.join([to_native_string(parsed_rurl.scheme), url])
+
+            # Normalize url case and attach previous fragment if needed (RFC 7231 7.1.2)
+            parsed = urlparse(url)
+            if parsed.fragment == &quot;&quot; and previous_fragment:
+                parsed = parsed._replace(fragment=previous_fragment)
+            elif parsed.fragment:
+                previous_fragment = parsed.fragment
+            url = parsed.geturl()
+
+            # Facilitate relative &#x27;location&#x27; headers, as allowed by RFC 7231.
+            # (e.g. &#x27;/path/to/resource&#x27; instead of &#x27;http://domain.tld/path/to/resource&#x27;)
+            # Compliant with RFC3986, we percent encode the url.
+            if not parsed.netloc:
+                url = urljoin(resp.url, requote_uri(url))
+            else:
+                url = requote_uri(url)
+
+            prepared_request.url = to_native_string(url)
+
+            self.rebuild_method(prepared_request, resp)
+
+            # https://github.com/psf/requests/issues/1084
+            if resp.status_code not in (
+                codes.temporary_redirect,
+                codes.permanent_redirect,
+            ):
+                # https://github.com/psf/requests/issues/3490
+                purged_headers = (&quot;Content-Length&quot;, &quot;Content-Type&quot;, &quot;Transfer-Encoding&quot;)
+                for header in purged_headers:
+                    prepared_request.headers.pop(header, None)
+                prepared_request.body = None
+
+            headers = prepared_request.headers
+            headers.pop(&quot;Cookie&quot;, None)
+
+            # Extract any cookies sent on the response to the cookiejar
+            # in the new request. Because we&#x27;ve mutated our copied prepared
+            # request, use the old one that we haven&#x27;t yet touched.
+            cookie_jar = cast(&quot;CookieJar&quot;, prepared_request._cookies)
+            extract_cookies_to_jar(cookie_jar, req, resp.raw)
+            merge_cookies(cookie_jar, self.cookies)
+            prepared_request.prepare_cookies(cookie_jar)
+
+            # Rebuild auth and proxy information.
+            proxies = self.rebuild_proxies(prepared_request, proxies)
+            self.rebuild_auth(prepared_request, resp)
+
+            # A failed tell() sets `_body_position` to `object()`. This non-None
+            # value ensures `rewindable` will be True, allowing us to raise an
+            # UnrewindableBodyError, instead of hanging the connection.
+            rewindable = prepared_request._body_position is not None and (
+                &quot;Content-Length&quot; in headers or &quot;Transfer-Encoding&quot; in headers
+            )
+
+            # Attempt to rewind consumed file-like object.
+            if rewindable:
+                rewind_body(prepared_request)
+
+            # Override the original request.
+            req = prepared_request
+
+            if yield_requests:
+                yield req  # type: ignore[misc]  # Internal use only, returns PreparedRequest
+            else:
+                resp = self.send(
+                    req,
+                    stream=stream,
+                    timeout=timeout,
+                    verify=verify,
+                    cert=cert,
+                    proxies=proxies,
+                    allow_redirects=False,
+                    **adapter_kwargs,
+                )
+
+                extract_cookies_to_jar(self.cookies, prepared_request, resp.raw)
+
+                # extract redirect url, if any, for the next loop
+                url = self.get_redirect_target(resp)
+                yield resp
+
+    def rebuild_auth(
+        self, prepared_request: PreparedRequest, response: Response
+    ) -&gt; None:
+        &quot;&quot;&quot;When being redirected we may want to strip authentication from the
+        request to avoid leaking credentials. This method intelligently removes
+        and reapplies authentication where possible to avoid credential loss.
+        &quot;&quot;&quot;
+        original_request = response.request
+        assert _is_prepared(original_request)
+        assert _is_prepared(prepared_request)
+
+        headers = prepared_request.headers
+        original_url = original_request.url
+        url = prepared_request.url
+
+        if &quot;Authorization&quot; in headers and self.should_strip_auth(original_url, url):
+            # If we get redirected to a new host, we should strip out any
+            # authentication headers.
+            del headers[&quot;Authorization&quot;]
+
+        # .netrc might have more auth for us on our new host.
+        new_auth = get_netrc_auth(url) if self.trust_env else None
+        if new_auth is not None:
+            prepared_request.prepare_auth(new_auth)
+
+    def rebuild_proxies(
+        self,
+        prepared_request: PreparedRequest,
+        proxies: dict[str, str] | None,
+    ) -&gt; dict[str, str]:
+        &quot;&quot;&quot;This method re-evaluates the proxy configuration by considering the
+        environment variables. If we are redirected to a URL covered by
+        NO_PROXY, we strip the proxy configuration. Otherwise, we set missing
+        proxy keys for this URL (in case they were stripped by a previous
+        redirect).
+
+        This method also replaces the Proxy-Authorization header where
+        necessary.
+
+        :rtype: dict
+        &quot;&quot;&quot;
+        assert _is_prepared(prepared_request)
+        headers = prepared_request.headers
+        scheme = urlparse(prepared_request.url).scheme
+        new_proxies = resolve_proxies(prepared_request, proxies, self.trust_env)
+
+        if &quot;Proxy-Authorization&quot; in headers:
+            del headers[&quot;Proxy-Authorization&quot;]
+
+        try:
+            username, password = get_auth_from_url(new_proxies[scheme])
+        except KeyError:
+            username, password = None, None
+
+        # urllib3 handles proxy authorization for us in the standard adapter.
+        # Avoid appending this to TLS tunneled requests where it may be leaked.
+        if not scheme.startswith(&quot;https&quot;) and username and password:
+            headers[&quot;Proxy-Authorization&quot;] = _basic_auth_str(username, password)
+
+        return new_proxies
+
+    def rebuild_method(
+        self, prepared_request: PreparedRequest, response: Response
+    ) -&gt; None:
+        &quot;&quot;&quot;When being redirected we may want to change the method of the request
+        based on certain specs or browser behavior.
+        &quot;&quot;&quot;
+        method = prepared_request.method
+
+        # https://tools.ietf.org/html/rfc7231#section-6.4.4
+        if response.status_code == codes.see_other and method != &quot;HEAD&quot;:
+            method = &quot;GET&quot;
+
+        # Do what the browsers do, despite standards...
+        # First, turn 302s into GETs.
+        if response.status_code == codes.found and method != &quot;HEAD&quot;:
+            method = &quot;GET&quot;
+
+        # Second, if a POST is responded to with a 301, turn it into a GET.
+        # This bizarre behaviour is explained in Issue 1704.
+        if response.status_code == codes.moved and method == &quot;POST&quot;:
+            method = &quot;GET&quot;
+
+        prepared_request.method = method</pre></div><div><h3>Version B</h3><pre>def _should_strip_auth(old_url: str, new_url: str) -&gt; bool:
+    &quot;&quot;&quot;Decide whether Authorization header should be removed when redirecting&quot;&quot;&quot;
+    old_parsed = urlparse(old_url)
+    new_parsed = urlparse(new_url)
+    if old_parsed.hostname != new_parsed.hostname:
+        return True
+    # Special case: allow http -&gt; https redirect when using the standard
+    # ports. This isn&#x27;t specified by RFC 7235, but is kept to avoid
+    # breaking backwards compatibility with older versions of requests
+    # that allowed any redirects on the same host.
+    if (
+        old_parsed.scheme == &quot;http&quot;
+        and old_parsed.port in (80, None)
+        and new_parsed.scheme == &quot;https&quot;
+        and new_parsed.port in (443, None)
+    ):
+        return False
+
+    # Handle default port usage corresponding to scheme.
+    changed_port = old_parsed.port != new_parsed.port
+    changed_scheme = old_parsed.scheme != new_parsed.scheme
+    default_port = (DEFAULT_PORTS.get(old_parsed.scheme, None), None)
+    if (
+        not changed_scheme
+        and old_parsed.port in default_port
+        and new_parsed.port in default_port
+    ):
+        return False
+
+    # Standard case: root URI must match
+    return changed_port or changed_scheme
+
+
+class SessionRedirectMixin:
+    max_redirects: int
+    trust_env: bool
+    cookies: RequestsCookieJar
+
+    def send(self, request: PreparedRequest, **kwargs: Any) -&gt; Response: ...
+
+    def get_redirect_target(self, resp: Response) -&gt; str | None:
+        &quot;&quot;&quot;Receives a Response. Returns a redirect URI or ``None``&quot;&quot;&quot;
+        # Due to the nature of how requests processes redirects this method will
+        # be called at least once upon the original response and at least twice
+        # on each subsequent redirect response (if any).
+        # If a custom mixin is used to handle this logic, it may be advantageous
+        # to cache the redirect location onto the response object as a private
+        # attribute.
+        if resp.is_redirect:
+            location = resp.headers[&quot;location&quot;]
+            # Currently the underlying http module on py3 decode headers
+            # in latin1, but empirical evidence suggests that latin1 is very
+            # rarely used with non-ASCII characters in HTTP headers.
+            # It is more likely to get UTF8 header rather than latin1.
+            # This causes incorrect handling of UTF8 encoded location headers.
+            # To solve this, we re-encode the location in latin1.
+            location = location.encode(&quot;latin1&quot;)
+            return to_native_string(location, &quot;utf8&quot;)
+        return None
+
+    def should_strip_auth(self, old_url: str, new_url: str) -&gt; bool:
+        &quot;&quot;&quot;Decide whether Authorization header should be removed when redirecting&quot;&quot;&quot;
+        return _should_strip_auth(old_url, new_url)
+
+    def resolve_redirects(
+        self,
+        resp: Response,
+        req: PreparedRequest,
+        stream: bool = False,
+        timeout: _t.TimeoutType = None,
+        verify: _t.VerifyType = True,
+        cert: _t.CertType = None,
+        proxies: dict[str, str] | None = None,
+        yield_requests: bool = False,
+        **adapter_kwargs: Any,
+    ) -&gt; Generator[Response, None, None]:
+        &quot;&quot;&quot;Receives a Response. Returns a generator of Responses or Requests.&quot;&quot;&quot;
+
+        hist: list[Response] = []  # keep track of history
+
+        url = self.get_redirect_target(resp)
+        previous_fragment = urlparse(req.url).fragment
+        while url:
+            prepared_request = req.copy()
+
+            # Update history and keep track of redirects.
+            resp.history = hist[:]
+            hist.append(resp)
+
+            try:
+                resp.content  # Consume socket so it can be released
+            except (ChunkedEncodingError, ContentDecodingError, RuntimeError):
+                resp.raw.read(decode_content=False)
+
+            if len(resp.history) &gt;= self.max_redirects:
+                raise TooManyRedirects(
+                    f&quot;Exceeded {self.max_redirects} redirects.&quot;, response=resp
+                )
+
+            # Release the connection back into the pool.
+            resp.close()
+
+            # Handle redirection without scheme (see: RFC 1808 Section 4)
+            if url.startswith(&quot;//&quot;):
+                parsed_rurl = urlparse(resp.url)
+                url = &quot;:&quot;.join([to_native_string(parsed_rurl.scheme), url])
+
+            # Normalize url case and attach previous fragment if needed (RFC 7231 7.1.2)
+            parsed = urlparse(url)
+            if parsed.fragment == &quot;&quot; and previous_fragment:
+                parsed = parsed._replace(fragment=previous_fragment)
+            elif parsed.fragment:
+                previous_fragment = parsed.fragment
+            url = parsed.geturl()
+
+            # Facilitate relative &#x27;location&#x27; headers, as allowed by RFC 7231.
+            # (e.g. &#x27;/path/to/resource&#x27; instead of &#x27;http://domain.tld/path/to/resource&#x27;)
+            # Compliant with RFC3986, we percent encode the url.
+            if not parsed.netloc:
+                url = urljoin(resp.url, requote_uri(url))
+            else:
+                url = requote_uri(url)
+
+            prepared_request.url = to_native_string(url)
+
+            self.rebuild_method(prepared_request, resp)
+
+            # https://github.com/psf/requests/issues/1084
+            if resp.status_code not in (
+                codes.temporary_redirect,
+                codes.permanent_redirect,
+            ):
+                # https://github.com/psf/requests/issues/3490
+                purged_headers = (&quot;Content-Length&quot;, &quot;Content-Type&quot;, &quot;Transfer-Encoding&quot;)
+                for header in purged_headers:
+                    prepared_request.headers.pop(header, None)
+                prepared_request.body = None
+
+            headers = prepared_request.headers
+            headers.pop(&quot;Cookie&quot;, None)
+
+            # Extract any cookies sent on the response to the cookiejar
+            # in the new request. Because we&#x27;ve mutated our copied prepared
+            # request, use the old one that we haven&#x27;t yet touched.
+            cookie_jar = cast(&quot;CookieJar&quot;, prepared_request._cookies)
+            extract_cookies_to_jar(cookie_jar, req, resp.raw)
+            merge_cookies(cookie_jar, self.cookies)
+            prepared_request.prepare_cookies(cookie_jar)
+
+            # Rebuild auth and proxy information.
+            proxies = self.rebuild_proxies(prepared_request, proxies)
+            self.rebuild_auth(prepared_request, resp)
+
+            # A failed tell() sets `_body_position` to `object()`. This non-None
+            # value ensures `rewindable` will be True, allowing us to raise an
+            # UnrewindableBodyError, instead of hanging the connection.
+            rewindable = prepared_request._body_position is not None and (
+                &quot;Content-Length&quot; in headers or &quot;Transfer-Encoding&quot; in headers
+            )
+
+            # Attempt to rewind consumed file-like object.
+            if rewindable:
+                rewind_body(prepared_request)
+
+            # Override the original request.
+            req = prepared_request
+
+            if yield_requests:
+                yield req  # type: ignore[misc]  # Internal use only, returns PreparedRequest
+            else:
+                resp = self.send(
+                    req,
+                    stream=stream,
+                    timeout=timeout,
+                    verify=verify,
+                    cert=cert,
+                    proxies=proxies,
+                    allow_redirects=False,
+                    **adapter_kwargs,
+                )
+
+                extract_cookies_to_jar(self.cookies, prepared_request, resp.raw)
+
+                # extract redirect url, if any, for the next loop
+                url = self.get_redirect_target(resp)
+                yield resp
+
+    def rebuild_auth(
+        self, prepared_request: PreparedRequest, response: Response
+    ) -&gt; None:
+        &quot;&quot;&quot;When being redirected we may want to strip authentication from the
+        request to avoid leaking credentials. This method intelligently removes
+        and reapplies authentication where possible to avoid credential loss.
+        &quot;&quot;&quot;
+        original_request = response.request
+        assert _is_prepared(original_request)
+        assert _is_prepared(prepared_request)
+
+        headers = prepared_request.headers
+        original_url = original_request.url
+        url = prepared_request.url
+
+        if &quot;Authorization&quot; in headers and _should_strip_auth(original_url, url):
+            # If we get redirected to a new host, we should strip out any
+            # authentication headers.
+            del headers[&quot;Authorization&quot;]
+
+        # .netrc might have more auth for us on our new host.
+        new_auth = get_netrc_auth(url) if self.trust_env else None
+        if new_auth is not None:
+            prepared_request.prepare_auth(new_auth)
+
+    def rebuild_proxies(
+        self,
+        prepared_request: PreparedRequest,
+        proxies: dict[str, str] | None,
+    ) -&gt; dict[str, str]:
+        &quot;&quot;&quot;This method re-evaluates the proxy configuration by considering the
+        environment variables. If we are redirected to a URL covered by
+        NO_PROXY, we strip the proxy configuration. Otherwise, we set missing
+        proxy keys for this URL (in case they were stripped by a previous
+        redirect).
+
+        This method also replaces the Proxy-Authorization header where
+        necessary.
+
+        :rtype: dict
+        &quot;&quot;&quot;
+        assert _is_prepared(prepared_request)
+        headers = prepared_request.headers
+        scheme = urlparse(prepared_request.url).scheme
+        new_proxies = resolve_proxies(prepared_request, proxies, self.trust_env)
+
+        if &quot;Proxy-Authorization&quot; in headers:
+            del headers[&quot;Proxy-Authorization&quot;]
+
+        try:
+            username, password = get_auth_from_url(new_proxies[scheme])
+        except KeyError:
+            username, password = None, None
+
+        # urllib3 handles proxy authorization for us in the standard adapter.
+        # Avoid appending this to TLS tunneled requests where it may be leaked.
+        if not scheme.startswith(&quot;https&quot;) and username and password:
+            headers[&quot;Proxy-Authorization&quot;] = _basic_auth_str(username, password)
+
+        return new_proxies
+
+    def rebuild_method(
+        self, prepared_request: PreparedRequest, response: Response
+    ) -&gt; None:
+        &quot;&quot;&quot;When being redirected we may want to change the method of the request
+        based on certain specs or browser behavior.
+        &quot;&quot;&quot;
+        method = prepared_request.method
+
+        # https://tools.ietf.org/html/rfc7231#section-6.4.4
+        if response.status_code == codes.see_other and method != &quot;HEAD&quot;:
+            method = &quot;GET&quot;
+
+        # Do what the browsers do, despite standards...
+        # First, turn 302s into GETs.
+        if response.status_code == codes.found and method != &quot;HEAD&quot;:
+            method = &quot;GET&quot;
+
+        # Second, if a POST is responded to with a 301, turn it into a GET.
+        # This bizarre behaviour is explained in Issue 1704.
+        if response.status_code == codes.moved and method == &quot;POST&quot;:
+            method = &quot;GET&quot;
+
+        prepared_request.method = method</pre></div></div>
+<h2>item004</h2><div class='pair'><div><h3>Version A</h3><pre>class SessionRedirectMixin:
+    max_redirects: int
+    trust_env: bool
+    cookies: RequestsCookieJar
+
+    def send(self, request: PreparedRequest, **kwargs: Any) -&gt; Response: ...
+
+    def get_redirect_target(self, resp: Response) -&gt; str | None:
+        &quot;&quot;&quot;Receives a Response. Returns a redirect URI or ``None``&quot;&quot;&quot;
+        # Due to the nature of how requests processes redirects this method will
+        # be called at least once upon the original response and at least twice
+        # on each subsequent redirect response (if any).
+        # If a custom mixin is used to handle this logic, it may be advantageous
+        # to cache the redirect location onto the response object as a private
+        # attribute.
+        if resp.is_redirect:
+            location = resp.headers[&quot;location&quot;]
+            # Currently the underlying http module on py3 decode headers
+            # in latin1, but empirical evidence suggests that latin1 is very
+            # rarely used with non-ASCII characters in HTTP headers.
+            # It is more likely to get UTF8 header rather than latin1.
+            # This causes incorrect handling of UTF8 encoded location headers.
+            # To solve this, we re-encode the location in latin1.
+            location = location.encode(&quot;latin1&quot;)
+            return to_native_string(location, &quot;utf8&quot;)
+        return None
+
+    def should_strip_auth(self, old_url: str, new_url: str) -&gt; bool:
+        &quot;&quot;&quot;Decide whether Authorization header should be removed when redirecting&quot;&quot;&quot;
+        old_parsed = urlparse(old_url)
+        new_parsed = urlparse(new_url)
+        if old_parsed.hostname != new_parsed.hostname:
+            return True
+        # Special case: allow http -&gt; https redirect when using the standard
+        # ports. This isn&#x27;t specified by RFC 7235, but is kept to avoid
+        # breaking backwards compatibility with older versions of requests
+        # that allowed any redirects on the same host.
+        if (
+            old_parsed.scheme == &quot;http&quot;
+            and old_parsed.port in (80, None)
+            and new_parsed.scheme == &quot;https&quot;
+            and new_parsed.port in (443, None)
+        ):
+            return False
+
+        # Handle default port usage corresponding to scheme.
+        changed_port = old_parsed.port != new_parsed.port
+        changed_scheme = old_parsed.scheme != new_parsed.scheme
+        default_port = (DEFAULT_PORTS.get(old_parsed.scheme, None), None)
+        if (
+            not changed_scheme
+            and old_parsed.port in default_port
+            and new_parsed.port in default_port
+        ):
+            return False
+
+        # Standard case: root URI must match
+        return changed_port or changed_scheme
+
+    def _prepare_redirect_request(
+        self,
+        prepared_request: PreparedRequest,
+        resp: Response,
+        req: PreparedRequest,
+        url: str,
+        previous_fragment: str,
+        proxies: dict[str, str] | None,
+    ) -&gt; tuple[PreparedRequest, dict[str, str] | None]:
+        &quot;&quot;&quot;Prepare a new request for a redirect, updating URL, headers, cookies, auth, and proxies.&quot;&quot;&quot;
+        # Handle redirection without scheme (see: RFC 1808 Section 4)
+        if url.startswith(&quot;//&quot;):
+            parsed_rurl = urlparse(resp.url)
+            url = &quot;:&quot;.join([to_native_string(parsed_rurl.scheme), url])
+
+        # Normalize url case and attach previous fragment if needed (RFC 7231 7.1.2)
+        parsed = urlparse(url)
+        if parsed.fragment == &quot;&quot; and previous_fragment:
+            parsed = parsed._replace(fragment=previous_fragment)
+        elif parsed.fragment:
+            previous_fragment = parsed.fragment
+        url = parsed.geturl()
+
+        # Facilitate relative &#x27;location&#x27; headers, as allowed by RFC 7231.
+        # (e.g. &#x27;/path/to/resource&#x27; instead of &#x27;http://domain.tld/path/to/resource&#x27;)
+        # Compliant with RFC3986, we percent encode the url.
+        if not parsed.netloc:
+            url = urljoin(resp.url, requote_uri(url))
+        else:
+            url = requote_uri(url)
+
+        prepared_request.url = to_native_string(url)
+
+        self.rebuild_method(prepared_request, resp)
+
+        # https://github.com/psf/requests/issues/1084
+        if resp.status_code not in (
+            codes.temporary_redirect,
+            codes.permanent_redirect,
+        ):
+            # https://github.com/psf/requests/issues/3490
+            purged_headers = (&quot;Content-Length&quot;, &quot;Content-Type&quot;, &quot;Transfer-Encoding&quot;)
+            for header in purged_headers:
+                prepared_request.headers.pop(header, None)
+            prepared_request.body = None
+
+        headers = prepared_request.headers
+        headers.pop(&quot;Cookie&quot;, None)
+
+        # Extract any cookies sent on the response to the cookiejar
+        # in the new request. Because we&#x27;ve mutated our copied prepared
+        # request, use the old one that we haven&#x27;t yet touched.
+        cookie_jar = cast(&quot;CookieJar&quot;, prepared_request._cookies)
+        extract_cookies_to_jar(cookie_jar, req, resp.raw)
+        merge_cookies(cookie_jar, self.cookies)
+        prepared_request.prepare_cookies(cookie_jar)
+
+        # Rebuild auth and proxy information.
+        proxies = self.rebuild_proxies(prepared_request, proxies)
+        self.rebuild_auth(prepared_request, resp)
+
+        return prepared_request, proxies
+
+    def _is_rewindable(self, prepared_request: PreparedRequest) -&gt; bool:
+        &quot;&quot;&quot;Check if the request body can be rewound.&quot;&quot;&quot;
+        headers = prepared_request.headers
+        # A failed tell() sets `_body_position` to `object()`. This non-None
+        # value ensures `rewindable` will be True, allowing us to raise an
+        # UnrewindableBodyError, instead of hanging the connection.
+        return prepared_request._body_position is not None and (
+            &quot;Content-Length&quot; in headers or &quot;Transfer-Encoding&quot; in headers
+        )
+
+    def resolve_redirects(
+        self,
+        resp: Response,
+        req: PreparedRequest,
+        stream: bool = False,
+        timeout: _t.TimeoutType = None,
+        verify: _t.VerifyType = True,
+        cert: _t.CertType = None,
+        proxies: dict[str, str] | None = None,
+        yield_requests: bool = False,
+        **adapter_kwargs: Any,
+    ) -&gt; Generator[Response, None, None]:
+        &quot;&quot;&quot;Receives a Response. Returns a generator of Responses or Requests.&quot;&quot;&quot;
+
+        hist: list[Response] = []  # keep track of history
+
+        url = self.get_redirect_target(resp)
+        previous_fragment = urlparse(req.url).fragment
+        while url:
+            prepared_request = req.copy()
+
+            # Update history and keep track of redirects.
+            resp.history = hist[:]
+            hist.append(resp)
+
+            try:
+                resp.content  # Consume socket so it can be released
+            except (ChunkedEncodingError, ContentDecodingError, RuntimeError):
+                resp.raw.read(decode_content=False)
+
+            if len(resp.history) &gt;= self.max_redirects:
+                raise TooManyRedirects(
+                    f&quot;Exceeded {self.max_redirects} redirects.&quot;, response=resp
+                )
+
+            # Release the connection back into the pool.
+            resp.close()
+
+            prepared_request, proxies = self._prepare_redirect_request(
+                prepared_request, resp, req, url, previous_fragment, proxies
+            )
+
+            # Attempt to rewind consumed file-like object.
+            if self._is_rewindable(prepared_request):
+                rewind_body(prepared_request)
+
+            # Override the original request.
+            req = prepared_request
+
+            if yield_requests:
+                yield req  # type: ignore[misc]  # Internal use only, returns PreparedRequest
+            else:
+                resp = self.send(
+                    req,
+                    stream=stream,
+                    timeout=timeout,
+                    verify=verify,
+                    cert=cert,
+                    proxies=proxies,
+                    allow_redirects=False,
+                    **adapter_kwargs,
+                )
+
+                extract_cookies_to_jar(self.cookies, prepared_request, resp.raw)
+
+                # extract redirect url, if any, for the next loop
+                url = self.get_redirect_target(resp)
+                yield resp
+
+    def rebuild_auth(
+        self, prepared_request: PreparedRequest, response: Response
+    ) -&gt; None:
+        &quot;&quot;&quot;When being redirected we may want to strip authentication from the
+        request to avoid leaking credentials. This method intelligently removes
+        and reapplies authentication where possible to avoid credential loss.
+        &quot;&quot;&quot;
+        original_request = response.request
+        assert _is_prepared(original_request)
+        assert _is_prepared(prepared_request)
+
+        headers = prepared_request.headers
+        original_url = original_request.url
+        url = prepared_request.url
+
+        if &quot;Authorization&quot; in headers and self.should_strip_auth(original_url, url):
+            # If we get redirected to a new host, we should strip out any
+            # authentication headers.
+            del headers[&quot;Authorization&quot;]
+
+        # .netrc might have more auth for us on our new host.
+        new_auth = get_netrc_auth(url) if self.trust_env else None
+        if new_auth is not None:
+            prepared_request.prepare_auth(new_auth)
+
+    def rebuild_proxies(
+        self,
+        prepared_request: PreparedRequest,
+        proxies: dict[str, str] | None,
+    ) -&gt; dict[str, str]:
+        &quot;&quot;&quot;This method re-evaluates the proxy configuration by considering the
+        environment variables. If we are redirected to a URL covered by
+        NO_PROXY, we strip the proxy configuration. Otherwise, we set missing
+        proxy keys for this URL (in case they were stripped by a previous
+        redirect).
+
+        This method also replaces the Proxy-Authorization header where
+        necessary.
+
+        :rtype: dict
+        &quot;&quot;&quot;
+        assert _is_prepared(prepared_request)
+        headers = prepared_request.headers
+        scheme = urlparse(prepared_request.url).scheme
+        new_proxies = resolve_proxies(prepared_request, proxies, self.trust_env)
+
+        if &quot;Proxy-Authorization&quot; in headers:
+            del headers[&quot;Proxy-Authorization&quot;]
+
+        try:
+            username, password = get_auth_from_url(new_proxies[scheme])
+        except KeyError:
+            username, password = None, None
+
+        # urllib3 handles proxy authorization for us in the standard adapter.
+        # Avoid appending this to TLS tunneled requests where it may be leaked.
+        if not scheme.startswith(&quot;https&quot;) and username and password:
+            headers[&quot;Proxy-Authorization&quot;] = _basic_auth_str(username, password)
+
+        return new_proxies
+
+    def rebuild_method(
+        self, prepared_request: PreparedRequest, response: Response
+    ) -&gt; None:
+        &quot;&quot;&quot;When being redirected we may want to change the method of the request
+        based on certain specs or browser behavior.
+        &quot;&quot;&quot;
+        method = prepared_request.method
+
+        # https://tools.ietf.org/html/rfc7231#section-6.4.4
+        if response.status_code == codes.see_other and method != &quot;HEAD&quot;:
+            method = &quot;GET&quot;
+
+        # Do what the browsers do, despite standards...
+        # First, turn 302s into GETs.
+        if response.status_code == codes.found and method != &quot;HEAD&quot;:
+            method = &quot;GET&quot;
+
+        # Second, if a POST is responded to with a 301, turn it into a GET.
+        # This bizarre behaviour is explained in Issue 1704.
+        if response.status_code == codes.moved and method == &quot;POST&quot;:
+            method = &quot;GET&quot;
+
+        prepared_request.method = method</pre></div><div><h3>Version B</h3><pre>class SessionRedirectMixin:
+    max_redirects: int
+    trust_env: bool
+    cookies: RequestsCookieJar
+
+    def send(self, request: PreparedRequest, **kwargs: Any) -&gt; Response: ...
+
+    def get_redirect_target(self, resp: Response) -&gt; str | None:
+        &quot;&quot;&quot;Receives a Response. Returns a redirect URI or ``None``&quot;&quot;&quot;
+        # Due to the nature of how requests processes redirects this method will
+        # be called at least once upon the original response and at least twice
+        # on each subsequent redirect response (if any).
+        # If a custom mixin is used to handle this logic, it may be advantageous
+        # to cache the redirect location onto the response object as a private
+        # attribute.
+        if resp.is_redirect:
+            location = resp.headers[&quot;location&quot;]
+            # Currently the underlying http module on py3 decode headers
+            # in latin1, but empirical evidence suggests that latin1 is very
+            # rarely used with non-ASCII characters in HTTP headers.
+            # It is more likely to get UTF8 header rather than latin1.
+            # This causes incorrect handling of UTF8 encoded location headers.
+            # To solve this, we re-encode the location in latin1.
+            location = location.encode(&quot;latin1&quot;)
+            return to_native_string(location, &quot;utf8&quot;)
+        return None
+
+    def should_strip_auth(self, old_url: str, new_url: str) -&gt; bool:
+        &quot;&quot;&quot;Decide whether Authorization header should be removed when redirecting&quot;&quot;&quot;
+        old_parsed = urlparse(old_url)
+        new_parsed = urlparse(new_url)
+        if old_parsed.hostname != new_parsed.hostname:
+            return True
+        # Special case: allow http -&gt; https redirect when using the standard
+        # ports. This isn&#x27;t specified by RFC 7235, but is kept to avoid
+        # breaking backwards compatibility with older versions of requests
+        # that allowed any redirects on the same host.
+        if (
+            old_parsed.scheme == &quot;http&quot;
+            and old_parsed.port in (80, None)
+            and new_parsed.scheme == &quot;https&quot;
+            and new_parsed.port in (443, None)
+        ):
+            return False
+
+        # Handle default port usage corresponding to scheme.
+        changed_port = old_parsed.port != new_parsed.port
+        changed_scheme = old_parsed.scheme != new_parsed.scheme
+        default_port = (DEFAULT_PORTS.get(old_parsed.scheme, None), None)
+        if (
+            not changed_scheme
+            and old_parsed.port in default_port
+            and new_parsed.port in default_port
+        ):
+            return False
+
+        # Standard case: root URI must match
+        return changed_port or changed_scheme
+
+    def resolve_redirects(
+        self,
+        resp: Response,
+        req: PreparedRequest,
+        stream: bool = False,
+        timeout: _t.TimeoutType = None,
+        verify: _t.VerifyType = True,
+        cert: _t.CertType = None,
+        proxies: dict[str, str] | None = None,
+        yield_requests: bool = False,
+        **adapter_kwargs: Any,
+    ) -&gt; Generator[Response, None, None]:
+        &quot;&quot;&quot;Receives a Response. Returns a generator of Responses or Requests.&quot;&quot;&quot;
+
+        hist: list[Response] = []  # keep track of history
+
+        url = self.get_redirect_target(resp)
+        previous_fragment = urlparse(req.url).fragment
+        while url:
+            prepared_request = req.copy()
+
+            # Update history and keep track of redirects.
+            resp.history = hist[:]
+            hist.append(resp)
+
+            try:
+                resp.content  # Consume socket so it can be released
+            except (ChunkedEncodingError, ContentDecodingError, RuntimeError):
+                resp.raw.read(decode_content=False)
+
+            if len(resp.history) &gt;= self.max_redirects:
+                raise TooManyRedirects(
+                    f&quot;Exceeded {self.max_redirects} redirects.&quot;, response=resp
+                )
+
+            # Release the connection back into the pool.
+            resp.close()
+
+            # Handle redirection without scheme (see: RFC 1808 Section 4)
+            if url.startswith(&quot;//&quot;):
+                parsed_rurl = urlparse(resp.url)
+                url = &quot;:&quot;.join([to_native_string(parsed_rurl.scheme), url])
+
+            # Normalize url case and attach previous fragment if needed (RFC 7231 7.1.2)
+            parsed = urlparse(url)
+            if parsed.fragment == &quot;&quot; and previous_fragment:
+                parsed = parsed._replace(fragment=previous_fragment)
+            elif parsed.fragment:
+                previous_fragment = parsed.fragment
+            url = parsed.geturl()
+
+            # Facilitate relative &#x27;location&#x27; headers, as allowed by RFC 7231.
+            # (e.g. &#x27;/path/to/resource&#x27; instead of &#x27;http://domain.tld/path/to/resource&#x27;)
+            # Compliant with RFC3986, we percent encode the url.
+            if not parsed.netloc:
+                url = urljoin(resp.url, requote_uri(url))
+            else:
+                url = requote_uri(url)
+
+            prepared_request.url = to_native_string(url)
+
+            self.rebuild_method(prepared_request, resp)
+
+            # https://github.com/psf/requests/issues/1084
+            if resp.status_code not in (
+                codes.temporary_redirect,
+                codes.permanent_redirect,
+            ):
+                # https://github.com/psf/requests/issues/3490
+                purged_headers = (&quot;Content-Length&quot;, &quot;Content-Type&quot;, &quot;Transfer-Encoding&quot;)
+                for header in purged_headers:
+                    prepared_request.headers.pop(header, None)
+                prepared_request.body = None
+
+            headers = prepared_request.headers
+            headers.pop(&quot;Cookie&quot;, None)
+
+            # Extract any cookies sent on the response to the cookiejar
+            # in the new request. Because we&#x27;ve mutated our copied prepared
+            # request, use the old one that we haven&#x27;t yet touched.
+            cookie_jar = cast(&quot;CookieJar&quot;, prepared_request._cookies)
+            extract_cookies_to_jar(cookie_jar, req, resp.raw)
+            merge_cookies(cookie_jar, self.cookies)
+            prepared_request.prepare_cookies(cookie_jar)
+
+            # Rebuild auth and proxy information.
+            proxies = self.rebuild_proxies(prepared_request, proxies)
+            self.rebuild_auth(prepared_request, resp)
+
+            # A failed tell() sets `_body_position` to `object()`. This non-None
+            # value ensures `rewindable` will be True, allowing us to raise an
+            # UnrewindableBodyError, instead of hanging the connection.
+            rewindable = prepared_request._body_position is not None and (
+                &quot;Content-Length&quot; in headers or &quot;Transfer-Encoding&quot; in headers
+            )
+
+            # Attempt to rewind consumed file-like object.
+            if rewindable:
+                rewind_body(prepared_request)
+
+            # Override the original request.
+            req = prepared_request
+
+            if yield_requests:
+                yield req  # type: ignore[misc]  # Internal use only, returns PreparedRequest
+            else:
+                resp = self.send(
+                    req,
+                    stream=stream,
+                    timeout=timeout,
+                    verify=verify,
+                    cert=cert,
+                    proxies=proxies,
+                    allow_redirects=False,
+                    **adapter_kwargs,
+                )
+
+                extract_cookies_to_jar(self.cookies, prepared_request, resp.raw)
+
+                # extract redirect url, if any, for the next loop
+                url = self.get_redirect_target(resp)
+                yield resp
+
+    def rebuild_auth(
+        self, prepared_request: PreparedRequest, response: Response
+    ) -&gt; None:
+        &quot;&quot;&quot;When being redirected we may want to strip authentication from the
+        request to avoid leaking credentials. This method intelligently removes
+        and reapplies authentication where possible to avoid credential loss.
+        &quot;&quot;&quot;
+        original_request = response.request
+        assert _is_prepared(original_request)
+        assert _is_prepared(prepared_request)
+
+        headers = prepared_request.headers
+        original_url = original_request.url
+        url = prepared_request.url
+
+        if &quot;Authorization&quot; in headers and self.should_strip_auth(original_url, url):
+            # If we get redirected to a new host, we should strip out any
+            # authentication headers.
+            del headers[&quot;Authorization&quot;]
+
+        # .netrc might have more auth for us on our new host.
+        new_auth = get_netrc_auth(url) if self.trust_env else None
+        if new_auth is not None:
+            prepared_request.prepare_auth(new_auth)
+
+    def rebuild_proxies(
+        self,
+        prepared_request: PreparedRequest,
+        proxies: dict[str, str] | None,
+    ) -&gt; dict[str, str]:
+        &quot;&quot;&quot;This method re-evaluates the proxy configuration by considering the
+        environment variables. If we are redirected to a URL covered by
+        NO_PROXY, we strip the proxy configuration. Otherwise, we set missing
+        proxy keys for this URL (in case they were stripped by a previous
+        redirect).
+
+        This method also replaces the Proxy-Authorization header where
+        necessary.
+
+        :rtype: dict
+        &quot;&quot;&quot;
+        assert _is_prepared(prepared_request)
+        headers = prepared_request.headers
+        scheme = urlparse(prepared_request.url).scheme
+        new_proxies = resolve_proxies(prepared_request, proxies, self.trust_env)
+
+        if &quot;Proxy-Authorization&quot; in headers:
+            del headers[&quot;Proxy-Authorization&quot;]
+
+        try:
+            username, password = get_auth_from_url(new_proxies[scheme])
+        except KeyError:
+            username, password = None, None
+
+        # urllib3 handles proxy authorization for us in the standard adapter.
+        # Avoid appending this to TLS tunneled requests where it may be leaked.
+        if not scheme.startswith(&quot;https&quot;) and username and password:
+            headers[&quot;Proxy-Authorization&quot;] = _basic_auth_str(username, password)
+
+        return new_proxies
+
+    def rebuild_method(
+        self, prepared_request: PreparedRequest, response: Response
+    ) -&gt; None:
+        &quot;&quot;&quot;When being redirected we may want to change the method of the request
+        based on certain specs or browser behavior.
+        &quot;&quot;&quot;
+        method = prepared_request.method
+
+        # https://tools.ietf.org/html/rfc7231#section-6.4.4
+        if response.status_code == codes.see_other and method != &quot;HEAD&quot;:
+            method = &quot;GET&quot;
+
+        # Do what the browsers do, despite standards...
+        # First, turn 302s into GETs.
+        if response.status_code == codes.found and method != &quot;HEAD&quot;:
+            method = &quot;GET&quot;
+
+        # Second, if a POST is responded to with a 301, turn it into a GET.
+        # This bizarre behaviour is explained in Issue 1704.
+        if response.status_code == codes.moved and method == &quot;POST&quot;:
+            method = &quot;GET&quot;
+
+        prepared_request.method = method</pre></div></div>
+<h2>item005</h2><div class='pair'><div><h3>Version A</h3><pre>class SQLInsertCompiler(SQLCompiler):
+    returning_fields = None
+    returning_params = ()
+
+    def field_as_sql(self, field, get_placeholder_sql, val):
+        &quot;&quot;&quot;
+        Take a field and a value intended to be saved on that field, and
+        return placeholder SQL and accompanying params. Check for raw values,
+        fields with get_placeholder_sql(), and compilable defined in that
+        order.
+
+        When field is None, consider the value raw and use it as the
+        placeholder, with no corresponding parameters returned.
+        &quot;&quot;&quot;
+        if field is None:
+            # A field value of None means the value is raw.
+            sql, params = val, []
+        elif get_placeholder_sql is not None:
+            # Some fields (e.g. geo fields) need special munging before
+            # they can be inserted.
+            sql, params = get_placeholder_sql(val, self, self.connection)
+        elif hasattr(val, &quot;as_sql&quot;):
+            # This is an expression, let&#x27;s compile it.
+            sql, params = self.compile(val)
+        else:
+            # Return the common case for the placeholder
+            sql, params = &quot;%s&quot;, [val]
+
+        # The following hook is only used by Oracle Spatial, which sometimes
+        # needs to yield &#x27;NULL&#x27; and () as its placeholder and params instead
+        # of &#x27;%s&#x27; and (None,). The &#x27;NULL&#x27; placeholder is produced earlier by
+        # OracleOperations.get_geom_placeholder(). The following line removes
+        # the corresponding None parameter. See ticket #10888.
+        params = self.connection.ops.modify_insert_params(sql, params)
+
+        return sql, params
+
+    def prepare_value(self, field, value):
+        &quot;&quot;&quot;
+        Prepare a value to be used in a query by resolving it if it is an
+        expression and otherwise calling the field&#x27;s get_db_prep_save().
+        &quot;&quot;&quot;
+        if hasattr(value, &quot;resolve_expression&quot;):
+            value = value.resolve_expression(
+                self.query, allow_joins=False, for_save=True
+            )
+            # Don&#x27;t allow values containing Col expressions. They refer to
+            # existing columns on a row, but in the case of insert the row
+            # doesn&#x27;t exist yet.
+            if value.contains_column_references:
+                raise ValueError(
+                    &#x27;Failed to insert expression &quot;%s&quot; on %s. F() expressions &#x27;
+                    &quot;can only be used to update, not to insert.&quot; % (value, field)
+                )
+            if value.contains_aggregate:
+                raise FieldError(
+                    &quot;Aggregate functions are not allowed in this query &quot;
+                    &quot;(%s=%r).&quot; % (field.name, value)
+                )
+            if value.contains_over_clause:
+                raise FieldError(
+                    &quot;Window expressions are not allowed in this query (%s=%r).&quot;
+                    % (field.name, value)
+                )
+        return field.get_db_prep_save(value, connection=self.connection)
+
+    def pre_save_val(self, field, obj):
+        &quot;&quot;&quot;
+        Get the given field&#x27;s value off the given obj. pre_save() is used for
+        things like auto_now on DateTimeField. Skip it if this is a raw query.
+        &quot;&quot;&quot;
+        if self.query.raw:
+            return getattr(obj, field.attname)
+        return field.pre_save(obj, add=True)
+
+    def assemble_as_sql(self, fields, value_rows):
+        &quot;&quot;&quot;
+        Take a sequence of N fields and a sequence of M rows of values, and
+        generate placeholder SQL and parameters for each field and value.
+        Return a pair containing:
+         * a sequence of M rows of N SQL placeholder strings, and
+         * a sequence of M rows of corresponding parameter values.
+
+        Each placeholder string may contain any number of &#x27;%s&#x27; interpolation
+        strings, and each parameter row will contain exactly as many params
+        as the total number of &#x27;%s&#x27;s in the corresponding placeholder row.
+        &quot;&quot;&quot;
+        if not value_rows:
+            return [], []
+
+        # list of (sql, [params]) tuples for each object to be saved
+        # Shape: [n_objs][n_fields][2]
+        get_placeholder_sqls = [
+            getattr(field, &quot;get_placeholder_sql&quot;, None) for field in fields
+        ]
+        rows_of_fields_as_sql = (
+            (
+                self.field_as_sql(field, get_placeholder_sql, value)
+                for field, get_placeholder_sql, value in zip(
+                    fields, get_placeholder_sqls, row
+                )
+            )
+            for row in value_rows
+        )
+
+        # tuple like ([sqls], [[params]s]) for each object to be saved
+        # Shape: [n_objs][2][n_fields]
+        sql_and_param_pair_rows = (zip(*row) for row in rows_of_fields_as_sql)
+
+        # Extract separate lists for placeholders and params.
+        # Each of these has shape [n_objs][n_fields]
+        placeholder_rows, param_rows = zip(*sql_and_param_pair_rows)
+
+        # Params for each field are still lists, and need to be flattened.
+        param_rows = [[p for ps in row for p in ps] for row in param_rows]
+
+        return placeholder_rows, param_rows
+
+    def as_sql(self):
+        qn = self.quote_name
+        opts = self.query.get_meta()
+        insert_statement = self.connection.ops.insert_statement(
+            on_conflict=self.query.on_conflict,
+        )
+        result = [&quot;%s %s&quot; % (insert_statement, qn(opts.db_table))]
+
+        if fields := list(self.query.fields):
+            from django.db.models.expressions import DatabaseDefault
+
+            supports_default_keyword_in_bulk_insert = (
+                self.connection.features.supports_default_keyword_in_bulk_insert
+            )
+            value_cols = []
+            for field in list(fields):
+                field_prepare = partial(self.prepare_value, field)
+                field_pre_save = partial(self.pre_save_val, field)
+
+                field_values = []
+                for obj in self.query.objs:
+                    value = field_pre_save(obj)
+                    if not isinstance(value, DatabaseDefault):
+                        value = field_prepare(value)
+                    field_values.append(value)
+
+                if not field.has_db_default():
+                    value_cols.append(field_values)
+                    continue
+
+                # If all values are DEFAULT don&#x27;t include the field and its
+                # values in the query as they are redundant and could prevent
+                # optimizations. This cannot be done if we&#x27;re dealing with the
+                # last field as INSERT statements require at least one.
+                if len(fields) &gt; 1 and all(
+                    isinstance(value, DatabaseDefault) for value in field_values
+                ):
+                    fields.remove(field)
+                    continue
+
+                if supports_default_keyword_in_bulk_insert:
+                    value_cols.append(field_values)
+                    continue
+
+                # If the field cannot be excluded from the INSERT for the
+                # reasons listed above and the backend doesn&#x27;t support the
+                # DEFAULT keyword each values must be expanded into their
+                # underlying expressions.
+                prepared_db_default = field_prepare(field.db_default)
+                field_values = [
+                    (
+                        prepared_db_default
+                        if isinstance(value, DatabaseDefault)
+                        else value
+                    )
+                    for value in field_values
+                ]
+                value_cols.append(field_values)
+            value_rows = list(zip(*value_cols))
+            result.append(&quot;(%s)&quot; % &quot;, &quot;.join(qn(f.column) for f in fields))
+        else:
+            # No fields were specified but an INSERT statement must include at
+            # least one column. This can only happen when the model&#x27;s primary
+            # key is composed of a single auto-field so default to including it
+            # as a placeholder to generate a valid INSERT statement.
+            value_rows = [
+                [self.connection.ops.pk_default_value()] for _ in self.query.objs
+            ]
+            fields = [None]
+            result.append(&quot;(%s)&quot; % qn(opts.pk.column))
+
+        # Currently the backends just accept values when generating bulk
+        # queries and generate their own placeholders. Doing that isn&#x27;t
+        # necessary and it should be possible to use placeholders and
+        # expressions in bulk inserts too.
+        can_bulk = (
+            not self.returning_fields and self.connection.features.has_bulk_insert
+        )
+
+        placeholder_rows, param_rows = self.assemble_as_sql(fields, value_rows)
+
+        on_conflict_suffix_sql = self.connection.ops.on_conflict_suffix_sql(
+            fields,
+            self.query.on_conflict,
+            (f.column for f in self.query.update_fields),
+            (f.column for f in self.query.unique_fields),
+        )
+        if (
+            self.returning_fields
+            and self.connection.features.can_return_columns_from_insert
+        ):
+            if self.connection.features.can_return_rows_from_bulk_insert:
+                result.append(
+                    self.connection.ops.bulk_insert_sql(fields, placeholder_rows)
+                )
+                params = param_rows
+            else:
+                result.append(&quot;VALUES (%s)&quot; % &quot;, &quot;.join(placeholder_rows[0]))
+                params = [param_rows[0]]
+            if on_conflict_suffix_sql:
+                result.append(on_conflict_suffix_sql)
+            # Skip empty r_sql to allow subclasses to customize behavior for
+            # 3rd party backends. Refs #19096.
+            r_sql, self.returning_params = self.connection.ops.returning_columns(
+                self.returning_fields
+            )
+            if r_sql:
+                result.append(r_sql)
+                params += [self.returning_params]
+            return [(&quot; &quot;.join(result), tuple(chain.from_iterable(params)))]
+
+        if can_bulk:
+            result.append(self.connection.ops.bulk_insert_sql(fields, placeholder_rows))
+            if on_conflict_suffix_sql:
+                result.append(on_conflict_suffix_sql)
+            return [(&quot; &quot;.join(result), tuple(p for ps in param_rows for p in ps))]
+        else:
+            if on_conflict_suffix_sql:
+                result.append(on_conflict_suffix_sql)
+            return [
+                (&quot; &quot;.join([*result, &quot;VALUES (%s)&quot; % &quot;, &quot;.join(p)]), vals)
+                for p, vals in zip(placeholder_rows, param_rows)
+            ]
+
+    def execute_sql(self, returning_fields=None):
+        assert not (
+            returning_fields
+            and len(self.query.objs) != 1
+            and not self.connection.features.can_return_rows_from_bulk_insert
+        )
+        opts = self.query.get_meta()
+        self.returning_fields = returning_fields
+        cols = []
+        with self.connection.cursor() as cursor:
+            for sql, params in self.as_sql():
+                cursor.execute(sql, params)
+            if not self.returning_fields:
+                return []
+            obj_len = len(self.query.objs)
+            if (
+                self.connection.features.can_return_rows_from_bulk_insert
+                and obj_len &gt; 1
+            ) or (
+                self.connection.features.can_return_columns_from_insert and obj_len == 1
+            ):
+                rows = self.connection.ops.fetch_returned_rows(
+                    cursor, self.returning_params
+                )
+                cols = [field.get_col(opts.db_table) for field in self.returning_fields]
+            elif returning_fields and isinstance(
+                returning_field := returning_fields[0], AutoField
+            ):
+                cols = [returning_field.get_col(opts.db_table)]
+                rows = [
+                    (
+                        self.connection.ops.last_insert_id(
+                            cursor,
+                            opts.db_table,
+                            returning_field.column,
+                        ),
+                    )
+                ]
+            else:
+                # Backend doesn&#x27;t support returning fields and no auto-field
+                # that can be retrieved from `last_insert_id` was specified.
+                return []
+        converters = self.get_converters(cols)
+        if converters:
+            rows = self.apply_converters(rows, converters)
+        return list(rows)</pre></div><div><h3>Version B</h3><pre>class SQLInsertCompiler(SQLCompiler):
+    returning_fields = None
+    returning_params = ()
+
+    def field_as_sql(self, field, get_placeholder_sql, val):
+        &quot;&quot;&quot;
+        Take a field and a value intended to be saved on that field, and
+        return placeholder SQL and accompanying params. Check for raw values,
+        fields with get_placeholder_sql(), and compilable defined in that
+        order.
+
+        When field is None, consider the value raw and use it as the
+        placeholder, with no corresponding parameters returned.
+        &quot;&quot;&quot;
+        if field is None:
+            # A field value of None means the value is raw.
+            sql, params = val, []
+        elif get_placeholder_sql is not None:
+            # Some fields (e.g. geo fields) need special munging before
+            # they can be inserted.
+            sql, params = get_placeholder_sql(val, self, self.connection)
+        elif hasattr(val, &quot;as_sql&quot;):
+            # This is an expression, let&#x27;s compile it.
+            sql, params = self.compile(val)
+        else:
+            # Return the common case for the placeholder
+            sql, params = &quot;%s&quot;, [val]
+
+        # The following hook is only used by Oracle Spatial, which sometimes
+        # needs to yield &#x27;NULL&#x27; and () as its placeholder and params instead
+        # of &#x27;%s&#x27; and (None,). The &#x27;NULL&#x27; placeholder is produced earlier by
+        # OracleOperations.get_geom_placeholder(). The following line removes
+        # the corresponding None parameter. See ticket #10888.
+        params = self.connection.ops.modify_insert_params(sql, params)
+
+        return sql, params
+
+    def prepare_value(self, field, value):
+        &quot;&quot;&quot;
+        Prepare a value to be used in a query by resolving it if it is an
+        expression and otherwise calling the field&#x27;s get_db_prep_save().
+        &quot;&quot;&quot;
+        if hasattr(value, &quot;resolve_expression&quot;):
+            value = value.resolve_expression(
+                self.query, allow_joins=False, for_save=True
+            )
+            # Don&#x27;t allow values containing Col expressions. They refer to
+            # existing columns on a row, but in the case of insert the row
+            # doesn&#x27;t exist yet.
+            if value.contains_column_references:
+                raise ValueError(
+                    &#x27;Failed to insert expression &quot;%s&quot; on %s. F() expressions &#x27;
+                    &quot;can only be used to update, not to insert.&quot; % (value, field)
+                )
+            if value.contains_aggregate:
+                raise FieldError(
+                    &quot;Aggregate functions are not allowed in this query &quot;
+                    &quot;(%s=%r).&quot; % (field.name, value)
+                )
+            if value.contains_over_clause:
+                raise FieldError(
+                    &quot;Window expressions are not allowed in this query (%s=%r).&quot;
+                    % (field.name, value)
+                )
+        return field.get_db_prep_save(value, connection=self.connection)
+
+    def pre_save_val(self, field, obj):
+        &quot;&quot;&quot;
+        Get the given field&#x27;s value off the given obj. pre_save() is used for
+        things like auto_now on DateTimeField. Skip it if this is a raw query.
+        &quot;&quot;&quot;
+        if self.query.raw:
+            return getattr(obj, field.attname)
+        return field.pre_save(obj, add=True)
+
+    def assemble_as_sql(self, fields, value_rows):
+        &quot;&quot;&quot;
+        Take a sequence of N fields and a sequence of M rows of values, and
+        generate placeholder SQL and parameters for each field and value.
+        Return a pair containing:
+         * a sequence of M rows of N SQL placeholder strings, and
+         * a sequence of M rows of corresponding parameter values.
+
+        Each placeholder string may contain any number of &#x27;%s&#x27; interpolation
+        strings, and each parameter row will contain exactly as many params
+        as the total number of &#x27;%s&#x27;s in the corresponding placeholder row.
+        &quot;&quot;&quot;
+        if not value_rows:
+            return [], []
+
+        # list of (sql, [params]) tuples for each object to be saved
+        # Shape: [n_objs][n_fields][2]
+        get_placeholder_sqls = [
+            getattr(field, &quot;get_placeholder_sql&quot;, None) for field in fields
+        ]
+        rows_of_fields_as_sql = (
+            (
+                self.field_as_sql(field, get_placeholder_sql, value)
+                for field, get_placeholder_sql, value in zip(
+                    fields, get_placeholder_sqls, row
+                )
+            )
+            for row in value_rows
+        )
+
+        # tuple like ([sqls], [[params]s]) for each object to be saved
+        # Shape: [n_objs][2][n_fields]
+        sql_and_param_pair_rows = (zip(*row) for row in rows_of_fields_as_sql)
+
+        # Extract separate lists for placeholders and params.
+        # Each of these has shape [n_objs][n_fields]
+        placeholder_rows, param_rows = zip(*sql_and_param_pair_rows)
+
+        # Params for each field are still lists, and need to be flattened.
+        param_rows = [[p for ps in row for p in ps] for row in param_rows]
+
+        return placeholder_rows, param_rows
+
+    def _prepare_insert_values(self, fields):
+        from django.db.models.expressions import DatabaseDefault
+
+        supports_default_keyword_in_bulk_insert = (
+            self.connection.features.supports_default_keyword_in_bulk_insert
+        )
+        value_cols = []
+        for field in list(fields):
+            field_prepare = partial(self.prepare_value, field)
+            field_pre_save = partial(self.pre_save_val, field)
+
+            field_values = []
+            for obj in self.query.objs:
+                value = field_pre_save(obj)
+                if not isinstance(value, DatabaseDefault):
+                    value = field_prepare(value)
+                field_values.append(value)
+
+            if not field.has_db_default():
+                value_cols.append(field_values)
+                continue
+
+            # If all values are DEFAULT don&#x27;t include the field and its
+            # values in the query as they are redundant and could prevent
+            # optimizations. This cannot be done if we&#x27;re dealing with the
+            # last field as INSERT statements require at least one.
+            if len(fields) &gt; 1 and all(
+                isinstance(value, DatabaseDefault) for value in field_values
+            ):
+                fields.remove(field)
+                continue
+
+            if supports_default_keyword_in_bulk_insert:
+                value_cols.append(field_values)
+                continue
+
+            # If the field cannot be excluded from the INSERT for the
+            # reasons listed above and the backend doesn&#x27;t support the
+            # DEFAULT keyword each values must be expanded into their
+            # underlying expressions.
+            prepared_db_default = field_prepare(field.db_default)
+            field_values = [
+                (
+                    prepared_db_default
+                    if isinstance(value, DatabaseDefault)
+                    else value
+                )
+                for value in field_values
+            ]
+            value_cols.append(field_values)
+        value_rows = list(zip(*value_cols))
+        return value_rows, fields
+
+    def _build_returning_sql(self, result, params, on_conflict_suffix_sql):
+        if self.connection.features.can_return_rows_from_bulk_insert:
+            result.append(
+                self.connection.ops.bulk_insert_sql(self.query.fields, self._placeholder_rows)
+            )
+            params = self._param_rows
+        else:
+            result.append(&quot;VALUES (%s)&quot; % &quot;, &quot;.join(self._placeholder_rows[0]))
+            params = [self._param_rows[0]]
+        if on_conflict_suffix_sql:
+            result.append(on_conflict_suffix_sql)
+        # Skip empty r_sql to allow subclasses to customize behavior for
+        # 3rd party backends. Refs #19096.
+        r_sql, self.returning_params = self.connection.ops.returning_columns(
+            self.returning_fields
+        )
+        if r_sql:
+            result.append(r_sql)
+            params += [self.returning_params]
+        return [(&quot; &quot;.join(result), tuple(chain.from_iterable(params)))]
+
+    def _build_bulk_sql(self, result, on_conflict_suffix_sql, param_rows):
+        result.append(self.connection.ops.bulk_insert_sql(self.query.fields, self._placeholder_rows))
+        if on_conflict_suffix_sql:
+            result.append(on_conflict_suffix_sql)
+        return [(&quot; &quot;.join(result), tuple(p for ps in param_rows for p in ps))]
+
+    def _build_standard_sql(self, result, on_conflict_suffix_sql, placeholder_rows, param_rows):
+        if on_conflict_suffix_sql:
+            result.append(on_conflict_suffix_sql)
+        return [
+            (&quot; &quot;.join([*result, &quot;VALUES (%s)&quot; % &quot;, &quot;.join(p)]), vals)
+            for p, vals in zip(placeholder_rows, param_rows)
+        ]
+
+    def as_sql(self):
+        qn = self.quote_name
+        opts = self.query.get_meta()
+        insert_statement = self.connection.ops.insert_statement(
+            on_conflict=self.query.on_conflict,
+        )
+        result = [&quot;%s %s&quot; % (insert_statement, qn(opts.db_table))]
+
+        if fields := list(self.query.fields):
+            value_rows, fields = self._prepare_insert_values(fields)
+            result.append(&quot;(%s)&quot; % &quot;, &quot;.join(qn(f.column) for f in fields))
+        else:
+            # No fields were specified but an INSERT statement must include at
+            # least one column. This can only happen when the model&#x27;s primary
+            # key is composed of a single auto-field so default to including it
+            # as a placeholder to generate a valid INSERT statement.
+            value_rows = [
+                [self.connection.ops.pk_default_value()] for _ in self.query.objs
+            ]
+            fields = [None]
+            result.append(&quot;(%s)&quot; % qn(opts.pk.column))
+
+        # Currently the backends just accept values when generating bulk
+        # queries and generate their own placeholders. Doing that isn&#x27;t
+        # necessary and it should be possible to use placeholders and
+        # expressions in bulk inserts too.
+        can_bulk = (
+            not self.returning_fields and self.connection.features.has_bulk_insert
+        )
+
+        placeholder_rows, param_rows = self.assemble_as_sql(fields, value_rows)
+        self._placeholder_rows = placeholder_rows
+        self._param_rows = param_rows
+
+        on_conflict_suffix_sql = self.connection.ops.on_conflict_suffix_sql(
+            fields,
+            self.query.on_conflict,
+            (f.column for f in self.query.update_fields),
+            (f.column for f in self.query.unique_fields),
+        )
+        if (
+            self.returning_fields
+            and self.connection.features.can_return_columns_from_insert
+        ):
+            return self._build_returning_sql(result, param_rows, on_conflict_suffix_sql)
+
+        if can_bulk:
+            return self._build_bulk_sql(result, on_conflict_suffix_sql, param_rows)
+        else:
+            return self._build_standard_sql(result, on_conflict_suffix_sql, placeholder_rows, param_rows)
+
+    def execute_sql(self, returning_fields=None):
+        assert not (
+            returning_fields
+            and len(self.query.objs) != 1
+            and not self.connection.features.can_return_rows_from_bulk_insert
+        )
+        opts = self.query.get_meta()
+        self.returning_fields = returning_fields
+        cols = []
+        with self.connection.cursor() as cursor:
+            for sql, params in self.as_sql():
+                cursor.execute(sql, params)
+            if not self.returning_fields:
+                return []
+            obj_len = len(self.query.objs)
+            if (
+                self.connection.features.can_return_rows_from_bulk_insert
+                and obj_len &gt; 1
+            ) or (
+                self.connection.features.can_return_columns_from_insert and obj_len == 1
+            ):
+                rows = self.connection.ops.fetch_returned_rows(
+                    cursor, self.returning_params
+                )
+                cols = [field.get_col(opts.db_table) for field in self.returning_fields]
+            elif returning_fields and isinstance(
+                returning_field := returning_fields[0], AutoField
+            ):
+                cols = [returning_field.get_col(opts.db_table)]
+                rows = [
+                    (
+                        self.connection.ops.last_insert_id(
+                            cursor,
+                            opts.db_table,
+                            returning_field.column,
+                        ),
+                    )
+                ]
+            else:
+                # Backend doesn&#x27;t support returning fields and no auto-field
+                # that can be retrieved from `last_insert_id` was specified.
+                return []
+        converters = self.get_converters(cols)
+        if converters:
+            rows = self.apply_converters(rows, converters)
+        return list(rows)</pre></div></div>
+<h2>item006</h2><div class='pair'><div><h3>Version A</h3><pre>class HTTPDigestAuth(AuthBase):
+    &quot;&quot;&quot;Attaches HTTP Digest Authentication to the given Request object.&quot;&quot;&quot;
+
+    username: bytes | str
+    password: bytes | str
+    _thread_local: threading.local
+    last_nonce: str
+    nonce_count: int
+    chal: dict[str, str]
+    pos: int | None
+    num_401_calls: int | None
+
+    @overload
+    def __init__(self, username: str, password: str) -&gt; None: ...
+    @overload
+    def __init__(self, username: bytes, password: bytes) -&gt; None: ...
+
+    def __init__(self, username: bytes | str, password: bytes | str) -&gt; None:
+        self.username = username
+        self.password = password
+        # Keep state in per-thread local storage
+        self._thread_local = threading.local()
+
+    def init_per_thread_state(self) -&gt; None:
+        # Ensure state is initialized just once per-thread
+        if not hasattr(self._thread_local, &quot;init&quot;):
+            self._thread_local.init = True
+            self._thread_local.last_nonce = &quot;&quot;
+            self._thread_local.nonce_count = 0
+            self._thread_local.chal = {}
+            self._thread_local.pos = None
+            self._thread_local.num_401_calls = None
+
+    def build_digest_header(self, method: str, url: str) -&gt; str | None:
+        &quot;&quot;&quot;
+        :rtype: str
+        &quot;&quot;&quot;
+
+        realm = self._thread_local.chal[&quot;realm&quot;]
+        nonce = self._thread_local.chal[&quot;nonce&quot;]
+        qop = self._thread_local.chal.get(&quot;qop&quot;)
+        algorithm = self._thread_local.chal.get(&quot;algorithm&quot;)
+        opaque = self._thread_local.chal.get(&quot;opaque&quot;)
+        hash_utf8 = None
+
+        if algorithm is None:
+            _algorithm = &quot;MD5&quot;
+        else:
+            _algorithm = algorithm.upper()
+        # lambdas assume digest modules are imported at the top level
+        if _algorithm == &quot;MD5&quot; or _algorithm == &quot;MD5-SESS&quot;:
+
+            def md5_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.md5(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = md5_utf8
+        elif _algorithm == &quot;SHA&quot;:
+
+            def sha_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.sha1(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = sha_utf8
+        elif _algorithm == &quot;SHA-256&quot;:
+
+            def sha256_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.sha256(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = sha256_utf8
+        elif _algorithm == &quot;SHA-512&quot;:
+
+            def sha512_utf8(x: str | bytes) -&gt; str:
+                if isinstance(x, str):
+                    x = x.encode(&quot;utf-8&quot;)
+                return hashlib.sha512(x, usedforsecurity=False).hexdigest()
+
+            hash_utf8 = sha512_utf8
+
+        if hash_utf8 is None:
+            return None
+
+        def KD(s: str, d: str) -&gt; str:
+            return hash_utf8(f&quot;{s}:{d}&quot;)
+
+        # XXX not implemented yet
+        entdig = None
+        p_parsed = urlparse(url)
+        #: path is request-uri defined in RFC 2616 which should not be empty
+        path = p_parsed.path or &quot;/&quot;
+        if p_parsed.query:
+            path += f&quot;?{p_parsed.query}&quot;
+
+        A1 = f&quot;{self.username}:{realm}:{self.password}&quot;
+        A2 = f&quot;{method}:{path}&quot;
+
+        HA1 = hash_utf8(A1)
+        HA2 = hash_utf8(A2)
+
+        if nonce == self._thread_local.last_nonce:
+            self._thread_local.nonce_count += 1
+        else:
+            self._thread_local.nonce_count = 1
+        ncvalue = f&quot;{self._thread_local.nonce_count:08x}&quot;
+        s = str(self._thread_local.nonce_count).encode(&quot;utf-8&quot;)
+        s += nonce.encode(&quot;utf-8&quot;)
+        s += time.ctime().encode(&quot;utf-8&quot;)
+        s += os.urandom(8)
+
+        cnonce = hashlib.sha1(s, usedforsecurity=False).hexdigest()[:16]
+        if _algorithm == &quot;MD5-SESS&quot;:
+            HA1 = hash_utf8(f&quot;{HA1}:{nonce}:{cnonce}&quot;)  # type: ignore[reportConstantRedefinition]  # RFC 2617 terminology
+
+        if not qop:
+            respdig = KD(HA1, f&quot;{nonce}:{HA2}&quot;)
+        elif qop == &quot;auth&quot; or &quot;auth&quot; in qop.split(&quot;,&quot;):
+            noncebit = f&quot;{nonce}:{ncvalue}:{cnonce}:auth:{HA2}&quot;
+            respdig = KD(HA1, noncebit)
+        else:
+            # XXX handle auth-int.
+            return None
+
+        self._thread_local.last_nonce = nonce
+
+        # XXX should the partial digests be encoded too?
+        base = (
+            f&#x27;username=&quot;{self.username}&quot;, realm=&quot;{realm}&quot;, nonce=&quot;{nonce}&quot;, &#x27;
+            f&#x27;uri=&quot;{path}&quot;, response=&quot;{respdig}&quot;&#x27;
+        )
+        if opaque:
+            base += f&#x27;, opaque=&quot;{opaque}&quot;&#x27;
+        if algorithm:
+            base += f&#x27;, algorithm=&quot;{algorithm}&quot;&#x27;
+        if entdig:
+            base += f&#x27;, digest=&quot;{entdig}&quot;&#x27;
+        if qop:
+            base += f&#x27;, qop=&quot;auth&quot;, nc={ncvalue}, cnonce=&quot;{cnonce}&quot;&#x27;
+
+        return f&quot;Digest {base}&quot;
+
+    def handle_redirect(self, r: Response, **kwargs: Any) -&gt; None:
+        &quot;&quot;&quot;Reset num_401_calls counter on redirects.&quot;&quot;&quot;
+        if r.is_redirect:
+            self._thread_local.num_401_calls = 1
+
+    def handle_401(self, r: Response, **kwargs: Any) -&gt; Response:
+        &quot;&quot;&quot;
+        Takes the given response and tries digest-auth, if needed.
+
+        :rtype: requests.Response
+        &quot;&quot;&quot;
+
+        # If response is not 4xx, do not auth
+        # See https://github.com/psf/requests/issues/3772
+        if not 400 &lt;= r.status_code &lt; 500:
+            self._thread_local.num_401_calls = 1
+            return r
+
+        if self._thread_local.pos is not None:
+            # Rewind the file position indicator of the body to where
+            # it was to resend the request.
+            if (seek := getattr(r.request.body, &quot;seek&quot;, None)) is not None:
+                seek(self._thread_local.pos)
+        s_auth = r.headers.get(&quot;www-authenticate&quot;, &quot;&quot;)
+
+        if &quot;digest&quot; in s_auth.lower() and self._thread_local.num_401_calls &lt; 2:
+            self._thread_local.num_401_calls += 1
+            pat = re.compile(r&quot;digest &quot;, flags=re.IGNORECASE)
+            self._thread_local.chal = parse_dict_header(pat.sub(&quot;&quot;, s_auth, count=1))
+
+            # Consume content and release the original connection
+            # to allow our new request to reuse the same one.
+            r.content
+            r.close()
+            prep = r.request.copy()
+            cookie_jar = cast(&quot;CookieJar&quot;, prep._cookies)
+            extract_cookies_to_jar(cookie_jar, r.request, r.raw)
+            prep.prepare_cookies(cookie_jar)
+
+            _digest_auth = self.build_digest_header(
+                cast(str, prep.method), cast(str, prep.url)
+            )
+            if _digest_auth:
+                prep.headers[&quot;Authorization&quot;] = _digest_auth
+            _r = r.connection.send(prep, **kwargs)
+            _r.history.append(r)
+            _r.request = prep
+
+            return _r
+
+        self._thread_local.num_401_calls = 1
+        return r
+
+    def __call__(self, r: PreparedRequest) -&gt; PreparedRequest:
+        # Initialize per-thread state, if needed
+        self.init_per_thread_state()
+        # If we have a saved nonce, skip the 401
+        if self._thread_local.last_nonce:
+            _digest_auth = self.build_digest_header(
+                cast(str, r.method), cast(str, r.url)
+            )
+            if _digest_auth:
+                r.headers[&quot;Authorization&quot;] = _digest_auth
+        if (tell := getattr(r.body, &quot;tell&quot;, None)) is not None:
+            self._thread_local.pos = tell()
+        else:
+            # In the case of HTTPDigestAuth being reused and the body of
+            # the previous request was a file-like object, pos has the
+            # file position of the previous body. Ensure it&#x27;s set to
+            # None.
+            self._thread_local.pos = None
+        r.register_hook(&quot;response&quot;, self.handle_401)
+        r.register_hook(&quot;response&quot;, self.handle_redirect)
+        self._thread_local.num_401_calls = 1
+
+        return r
+
+    def __eq__(self, other: object) -&gt; bool:
+        return all(
+            [
+                self.username == getattr(other, &quot;username&quot;, None),
+                self.password == getattr(other, &quot;password&quot;, None),
+            ]
+        )
+
+    def __ne__(self, other: Any) -&gt; bool:
+        return not self == other</pre></div><div><h3>Version B</h3><pre>from typing import Callable
+
+
+def _get_hash_utf8(algorithm: str | None) -&gt; &quot;Callable[[str | bytes], str] | None&quot;:
+    &quot;&quot;&quot;
+    Return a hash function for the given digest algorithm, or None if unsupported.
+    &quot;&quot;&quot;
+    if algorithm is None:
+        _algorithm = &quot;MD5&quot;
+    else:
+        _algorithm = algorithm.upper()
+
+    if _algorithm == &quot;MD5&quot; or _algorithm == &quot;MD5-SESS&quot;:
+
+        def md5_utf8(x: str | bytes) -&gt; str:
+            if isinstance(x, str):
+                x = x.encode(&quot;utf-8&quot;)
+            return hashlib.md5(x, usedforsecurity=False).hexdigest()
+
+        return md5_utf8
+    elif _algorithm == &quot;SHA&quot;:
+
+        def sha_utf8(x: str | bytes) -&gt; str:
+            if isinstance(x, str):
+                x = x.encode(&quot;utf-8&quot;)
+            return hashlib.sha1(x, usedforsecurity=False).hexdigest()
+
+        return sha_utf8
+    elif _algorithm == &quot;SHA-256&quot;:
+
+        def sha256_utf8(x: str | bytes) -&gt; str:
+            if isinstance(x, str):
+                x = x.encode(&quot;utf-8&quot;)
+            return hashlib.sha256(x, usedforsecurity=False).hexdigest()
+
+        return sha256_utf8
+    elif _algorithm == &quot;SHA-512&quot;:
+
+        def sha512_utf8(x: str | bytes) -&gt; str:
+            if isinstance(x, str):
+                x = x.encode(&quot;utf-8&quot;)
+            return hashlib.sha512(x, usedforsecurity=False).hexdigest()
+
+        return sha512_utf8
+
+    return None
+
+
+class _DigestHeaderBuilder:
+    &quot;&quot;&quot;Helper to build the digest header string.&quot;&quot;&quot;
+
+    def __init__(
+        self,
+        auth: &quot;HTTPDigestAuth&quot;,
+        method: str,
+        url: str,
+        realm: str,
+        nonce: str,
+        qop: str | None,
+        algorithm: str | None,
+        opaque: str | None,
+        hash_utf8: &quot;Callable[[str | bytes], str]&quot;,
+    ) -&gt; None:
+        self.auth = auth
+        self.method = method
+        self.url = url
+        self.realm = realm
+        self.nonce = nonce
+        self.qop = qop
+        self.algorithm = algorithm
+        self.opaque = opaque
+        self.hash_utf8 = hash_utf8
+
+    def _compute_path(self) -&gt; str:
+        p_parsed = urlparse(self.url)
+        #: path is request-uri defined in RFC 2616 which should not be empty
+        path = p_parsed.path or &quot;/&quot;
+        if p_parsed.query:
+            path += f&quot;?{p_parsed.query}&quot;
+        return path
+
+    def _compute_ha1(self) -&gt; str:
+        A1 = f&quot;{self.auth.username}:{self.realm}:{self.auth.password}&quot;
+        HA1 = self.hash_utf8(A1)
+        _algorithm = &quot;MD5&quot; if self.algorithm is None else self.algorithm.upper()
+        if _algorithm == &quot;MD5-SESS&quot;:
+            cnonce = self._compute_cnonce()
+            HA1 = self.hash_utf8(f&quot;{HA1}:{self.nonce}:{cnonce}&quot;)
+        return HA1
+
+    def _compute_cnonce(self) -&gt; str:
+        s = str(self.auth._thread_local.nonce_count).encode(&quot;utf-8&quot;)
+        s += self.nonce.encode(&quot;utf-8&quot;)
+        s += time.ctime().encode(&quot;utf-8&quot;)
+        s += os.urandom(8)
+        return hashlib.sha1(s, usedforsecurity=False).hexdigest()[:16]
+
+    def _compute_ncvalue(self) -&gt; str:
+        if self.nonce == self.auth._thread_local.last_nonce:
+            self.auth._thread_local.nonce_count += 1
+        else:
+            self.auth._thread_local.nonce_count = 1
+        return f&quot;{self.auth._thread_local.nonce_count:08x}&quot;
+
+    def _compute_respdig(self, HA1: str, HA2: str, ncvalue: str, cnonce: str) -&gt; str | None:
+        def KD(s: str, d: str) -&gt; str:
+            return self.hash_utf8(f&quot;{s}:{d}&quot;)
+
+        if not self.qop:
+            return KD(HA1, f&quot;{self.nonce}:{HA2}&quot;)
+        elif self.qop == &quot;auth&quot; or &quot;auth&quot; in self.qop.split(&quot;,&quot;):
+            noncebit = f&quot;{self.nonce}:{ncvalue}:{cnonce}:auth:{HA2}&quot;
+            return KD(HA1, noncebit)
+        else:
+            # XXX handle auth-int.
+            return None
+
+    def build(self) -&gt; str | None:
+        path = self._compute_path()
+        A2 = f&quot;{self.method}:{path}&quot;
+        HA2 = self.hash_utf8(A2)
+        ncvalue = self._compute_ncvalue()
+        cnonce = self._compute_cnonce()
+        HA1 = self._compute_ha1()
+        respdig = self._compute_respdig(HA1, HA2, ncvalue, cnonce)
+        if respdig is None:
+            return None
+
+        self.auth._thread_local.last_nonce = self.nonce
+
+        # XXX should the partial digests be encoded too?
+        base = (
+            f&#x27;username=&quot;{self.auth.username}&quot;, realm=&quot;{self.realm}&quot;, nonce=&quot;{self.nonce}&quot;, &#x27;
+            f&#x27;uri=&quot;{path}&quot;, response=&quot;{respdig}&quot;&#x27;
+        )
+        if self.opaque:
+            base += f&#x27;, opaque=&quot;{self.opaque}&quot;&#x27;
+        if self.algorithm:
+            base += f&#x27;, algorithm=&quot;{self.algorithm}&quot;&#x27;
+        if self.qop:
+            base += f&#x27;, qop=&quot;auth&quot;, nc={ncvalue}, cnonce=&quot;{cnonce}&quot;&#x27;
+
+        return f&quot;Digest {base}&quot;
+
+
+def _handle_401_inner(
+    self: &quot;HTTPDigestAuth&quot;,
+    r: Response,
+    **kwargs: Any,
+) -&gt; Response:
+    &quot;&quot;&quot;
+    Internal helper to handle 401 responses.
+    &quot;&quot;&quot;
+    # If response is not 4xx, do not auth
+    # See https://github.com/psf/requests/issues/3772
+    if not 400 &lt;= r.status_code &lt; 500:
+        self._thread_local.num_401_calls = 1
+        return r
+
+    if self._thread_local.pos is not None:
+        # Rewind the file position indicator of the body to where
+        # it was to resend the request.
+        if (seek := getattr(r.request.body, &quot;seek&quot;, None)) is not None:
+            seek(self._thread_local.pos)
+    s_auth = r.headers.get(&quot;www-authenticate&quot;, &quot;&quot;)
+
+    if &quot;digest&quot; in s_auth.lower() and self._thread_local.num_401_calls &lt; 2:
+        self._thread_local.num_401_calls += 1
+        pat = re.compile(r&quot;digest &quot;, flags=re.IGNORECASE)
+        self._thread_local.chal = parse_dict_header(pat.sub(&quot;&quot;, s_auth, count=1))
+
+        # Consume content and release the original connection
+        # to allow our new request to reuse the same one.
+        r.content
+        r.close()
+        prep = r.request.copy()
+        cookie_jar = cast(&quot;CookieJar&quot;, prep._cookies)
+        extract_cookies_to_jar(cookie_jar, r.request, r.raw)
+        prep.prepare_cookies(cookie_jar)
+
+        _digest_auth = self.build_digest_header(
+            cast(str, prep.method), cast(str, prep.url)
+        )
+        if _digest_auth:
+            prep.headers[&quot;Authorization&quot;] = _digest_auth
+        _r = r.connection.send(prep, **kwargs)
+        _r.history.append(r)
+        _r.request = prep
+
+        return _r
+
+    self._thread_local.num_401_calls = 1
+    return r
+
+
+class HTTPDigestAuth(AuthBase):
+    &quot;&quot;&quot;Attaches HTTP Digest Authentication to the given Request object.&quot;&quot;&quot;
+
+    username: bytes | str
+    password: bytes | str
+    _thread_local: threading.local
+    last_nonce: str
+    nonce_count: int
+    chal: dict[str, str]
+    pos: int | None
+    num_401_calls: int | None
+
+    @overload
+    def __init__(self, username: str, password: str) -&gt; None: ...
+    @overload
+    def __init__(self, username: bytes, password: bytes) -&gt; None: ...
+
+    def __init__(self, username: bytes | str, password: bytes | str) -&gt; None:
+        self.username = username
+        self.password = password
+        # Keep state in per-thread local storage
+        self._thread_local = threading.local()
+
+    def init_per_thread_state(self) -&gt; None:
+        # Ensure state is initialized just once per-thread
+        if not hasattr(self._thread_local, &quot;init&quot;):
+            self._thread_local.init = True
+            self._thread_local.last_nonce = &quot;&quot;
+            self._thread_local.nonce_count = 0
+            self._thread_local.chal = {}
+            self._thread_local.pos = None
+            self._thread_local.num_401_calls = None
+
+    def build_digest_header(self, method: str, url: str) -&gt; str | None:
+        &quot;&quot;&quot;
+        :rtype: str
+        &quot;&quot;&quot;
+
+        realm = self._thread_local.chal[&quot;realm&quot;]
+        nonce = self._thread_local.chal[&quot;nonce&quot;]
+        qop = self._thread_local.chal.get(&quot;qop&quot;)
+        algorithm = self._thread_local.chal.get(&quot;algorithm&quot;)
+        opaque = self._thread_local.chal.get(&quot;opaque&quot;)
+
+        hash_utf8 = _get_hash_utf8(algorithm)
+        if hash_utf8 is None:
+            return None
+
+        builder = _DigestHeaderBuilder(
+            self, method, url, realm, nonce, qop, algorithm, opaque, hash_utf8
+        )
+        return builder.build()
+
+    def handle_redirect(self, r: Response, **kwargs: Any) -&gt; None:
+        &quot;&quot;&quot;Reset num_401_calls counter on redirects.&quot;&quot;&quot;
+        if r.is_redirect:
+            self._thread_local.num_401_calls = 1
+
+    def handle_401(self, r: Response, **kwargs: Any) -&gt; Response:
+        &quot;&quot;&quot;
+        Takes the given response and tries digest-auth, if needed.
+
+        :rtype: requests.Response
+        &quot;&quot;&quot;
+        return _handle_401_inner(self, r, **kwargs)
+
+    def __call__(self, r: PreparedRequest) -&gt; PreparedRequest:
+        # Initialize per-thread state, if needed
+        self.init_per_thread_state()
+        # If we have a saved nonce, skip the 401
+        if self._thread_local.last_nonce:
+            _digest_auth = self.build_digest_header(
+                cast(str, r.method), cast(str, r.url)
+            )
+            if _digest_auth:
+                r.headers[&quot;Authorization&quot;] = _digest_auth
+        if (tell := getattr(r.body, &quot;tell&quot;, None)) is not None:
+            self._thread_local.pos = tell()
+        else:
+            # In the case of HTTPDigestAuth being reused and the body of
+            # the previous request was a file-like object, pos has the
+            # file position of the previous body. Ensure it&#x27;s set to
+            # None.
+            self._thread_local.pos = None
+        r.register_hook(&quot;response&quot;, self.handle_401)
+        r.register_hook(&quot;response&quot;, self.handle_redirect)
+        self._thread_local.num_401_calls = 1
+
+        return r
+
+    def __eq__(self, other: object) -&gt; bool:
+        return all(
+            [
+                self.username == getattr(other, &quot;username&quot;, None),
+                self.password == getattr(other, &quot;password&quot;, None),
+            ]
+        )
+
+    def __ne__(self, other: Any) -&gt; bool:
+        return not self == other</pre></div></div>

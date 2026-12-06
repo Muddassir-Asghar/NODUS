@@ -1,0 +1,37 @@
+Sat Dec  5 12:12:42 UTC 2026
+Sat Dec  5 12:12:42 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 595.112.07             Driver Version: 595.112.07     CUDA Version: 13.2     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A40                     On  |   00000000:4F:00.0 Off |                    0 |
+|  0%   42C    P0            112W /  300W |   39649MiB /  46068MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|    0   N/A  N/A            1318      C   VLLM::EngineCore                      39640MiB |
++-----------------------------------------------------------------------------------------+
+mistral_common==1.13.1
+torch==2.13.0
+torch_c_dlpack_ext==0.1.5
+torchaudio==2.11.0
+torchcodec==1.0.0
+torchvision==0.28.0
+transformers==5.26.0
+vllm==0.28.0
+xgrammar==0.2.9
+total 8
+drwxr-xr-x  5 root root  110 Dec  5 09:02 .
+drwxr-xr-x  4 root root  147 Dec  5 09:02 ..
+drwxr-xr-x  3 root root   51 Dec  5 09:02 .locks
+-rw-r--r--  1 root root  191 Dec  5 09:02 CACHEDIR.TAG
+drwxr-xr-x 60 root root 4096 Dec  5 09:02 blobs
+drwxr-xr-x  7 root root  102 Dec  5 09:03 models--Qwen--Qwen3.8-27B-FP8

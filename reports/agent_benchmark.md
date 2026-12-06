@@ -39,7 +39,7 @@ A non-significant result is reported as *not detected*, never as *no effect*; *e
 | Criterion | Holds | Detail |
 |---|---|---|
 | 1. F3 beats S3 after Holm correction | no | F3 0.289 vs S3 0.263, diff +0.026, Holm p = 1 |
-| 2. F3's human design-improvement rating not lower than S3's | pending | pending: the human review has not been analysed yet |
+| 2. F3's human design-improvement rating not lower than S3's | yes | F3 +0.05 vs S3 +0.08 design improvement, Wilcoxon p = 0.6724564228400705 (n = 33) |
 | 3. Median latency of F3 at most 2.5x S3 | yes | ratio 1.59 (median LLM + sandbox time per run, measured with the run's concurrency; wall time is not used because a cached call returns at once) |
 
 **Verdict: keep single as the default (agents stays available).** Comparison 7: not shown that the agents beat the same compute spent on independent samples.

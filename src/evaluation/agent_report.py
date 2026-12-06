@@ -18,6 +18,7 @@ import io
 import math
 import statistics
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from src.evaluation import agent_stats as S
@@ -35,6 +36,59 @@ COMPARISONS = [
     (6, "does the full scope pipeline beat the current single agent", "F3", "S3"),
     (7, "do the agents beat the same compute spent on independent samples", "F3", "SN"),
 ]
+
+
+@dataclass(frozen=True)
+class Comp:
+    id: int
+    question: str
+    a: str
+    b: str
+    set: Optional[str] = None      # restrict to one set (in the pooled family)
+    primary: bool = False          # the single pre-registered primary test: not Holm-corrected
+
+
+@dataclass(frozen=True)
+class Design:
+    """A benchmark design: its conditions, x1 variants, equal-compute control, comparisons and the
+    pair the /refactor-smell decision is about. V1 is Iteration 2 (instructions_iteration_2.md §5);
+    V2 is the pre-registered agents-v2 design (instructions_agents_v2.md §5)."""
+    name: str
+    conditions: Tuple[str, ...]
+    x1: Dict[str, str]
+    sn: Optional[str]              # equal-compute control
+    sn_full: str                   # its token budget comes from this condition ...
+    sn_single: str                 # ... in units of this condition's attempt 1
+    ordered: Tuple[str, ...]
+    comparisons: Tuple[Comp, ...]
+    repeat: Tuple[str, ...]        # run-to-run conditions
+    single: str                    # the decision compares agents ...
+    agents: str                    # ... with single
+    title: str
+
+    @property
+    def all_conditions(self) -> Tuple[str, ...]:
+        return self.conditions + ((self.sn,) if self.sn else ())
+
+
+V1 = Design("v1", CONDITIONS, X1, "SN", "F3", "S3", ORDERED, tuple(Comp(*c) for c in COMPARISONS), ("S3", "F3"),
+            "S3", "F3", "Agent ablation benchmark")
+V2 = Design(
+    "v2", ("S-v2", "M-v2", "M-v2-same", "M-v2-K1", "M-v2-nodiag"), {"S-v2": "S-v2 x1"}, "SN-v2", "M-v2", "S-v2",
+    ("S-v2 x1", "S-v2", "SN-v2", "M-v2", "M-v2-same", "M-v2-K1", "M-v2-nodiag"),
+    (Comp(1, "do the v2 agents beat the v2 single agent (primary)", "M-v2", "S-v2", primary=True),
+     Comp(2, "do the agents beat the same compute spent on independent samples", "M-v2", "SN-v2"),
+     Comp(3, "does a different Evaluator model help", "M-v2", "M-v2-same"),
+     Comp(4, "do alternative plans help", "M-v2", "M-v2-K1"),
+     Comp(5, "does the Evaluator's diagnosis help", "M-v2", "M-v2-nodiag"),
+     Comp(6, "agents vs single agent, entity set", "M-v2", "S-v2", set="entity"),
+     Comp(7, "agents vs single agent, repository set", "M-v2", "S-v2", set="repository")),
+    ("S-v2", "M-v2"), "S-v2", "M-v2", "Agents v2 benchmark")
+DESIGNS = {"v1": V1, "v2": V2}
+
+
+def design_of(manifest: Optional[Dict[str, Any]]) -> Design:
+    return DESIGNS[(manifest or {}).get("design") or "v1"]
 BINARY = ("improved", "verified", "safe", "produced_code", "syntax_ok", "changed", "interface_preserved",
           "fully_resolved", "partly_resolved", "any_introduced")
 
@@ -145,17 +199,16 @@ def choose_sn_sample(samples: Sequence[Dict[str, Any]]) -> int:
     return max(range(len(samples)), key=lambda i: sn_key(i, samples[i])) if samples else 0
 
 
-def choose_sn_n(records: Iterable[Dict[str, Any]], seed: int = 0, cap: int = 20) -> Optional[int]:
-    """Smallest N whose median total tokens per case (N independent S1 samples) reach F3's median.
-
-    S1's tokens per case are those of S3's first attempt; N x median(S1) >= median(F3)."""
+def choose_sn_n(records: Iterable[Dict[str, Any]], seed: int = 0, cap: int = 20, design: Design = V1) -> Optional[int]:
+    """Smallest N whose median total tokens per case (N independent single-attempt samples) reach the
+    full condition's median (v1: F3 and S1 = S3's attempt 1; v2: M-v2 and S-v2's attempt 1)."""
     f3, s1 = [], []
     for r in records:
         if r.get("seed") != seed:
             continue
-        if r["condition"] == "F3":
+        if r["condition"] == design.sn_full:
             f3.append(r["derived"]["total_tokens"])
-        elif r["condition"] == "S3":
+        elif r["condition"] == design.sn_single:
             s1.append(r["derived"]["x1_tokens"])
     if not f3 or not s1:
         return None
@@ -169,7 +222,7 @@ def choose_sn_n(records: Iterable[Dict[str, Any]], seed: int = 0, cap: int = 20)
 # aggregation
 # ------------------------------------------------------------------------------------------
 def _rows(records: Iterable[Dict[str, Any]], seed: int = 0,
-          buckets: Optional[Dict[str, str]] = None) -> Dict[str, Dict[str, Dict[str, Any]]]:
+          buckets: Optional[Dict[str, str]] = None, design: Design = V1) -> Dict[str, Dict[str, Dict[str, Any]]]:
     """{condition (incl. x1 variants): {case_id: derived}} at one seed (``buckets``: case id -> size bucket)."""
     out: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
     for r in records:
@@ -179,11 +232,11 @@ def _rows(records: Iterable[Dict[str, Any]], seed: int = 0,
         d["set"] = r.get("set")
         d["size_bucket"] = (buckets or {}).get(r["case_id"]) or r.get("size_bucket")
         out[r["condition"]][r["case_id"]] = d
-        if r["condition"] in X1:
+        if r["condition"] in design.x1:
             x = dict(d)
             x.update(improved=d["improved_x1"], verified=d["verified_x1"], safe=d["safe_x1"],
                      total_tokens=d["x1_tokens"])
-            out[X1[r["condition"]]][r["case_id"]] = x
+            out[design.x1[r["condition"]]][r["case_id"]] = x
     return out
 
 
@@ -201,9 +254,10 @@ def _median(xs: List[float]) -> Optional[float]:
     return round(statistics.median(xs), 1) if xs else None
 
 
-def condition_table(rows: Dict[str, Dict[str, Dict[str, Any]]], set_name: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+def condition_table(rows: Dict[str, Dict[str, Dict[str, Any]]], set_name: Optional[str] = None,
+                    design: Design = V1) -> Dict[str, Dict[str, Any]]:
     table = {}
-    for cond in ORDERED:
+    for cond in design.ordered:
         ds = [d for d in rows.get(cond, {}).values() if set_name is None or d.get("set") == set_name]
         if not ds:
             continue
@@ -211,7 +265,7 @@ def condition_table(rows: Dict[str, Dict[str, Dict[str, Any]]], set_name: Option
         t = {"n": n}
         for k in BINARY:
             t[k] = round(sum(bool(d.get(k)) for d in ds) / n, 3)
-        if cond in X1.values():
+        if cond in design.x1.values():
             table[cond] = {k: t[k] for k in ("n", "improved", "verified", "safe")} | \
                           {"median_total_tokens": _median([d["total_tokens"] for d in ds])}
             continue
@@ -256,15 +310,24 @@ def condition_table(rows: Dict[str, Dict[str, Dict[str, Any]]], set_name: Option
     return table
 
 
-def comparisons(rows: Dict[str, Dict[str, Dict[str, Any]]], set_name: Optional[str] = None) -> List[Dict[str, Any]]:
-    comps = []
-    for cid, q, a, b in COMPARISONS:
-        ra, rb = rows.get(a, {}), rows.get(b, {})
-        ids = sorted(k for k in ra if k in rb and (set_name is None or ra[k].get("set") == set_name))
+def comparisons(rows: Dict[str, Dict[str, Dict[str, Any]]], set_name: Optional[str] = None,
+                design: Design = V1) -> List[Dict[str, Any]]:
+    """The design's comparisons on the improved outcome. The primary test (if any) is its own family
+    (no correction); the others are Holm-corrected together. Set-restricted comparisons belong to the
+    pooled family only."""
+    primary, secondary = [], []
+    for c in design.comparisons:
+        if c.set is not None and set_name is not None:
+            continue
+        only = c.set or set_name
+        ra, rb = rows.get(c.a, {}), rows.get(c.b, {})
+        ids = sorted(k for k in ra if k in rb and (only is None or ra[k].get("set") == only))
         if not ids:
             continue
-        comps.append(S.compare(cid, q, a, [ra[k]["improved"] for k in ids], b, [rb[k]["improved"] for k in ids]))
-    return [c.as_dict() for c in S.finalize(comps)]
+        cmp = S.compare(c.id, c.question, c.a, [ra[k]["improved"] for k in ids], c.b, [rb[k]["improved"] for k in ids])
+        (primary if c.primary and set_name is None else secondary).append(cmp)
+    out = S.finalize(primary) + S.finalize(secondary)
+    return [x.as_dict() for x in sorted(out, key=lambda x: x.id)]
 
 
 def run_to_run(records: Iterable[Dict[str, Any]], conditions: Sequence[str] = ("S3", "F3")) -> Dict[str, Any]:
@@ -324,17 +387,53 @@ def decision(summary: Dict[str, Any], review: Optional[Dict[str, Any]] = None) -
                                "not shown that the agents beat the same compute spent on independent samples")}
 
 
+def decision_v2(summary: Dict[str, Any], review: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """instructions_agents_v2.md §5.4: agents become the default only if (1) the primary test
+    M-v2 vs S-v2 is significant in M-v2's favour, (2) M-v2 beats the equal-compute control SN-v2
+    (point estimate > 0), (3) M-v2's human design rating is not lower than S-v2's and (4) its median
+    compute time is at most 2.5x S-v2's."""
+    comps = {c["id"]: c for c in summary["pooled"]["comparisons"]}
+    conds = summary["pooled"]["conditions"]
+    c1, c2 = comps.get(1), comps.get(2)
+    crit1 = None if c1 is None else bool(c1["p"] < ALPHA and c1["diff"] > 0)
+    crit2 = None if c2 is None else bool(c2["diff"] > 0)
+    s, m = (conds.get("S-v2") or {}).get("median_compute_s"), (conds.get("M-v2") or {}).get("median_compute_s")
+    ratio = round(m / s, 2) if s and m is not None else None
+    crit4 = None if ratio is None else ratio <= LATENCY_CAP
+    crit3, review_note = None, "pending: the human review has not been analysed yet"
+    if review:
+        t = ((review.get("wilcoxon") or {}).get("M-v2 vs S-v2") or {}).get("design_improvement") or {}
+        mm = review.get("means") or {}
+        ma, ms = (mm.get("M-v2") or {}).get("design_improvement"), (mm.get("S-v2") or {}).get("design_improvement")
+        if t.get("n") and ma is not None and ms is not None:
+            crit3 = not (t.get("p") is not None and t["p"] < ALPHA and ma < ms)
+            review_note = f"M-v2 {ma:+} vs S-v2 {ms:+} design improvement, Wilcoxon p = {t.get('p')} (n = {t['n']})"
+    crits = [crit1, crit2, crit3, crit4]
+    verdict = ("keep single as the default (agents stays available)" if any(c is False for c in crits) else
+               "switch the default to agents" if all(c is True for c in crits) else "pending")
+    return {"design": "v2",
+            "criterion_1_primary": crit1,
+            "criterion_1_detail": None if c1 is None else
+            f"M-v2 {c1['rate_a']:.3f} vs S-v2 {c1['rate_b']:.3f}, diff {c1['diff']:+.3f}, p = {c1['p']:.3g}",
+            "criterion_2_beats_equal_compute": crit2,
+            "criterion_2_detail": None if c2 is None else f"M-v2 vs SN-v2 diff {c2['diff']:+.3f}",
+            "criterion_3_design_not_lower": crit3, "criterion_3_detail": review_note,
+            "criterion_4_latency_ratio": ratio, "criterion_4_ok": crit4, "verdict": verdict}
+
+
 def summarize(records: List[Dict[str, Any]], manifest: Optional[Dict[str, Any]] = None,
               buckets: Optional[Dict[str, str]] = None, review: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    rows = _rows(records, seed=0, buckets=buckets)
+    design = design_of(manifest)
+    rows = _rows(records, seed=0, buckets=buckets, design=design)
     sets = sorted({r.get("set") for r in records if r.get("set")})
-    out = {"manifest": manifest or {}, "records": len(records),
+    out = {"manifest": manifest or {}, "design": design.name, "records": len(records),
            "cases": len({r["case_id"] for r in records}),
-           "pooled": {"conditions": condition_table(rows), "comparisons": comparisons(rows)},
-           "by_set": {s: {"conditions": condition_table(rows, s), "comparisons": comparisons(rows, s)} for s in sets},
-           "run_to_run": run_to_run(records),
+           "pooled": {"conditions": condition_table(rows, None, design), "comparisons": comparisons(rows, None, design)},
+           "by_set": {s: {"conditions": condition_table(rows, s, design), "comparisons": comparisons(rows, s, design)}
+                      for s in sets},
+           "run_to_run": run_to_run(records, design.repeat),
            "sn_n": (manifest or {}).get("sn_n")}
-    out["decision"] = decision(out, review)
+    out["decision"] = decision(out, review) if design is V1 else decision_v2(out, review)
     return out
 
 
@@ -345,13 +444,14 @@ def _pct(x: Optional[float]) -> str:
     return "-" if x is None else f"{100 * x:.1f}%"
 
 
-def _cond_md(table: Dict[str, Dict[str, Any]]) -> List[str]:
+def _cond_md(table: Dict[str, Dict[str, Any]], design: Design = V1) -> List[str]:
     L = ["| Condition | n | Improved | Verified | Safe | Improved on attempt 1 | Fully resolved | Introduced smells "
          "| Median tokens | Prefix-cache hit | Median s: LLM + sandbox (LLM / sandbox) |",
          "|---|---|---|---|---|---|---|---|---|---|---|"]
+    of = {v: k for k, v in design.x1.items()}
     for cond, t in table.items():
-        if cond in X1.values():
-            L.append(f"| {cond} (attempt 1 of {cond[0]}3) | {t['n']} | {_pct(t['improved'])} | {_pct(t['verified'])} | "
+        if cond in of:
+            L.append(f"| {cond} (attempt 1 of {of[cond]}) | {t['n']} | {_pct(t['improved'])} | {_pct(t['verified'])} | "
                      f"{_pct(t['safe'])} | | | | {t['median_total_tokens']} | | |")
             continue
         L.append(f"| {cond} | {t['n']} | {_pct(t['improved'])} | {_pct(t['verified'])} | {_pct(t['safe'])} | "
@@ -373,14 +473,14 @@ def _comp_md(comps: List[Dict[str, Any]]) -> List[str]:
     return L
 
 
-def _agent_md(table: Dict[str, Dict[str, Any]]) -> List[str]:
+def _agent_md(table: Dict[str, Dict[str, Any]], design: Design = V1) -> List[str]:
     """Secondary metrics of §5.4: attempts, behaviour, size, callers, agent steps and cost breakdown."""
     L = ["| Condition | Verified on attempt 1 | Mean attempts | Behaviour statuses | Median LOC after/before "
          "| Helpers added | External callers (resolved / breaks caught) | Debate rounds | Plan changed by critique "
          "| Approved in round 1 | Review rejects passing patch | Mean tokens by role | Median tokens by size |",
          "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for cond, t in table.items():
-        if cond in X1.values():
+        if cond in design.x1.values():
             continue
         beh = ", ".join(f"{k} {v}" for k, v in t["behaviour"].items())
         roles = ", ".join(f"{k} {v:.0f}" for k, v in t["mean_tokens_by_role"].items())
@@ -407,30 +507,63 @@ def _decision_md(d: Dict[str, Any]) -> List[str]:
             f"**Verdict: {d['verdict']}.** Comparison 7: {d['thesis_wording'] or 'pending'}.", ""]
 
 
+def _decision_v2_md(d: Dict[str, Any]) -> List[str]:
+    def yn(v):
+        return "pending" if v is None else ("yes" if v else "no")
+    return ["## Decision rule for the `/refactor-smell` default (agents v2, §5.4)", "",
+            "| Criterion | Holds | Detail |", "|---|---|---|",
+            f"| 1. Primary: M-v2 beats S-v2 (exact McNemar, α = 0.05) | {yn(d['criterion_1_primary'])} | "
+            f"{d['criterion_1_detail'] or '-'} |",
+            f"| 2. M-v2 beats the equal-compute control SN-v2 (point estimate) | "
+            f"{yn(d['criterion_2_beats_equal_compute'])} | {d['criterion_2_detail'] or '-'} |",
+            f"| 3. M-v2's human design-improvement rating not lower than S-v2's | "
+            f"{yn(d['criterion_3_design_not_lower'])} | {d['criterion_3_detail']} |",
+            f"| 4. Median compute time of M-v2 at most {LATENCY_CAP}x S-v2 | {yn(d['criterion_4_ok'])} | "
+            f"ratio {d['criterion_4_latency_ratio']} |", "",
+            f"**Verdict: {d['verdict']}.**", ""]
+
+
 def render_md(summary: Dict[str, Any]) -> str:
     m = summary.get("manifest") or {}
-    L = ["# Agent ablation benchmark", "",
-         f"Generated from `reports/agent_benchmark.json` by `src/evaluation/agent_report.py`. Model `{m.get('model', '?')}` "
-         f"(vLLM {m.get('vllm_version', '?')}), prompts `{m.get('prompt_version', '?')}` "
-         f"(hash {str(m.get('prompts_hash', '?'))[:12]}), cases sha256 {str(m.get('case_file_sha256') or m.get('case_sha256', '?'))[:12]}, "
-         f"git {str(m.get('git_commit', '?'))[:10]}. {summary['records']} runs over {summary['cases']} cases; "
-         f"every condition has max_attempts = 3 and its x1 variant is read from attempt 1. "
-         f"SN draws N = {summary.get('sn_n') or '?'} independent S1 samples. vLLM batching can make outputs "
-         "slightly non-deterministic.", "",
-         "Primary outcome: **improved** (safe + no new smells + review approved, and a target smell resolved).", "",
-         "## All sets", ""]
-    L += _cond_md(summary["pooled"]["conditions"])
-    L += ["", "### Comparisons (paired on cases, improved outcome, seed 0; exact McNemar, Holm over 7)", ""]
+    design = DESIGNS[summary.get("design") or "v1"]
+    if design is V1:
+        L = ["# Agent ablation benchmark", "",
+             f"Generated from `reports/agent_benchmark.json` by `src/evaluation/agent_report.py`. Model `{m.get('model', '?')}` "
+             f"(vLLM {m.get('vllm_version', '?')}), prompts `{m.get('prompt_version', '?')}` "
+             f"(hash {str(m.get('prompts_hash', '?'))[:12]}), cases sha256 {str(m.get('case_file_sha256') or m.get('case_sha256', '?'))[:12]}, "
+             f"git {str(m.get('git_commit', '?'))[:10]}. {summary['records']} runs over {summary['cases']} cases; "
+             f"every condition has max_attempts = 3 and its x1 variant is read from attempt 1. "
+             f"SN draws N = {summary.get('sn_n') or '?'} independent S1 samples. vLLM batching can make outputs "
+             "slightly non-deterministic.", "",
+             "Primary outcome: **improved** (safe + no new smells + review approved, and a target smell resolved).", "",
+             "## All sets", ""]
+        comp_head = "### Comparisons (paired on cases, improved outcome, seed 0; exact McNemar, Holm over 7)"
+    else:
+        models = m.get("role_models") or {}
+        L = [f"# {design.title}", "",
+             f"Generated by `src/evaluation/agent_report.py` (design {design.name}, instructions_agents_v2.md). "
+             f"Models: {', '.join(f'{k} `{v}`' for k, v in models.items()) or '`' + str(m.get('model', '?')) + '`'}; "
+             f"prompts `{m.get('prompt_version', '?')}` (hash {str(m.get('prompts_hash', '?'))[:12]}), cases sha256 "
+             f"{str(m.get('case_file_sha256', '?'))[:12]}, git {str(m.get('git_commit', '?'))[:10]}. "
+             f"{summary['records']} runs over {summary['cases']} cases; max_attempts = 3 (M-v2: one initial write per "
+             f"surviving plan + 2 repairs). SN-v2 draws N = {summary.get('sn_n') or '?'} independent S-v2 single-attempt "
+             "samples.", "",
+             "Primary outcome: **improved** (verified by the deterministic checks, and a target smell resolved). "
+             "Comparison 1 is the single pre-registered primary test (no correction); 2-7 are Holm-corrected together.",
+             "", "## All sets", ""]
+        comp_head = "### Comparisons (paired on cases, improved outcome, seed 0; exact McNemar)"
+    L += _cond_md(summary["pooled"]["conditions"], design)
+    L += ["", comp_head, ""]
     L += _comp_md(summary["pooled"]["comparisons"])
     L += ["", "A non-significant result is reported as *not detected*, never as *no effect*; *equivalent* needs the "
           "TOST test within ±5 points.", ""]
     if summary.get("decision"):
-        L += _decision_md(summary["decision"])
+        L += _decision_md(summary["decision"]) if design is V1 else _decision_v2_md(summary["decision"])
     L += ["### Attempts, behaviour, size, callers, agent steps and cost (all sets)", ""]
-    L += _agent_md(summary["pooled"]["conditions"]) + [""]
+    L += _agent_md(summary["pooled"]["conditions"], design) + [""]
     for s, block in summary["by_set"].items():
-        L += [f"## Set {s}", ""] + _cond_md(block["conditions"]) + [""] + _comp_md(block["comparisons"]) + [""]
-        L += _agent_md(block["conditions"]) + [""]
+        L += [f"## Set {s}", ""] + _cond_md(block["conditions"], design) + [""] + _comp_md(block["comparisons"]) + [""]
+        L += _agent_md(block["conditions"], design) + [""]
     rr = summary.get("run_to_run") or {}
     if rr:
         L += ["## Run-to-run variation (seeds 0, 1, 2)", "", "| Condition | Cases | Improved outcome flipped |",

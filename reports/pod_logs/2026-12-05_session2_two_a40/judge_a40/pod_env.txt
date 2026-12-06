@@ -1,0 +1,39 @@
+Sat Dec  5 23:02:58 UTC 2026
+Sat Dec  5 23:02:58 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 595.112.07             Driver Version: 595.112.07     CUDA Version: 13.2     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A40                     On  |   00000000:CE:00.0 Off |                    0 |
+|  0%   40C    P0            108W /  300W |   40687MiB /  46068MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|    0   N/A  N/A             822      C   VLLM::EngineCore                      40678MiB |
++-----------------------------------------------------------------------------------------+
+/root/venv/bin/python3 /root/venv/bin/vllm serve RedHatAI/Mistral-Small-3.1-24B-Instruct-2503-quantized.w4a16 --host 127.0.0.1 --port 18002 --served-model-name nodus-judge --max-model-len 32768 --gpu-memory-utilization 0.90 --enable-prefix-caching --enable-prompt-tokens-details --tokenizer-mode mistral --config-format mistral --limit-mm-per-prompt {"image":0} --max-num-seqs 16 --structured-outputs-config {"backend": "xgrammar", "disable_any_whitespace": true}
+mistral_common==1.13.1
+torch==2.13.0
+torch_c_dlpack_ext==0.1.5
+torchaudio==2.11.0
+torchcodec==1.0.0
+torchvision==0.28.0
+transformers==5.16.1
+vllm==0.28.0
+xgrammar==0.2.9
+total 16
+drwxr-xr-x 4 root root  147 Dec  5 13:39 .
+drwx------ 1 root root 4096 Dec  5 20:03 ..
+-rw-r--r-- 1 root root 9285 Dec  5 13:39 .agent_harnesses.json
+-rw-r--r-- 1 root root    0 Dec  5 13:39 .check_for_skill_update_done
+-rw-r--r-- 1 root root    0 Dec  5 13:39 .check_for_update_done
+drwxr-xr-x 5 root root  150 Dec  5 13:39 hub
+drwxr-xr-x 4 root root   71 Dec  5 13:39 xet

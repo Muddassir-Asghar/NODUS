@@ -1,0 +1,36 @@
+{"repo": "pysmell@tornado", "files": 108, "sandbox": "NOT pure: pysmell@tornado has compiled extension sources (tornado/speedups.c); only pure-Python proj", "funnel": {"smelly entities": 61, "dropped: public entity (the public API must not change)": 49, "dropped: no call site in another file": 8, "static candidates": 2}}
+    tornado/auth.py OAuthMixin sites 2
+    tornado/simple_httpclient.py _HTTPConnection sites 1
+{"repo": "pysmell@nltk", "files": 263, "sandbox": "pure", "funnel": {"smelly entities": 403, "dropped: public entity (the public API must not change)": 288, "dropped: no call site in another file": 37, "static candidates": 2}}
+    nltk/inference/prover9.py Prover9Parent sites 3
+    nltk/parse/chart.py FilteredSingleEdgeFundamentalRule sites 2
+{"repo": "pysmell@ansible", "files": 394, "sandbox": "pure", "funnel": {"smelly entities": 67, "dropped: public entity (the public API must not change)": 67}}
+{"repo": "pysmell@boto", "files": 703, "sandbox": "pure", "funnel": {"smelly entities": 1164, "dropped: public entity (the public API must not change)": 1129, "dropped: no call site in another file": 16, "static candidates": 2}}
+    boto/s3/bucket.py Bucket sites 1
+    boto/s3/key.py Key sites 2
+{"repo": "pysmell@ipython", "files": 788, "sandbox": "pure", "funnel": {"smelly entities": 282, "dropped: no call site in another file": 54, "dropped: public entity (the public API must not change)": 176, "dropped: call site not editable (module level or entity > 150 lines)": 1}}
+{"repo": "pysmell@django", "files": 2106, "sandbox": "pure", "funnel": {"smelly entities": 463, "dropped: public entity (the public API must not change)": 420, "dropped: no call site in another file": 13, "static candidates": 3}}
+    django/contrib/gis/utils/ogrinspect.py _ogrinspect sites 2
+    django/db/backends/base/schema.py BaseDatabaseSchemaEditor sites 1
+    django/db/backends/sqlite3/schema.py DatabaseSchemaEditor sites 1
+{"repo": "pysmell@matplotlib", "files": 815, "sandbox": "NOT pure: pysmell@matplotlib has compiled extension sources (extern/agg24/src/agg_arc.cpp); only pur", "funnel": {"smelly entities": 689, "dropped: public entity (the public API must not change)": 562, "dropped: no call site in another file": 38, "static candidates": 2, "dropped: too many call sites to rewrite": 1}}
+    lib/matplotlib/backend_bases.py RendererBase sites 5
+    lib/matplotlib/mlab.py _single_spectrum_helper sites 6
+{"repo": "numpy", "files": 494, "sandbox": "NOT pure: numpy has compiled extension sources (doc/source/f2py/code/add-improved.f); only pure-Pyth", "funnel": {"smelly entities": 717, "dropped: public entity (the public API must not change)": 206, "dropped: no call site in another file": 334, "static candidates": 17, "dropped: call site not editable (module level or entity > 150 lines)": 13}}
+    numpy/_core/_methods.py _mean sites 1
+    numpy/_core/_methods.py _ptp sites 1
+    numpy/_core/fromnumeric.py partition sites 1
+    numpy/_core/multiarray.py empty_like sites 4
+    numpy/_core/numeric.py allclose sites 1
+    numpy/_core/numeric.py convolve sites 2
+    numpy/_core/numeric.py zeros_like sites 3
+    numpy/_core/records.py fromarrays sites 3
+    numpy/_core/records.py fromrecords sites 2
+    numpy/_core/strings.py _rsplit sites 1
+    numpy/_core/strings.py _split sites 1
+    numpy/f2py/_backends/_backend.py Backend sites 1
+    numpy/lib/_datasource.py DataSource sites 7
+    numpy/lib/_datasource.py Repository sites 1
+    numpy/lib/_stride_tricks_impl.py broadcast_to sites 9
+    numpy/lib/_stride_tricks_impl.py sliding_window_view sites 8
+    numpy/ma/extras.py _covhelper sites 2

@@ -1,0 +1,622 @@
+# HELP python_gc_objects_collected_total Objects collected during gc
+# TYPE python_gc_objects_collected_total counter
+python_gc_objects_collected_total{generation="0"} 32989.0
+python_gc_objects_collected_total{generation="1"} 4452.0
+python_gc_objects_collected_total{generation="2"} 395.0
+# HELP python_gc_objects_uncollectable_total Uncollectable objects found during GC
+# TYPE python_gc_objects_uncollectable_total counter
+python_gc_objects_uncollectable_total{generation="0"} 0.0
+python_gc_objects_uncollectable_total{generation="1"} 0.0
+python_gc_objects_uncollectable_total{generation="2"} 0.0
+# HELP python_gc_collections_total Number of times this generation was collected
+# TYPE python_gc_collections_total counter
+python_gc_collections_total{generation="0"} 2315.0
+python_gc_collections_total{generation="1"} 210.0
+python_gc_collections_total{generation="2"} 10.0
+# HELP python_info Python platform information
+# TYPE python_info gauge
+python_info{implementation="CPython",major="3",minor="12",patchlevel="3",version="3.12.3"} 1.0
+# HELP process_virtual_memory_bytes Virtual memory size in bytes.
+# TYPE process_virtual_memory_bytes gauge
+process_virtual_memory_bytes 2.754598912e+10
+# HELP process_resident_memory_bytes Resident memory size in bytes.
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 1.818157056e+09
+# HELP process_start_time_seconds Start time of the process since unix epoch in seconds.
+# TYPE process_start_time_seconds gauge
+process_start_time_seconds 1.79646137942e+09
+# HELP process_cpu_seconds_total Total user and system CPU time spent in seconds.
+# TYPE process_cpu_seconds_total counter
+process_cpu_seconds_total 192.93
+# HELP process_open_fds Number of open file descriptors.
+# TYPE process_open_fds gauge
+process_open_fds 52.0
+# HELP process_max_fds Maximum number of open file descriptors.
+# TYPE process_max_fds gauge
+process_max_fds 65535.0
+# HELP vllm:estimated_flops_per_gpu_total Estimated number of floating point operations per GPU (for Model Flops Utilization calculations).
+# TYPE vllm:estimated_flops_per_gpu_total counter
+vllm:estimated_flops_per_gpu_total{engine="0",model_name="nodus-coder"} 0.0
+# HELP vllm:estimated_flops_per_gpu_created Estimated number of floating point operations per GPU (for Model Flops Utilization calculations).
+# TYPE vllm:estimated_flops_per_gpu_created gauge
+vllm:estimated_flops_per_gpu_created{engine="0",model_name="nodus-coder"} 1.7964616151080453e+09
+# HELP vllm:estimated_read_bytes_per_gpu_total Estimated number of bytes read from memory per GPU (for Model Flops Utilization calculations).
+# TYPE vllm:estimated_read_bytes_per_gpu_total counter
+vllm:estimated_read_bytes_per_gpu_total{engine="0",model_name="nodus-coder"} 0.0
+# HELP vllm:estimated_read_bytes_per_gpu_created Estimated number of bytes read from memory per GPU (for Model Flops Utilization calculations).
+# TYPE vllm:estimated_read_bytes_per_gpu_created gauge
+vllm:estimated_read_bytes_per_gpu_created{engine="0",model_name="nodus-coder"} 1.7964616151080816e+09
+# HELP vllm:estimated_write_bytes_per_gpu_total Estimated number of bytes written to memory per GPU (for Model Flops Utilization calculations).
+# TYPE vllm:estimated_write_bytes_per_gpu_total counter
+vllm:estimated_write_bytes_per_gpu_total{engine="0",model_name="nodus-coder"} 0.0
+# HELP vllm:estimated_write_bytes_per_gpu_created Estimated number of bytes written to memory per GPU (for Model Flops Utilization calculations).
+# TYPE vllm:estimated_write_bytes_per_gpu_created gauge
+vllm:estimated_write_bytes_per_gpu_created{engine="0",model_name="nodus-coder"} 1.7964616151081023e+09
+# HELP vllm:num_requests_running Number of requests in model execution batches.
+# TYPE vllm:num_requests_running gauge
+vllm:num_requests_running{engine="0",model_name="nodus-coder"} 0.0
+# HELP vllm:num_requests_waiting Number of requests waiting to be processed.
+# TYPE vllm:num_requests_waiting gauge
+vllm:num_requests_waiting{engine="0",model_name="nodus-coder"} 0.0
+# HELP vllm:num_requests_waiting_by_reason Number of waiting requests by reason. Reason labels: 'capacity' = waiting for scheduling capacity; 'deferred' = deferred by transient constraints (LoRA budget, KV transfer, blocked status). Sum of all reasons equals vllm:num_requests_waiting.
+# TYPE vllm:num_requests_waiting_by_reason gauge
+vllm:num_requests_waiting_by_reason{engine="0",model_name="nodus-coder",reason="capacity"} 0.0
+vllm:num_requests_waiting_by_reason{engine="0",model_name="nodus-coder",reason="deferred"} 0.0
+# HELP vllm:engine_sleep_state Engine sleep state; awake = 0 means engine is sleeping; awake = 1 means engine is awake; weights_offloaded = 1 means sleep level 1; discard_all = 1 means sleep level 2.
+# TYPE vllm:engine_sleep_state gauge
+vllm:engine_sleep_state{engine="0",model_name="nodus-coder",sleep_state="awake"} 1.0
+vllm:engine_sleep_state{engine="0",model_name="nodus-coder",sleep_state="weights_offloaded"} 0.0
+vllm:engine_sleep_state{engine="0",model_name="nodus-coder",sleep_state="discard_all"} 0.0
+# HELP vllm:kv_cache_usage_perc KV-cache usage. 1 means 100 percent usage.
+# TYPE vllm:kv_cache_usage_perc gauge
+vllm:kv_cache_usage_perc{engine="0",model_name="nodus-coder"} 0.0
+# HELP vllm:prefix_cache_queries_total Prefix cache queries, in terms of number of queried tokens.
+# TYPE vllm:prefix_cache_queries_total counter
+vllm:prefix_cache_queries_total{engine="0",model_name="nodus-coder"} 3.341068e+06
+# HELP vllm:prefix_cache_queries_created Prefix cache queries, in terms of number of queried tokens.
+# TYPE vllm:prefix_cache_queries_created gauge
+vllm:prefix_cache_queries_created{engine="0",model_name="nodus-coder"} 1.7964616151084657e+09
+# HELP vllm:prefix_cache_hits_total Prefix cache hits, in terms of number of cached tokens.
+# TYPE vllm:prefix_cache_hits_total counter
+vllm:prefix_cache_hits_total{engine="0",model_name="nodus-coder"} 1.832208e+06
+# HELP vllm:prefix_cache_hits_created Prefix cache hits, in terms of number of cached tokens.
+# TYPE vllm:prefix_cache_hits_created gauge
+vllm:prefix_cache_hits_created{engine="0",model_name="nodus-coder"} 1.7964616151084821e+09
+# HELP vllm:external_prefix_cache_queries_total External prefix cache queries from KV connector cross-instance cache sharing, in terms of number of queried tokens.
+# TYPE vllm:external_prefix_cache_queries_total counter
+vllm:external_prefix_cache_queries_total{engine="0",model_name="nodus-coder"} 0.0
+# HELP vllm:external_prefix_cache_queries_created External prefix cache queries from KV connector cross-instance cache sharing, in terms of number of queried tokens.
+# TYPE vllm:external_prefix_cache_queries_created gauge
+vllm:external_prefix_cache_queries_created{engine="0",model_name="nodus-coder"} 1.7964616151084974e+09
+# HELP vllm:external_prefix_cache_hits_total External prefix cache hits from KV connector cross-instance cache sharing, in terms of number of cached tokens.
+# TYPE vllm:external_prefix_cache_hits_total counter
+vllm:external_prefix_cache_hits_total{engine="0",model_name="nodus-coder"} 0.0
+# HELP vllm:external_prefix_cache_hits_created External prefix cache hits from KV connector cross-instance cache sharing, in terms of number of cached tokens.
+# TYPE vllm:external_prefix_cache_hits_created gauge
+vllm:external_prefix_cache_hits_created{engine="0",model_name="nodus-coder"} 1.7964616151085138e+09
+# HELP vllm:mm_cache_queries_total Multi-modal cache queries, in terms of number of queried items.
+# TYPE vllm:mm_cache_queries_total counter
+vllm:mm_cache_queries_total{engine="0",model_name="nodus-coder"} 0.0
+# HELP vllm:mm_cache_queries_created Multi-modal cache queries, in terms of number of queried items.
+# TYPE vllm:mm_cache_queries_created gauge
+vllm:mm_cache_queries_created{engine="0",model_name="nodus-coder"} 1.796461615108529e+09
+# HELP vllm:mm_cache_hits_total Multi-modal cache hits, in terms of number of cached items.
+# TYPE vllm:mm_cache_hits_total counter
+vllm:mm_cache_hits_total{engine="0",model_name="nodus-coder"} 0.0
+# HELP vllm:mm_cache_hits_created Multi-modal cache hits, in terms of number of cached items.
+# TYPE vllm:mm_cache_hits_created gauge
+vllm:mm_cache_hits_created{engine="0",model_name="nodus-coder"} 1.796461615108544e+09
+# HELP vllm:num_preemptions_total Cumulative number of preemption from the engine.
+# TYPE vllm:num_preemptions_total counter
+vllm:num_preemptions_total{engine="0",model_name="nodus-coder"} 11.0
+# HELP vllm:num_preemptions_created Cumulative number of preemption from the engine.
+# TYPE vllm:num_preemptions_created gauge
+vllm:num_preemptions_created{engine="0",model_name="nodus-coder"} 1.7964616151085572e+09
+# HELP vllm:prompt_tokens_total Number of prefill tokens processed.
+# TYPE vllm:prompt_tokens_total counter
+vllm:prompt_tokens_total{engine="0",model_name="nodus-coder"} 3.341068e+06
+# HELP vllm:prompt_tokens_created Number of prefill tokens processed.
+# TYPE vllm:prompt_tokens_created gauge
+vllm:prompt_tokens_created{engine="0",model_name="nodus-coder"} 1.796461615108572e+09
+# HELP vllm:prompt_tokens_by_source_total Number of prompt tokens by source.
+# TYPE vllm:prompt_tokens_by_source_total counter
+vllm:prompt_tokens_by_source_total{engine="0",model_name="nodus-coder",source="local_compute"} 1.50886e+06
+vllm:prompt_tokens_by_source_total{engine="0",model_name="nodus-coder",source="local_cache_hit"} 1.832208e+06
+vllm:prompt_tokens_by_source_total{engine="0",model_name="nodus-coder",source="external_kv_transfer"} 0.0
+# HELP vllm:prompt_tokens_by_source_created Number of prompt tokens by source.
+# TYPE vllm:prompt_tokens_by_source_created gauge
+vllm:prompt_tokens_by_source_created{engine="0",model_name="nodus-coder",source="local_compute"} 1.7964616151085908e+09
+vllm:prompt_tokens_by_source_created{engine="0",model_name="nodus-coder",source="local_cache_hit"} 1.7964616151085982e+09
+vllm:prompt_tokens_by_source_created{engine="0",model_name="nodus-coder",source="external_kv_transfer"} 1.796461615108605e+09
+# HELP vllm:prompt_tokens_cached_total Number of cached prompt tokens (local + external).
+# TYPE vllm:prompt_tokens_cached_total counter
+vllm:prompt_tokens_cached_total{engine="0",model_name="nodus-coder"} 1.832208e+06
+# HELP vllm:prompt_tokens_cached_created Number of cached prompt tokens (local + external).
+# TYPE vllm:prompt_tokens_cached_created gauge
+vllm:prompt_tokens_cached_created{engine="0",model_name="nodus-coder"} 1.7964616151086206e+09
+# HELP vllm:generation_tokens_total Number of generation tokens processed.
+# TYPE vllm:generation_tokens_total counter
+vllm:generation_tokens_total{engine="0",model_name="nodus-coder"} 595695.0
+# HELP vllm:generation_tokens_created Number of generation tokens processed.
+# TYPE vllm:generation_tokens_created gauge
+vllm:generation_tokens_created{engine="0",model_name="nodus-coder"} 1.796461615108637e+09
+# HELP vllm:request_success_total Count of successfully processed requests.
+# TYPE vllm:request_success_total counter
+vllm:request_success_total{engine="0",finished_reason="stop",model_name="nodus-coder"} 534.0
+vllm:request_success_total{engine="0",finished_reason="length",model_name="nodus-coder"} 13.0
+vllm:request_success_total{engine="0",finished_reason="abort",model_name="nodus-coder"} 0.0
+vllm:request_success_total{engine="0",finished_reason="error",model_name="nodus-coder"} 0.0
+vllm:request_success_total{engine="0",finished_reason="repetition",model_name="nodus-coder"} 0.0
+# HELP vllm:request_success_created Count of successfully processed requests.
+# TYPE vllm:request_success_created gauge
+vllm:request_success_created{engine="0",finished_reason="stop",model_name="nodus-coder"} 1.7964616151086643e+09
+vllm:request_success_created{engine="0",finished_reason="length",model_name="nodus-coder"} 1.7964616151086733e+09
+vllm:request_success_created{engine="0",finished_reason="abort",model_name="nodus-coder"} 1.7964616151086805e+09
+vllm:request_success_created{engine="0",finished_reason="error",model_name="nodus-coder"} 1.7964616151086874e+09
+vllm:request_success_created{engine="0",finished_reason="repetition",model_name="nodus-coder"} 1.796461615108696e+09
+# HELP vllm:request_prompt_tokens Number of prefill tokens processed.
+# TYPE vllm:request_prompt_tokens histogram
+vllm:request_prompt_tokens_bucket{engine="0",le="1.0",model_name="nodus-coder"} 0.0
+vllm:request_prompt_tokens_bucket{engine="0",le="2.0",model_name="nodus-coder"} 0.0
+vllm:request_prompt_tokens_bucket{engine="0",le="5.0",model_name="nodus-coder"} 0.0
+vllm:request_prompt_tokens_bucket{engine="0",le="10.0",model_name="nodus-coder"} 0.0
+vllm:request_prompt_tokens_bucket{engine="0",le="20.0",model_name="nodus-coder"} 0.0
+vllm:request_prompt_tokens_bucket{engine="0",le="50.0",model_name="nodus-coder"} 3.0
+vllm:request_prompt_tokens_bucket{engine="0",le="100.0",model_name="nodus-coder"} 3.0
+vllm:request_prompt_tokens_bucket{engine="0",le="200.0",model_name="nodus-coder"} 3.0
+vllm:request_prompt_tokens_bucket{engine="0",le="500.0",model_name="nodus-coder"} 3.0
+vllm:request_prompt_tokens_bucket{engine="0",le="1000.0",model_name="nodus-coder"} 3.0
+vllm:request_prompt_tokens_bucket{engine="0",le="2000.0",model_name="nodus-coder"} 3.0
+vllm:request_prompt_tokens_bucket{engine="0",le="5000.0",model_name="nodus-coder"} 276.0
+vllm:request_prompt_tokens_bucket{engine="0",le="10000.0",model_name="nodus-coder"} 481.0
+vllm:request_prompt_tokens_bucket{engine="0",le="20000.0",model_name="nodus-coder"} 541.0
+vllm:request_prompt_tokens_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:request_prompt_tokens_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:request_prompt_tokens_sum{engine="0",model_name="nodus-coder"} 3.295392e+06
+# HELP vllm:request_prompt_tokens_created Number of prefill tokens processed.
+# TYPE vllm:request_prompt_tokens_created gauge
+vllm:request_prompt_tokens_created{engine="0",model_name="nodus-coder"} 1.7964616151087506e+09
+# HELP vllm:request_generation_tokens Number of generation tokens processed.
+# TYPE vllm:request_generation_tokens histogram
+vllm:request_generation_tokens_bucket{engine="0",le="1.0",model_name="nodus-coder"} 0.0
+vllm:request_generation_tokens_bucket{engine="0",le="2.0",model_name="nodus-coder"} 0.0
+vllm:request_generation_tokens_bucket{engine="0",le="5.0",model_name="nodus-coder"} 0.0
+vllm:request_generation_tokens_bucket{engine="0",le="10.0",model_name="nodus-coder"} 3.0
+vllm:request_generation_tokens_bucket{engine="0",le="20.0",model_name="nodus-coder"} 20.0
+vllm:request_generation_tokens_bucket{engine="0",le="50.0",model_name="nodus-coder"} 26.0
+vllm:request_generation_tokens_bucket{engine="0",le="100.0",model_name="nodus-coder"} 31.0
+vllm:request_generation_tokens_bucket{engine="0",le="200.0",model_name="nodus-coder"} 142.0
+vllm:request_generation_tokens_bucket{engine="0",le="500.0",model_name="nodus-coder"} 224.0
+vllm:request_generation_tokens_bucket{engine="0",le="1000.0",model_name="nodus-coder"} 343.0
+vllm:request_generation_tokens_bucket{engine="0",le="2000.0",model_name="nodus-coder"} 474.0
+vllm:request_generation_tokens_bucket{engine="0",le="5000.0",model_name="nodus-coder"} 540.0
+vllm:request_generation_tokens_bucket{engine="0",le="10000.0",model_name="nodus-coder"} 547.0
+vllm:request_generation_tokens_bucket{engine="0",le="20000.0",model_name="nodus-coder"} 547.0
+vllm:request_generation_tokens_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:request_generation_tokens_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:request_generation_tokens_sum{engine="0",model_name="nodus-coder"} 586904.0
+# HELP vllm:request_generation_tokens_created Number of generation tokens processed.
+# TYPE vllm:request_generation_tokens_created gauge
+vllm:request_generation_tokens_created{engine="0",model_name="nodus-coder"} 1.7964616151088138e+09
+# HELP vllm:iteration_tokens_total Histogram of number of tokens per engine_step.
+# TYPE vllm:iteration_tokens_total histogram
+vllm:iteration_tokens_total_bucket{engine="0",le="1.0",model_name="nodus-coder"} 17383.0
+vllm:iteration_tokens_total_bucket{engine="0",le="8.0",model_name="nodus-coder"} 128592.0
+vllm:iteration_tokens_total_bucket{engine="0",le="16.0",model_name="nodus-coder"} 128592.0
+vllm:iteration_tokens_total_bucket{engine="0",le="32.0",model_name="nodus-coder"} 128592.0
+vllm:iteration_tokens_total_bucket{engine="0",le="64.0",model_name="nodus-coder"} 128598.0
+vllm:iteration_tokens_total_bucket{engine="0",le="128.0",model_name="nodus-coder"} 128603.0
+vllm:iteration_tokens_total_bucket{engine="0",le="256.0",model_name="nodus-coder"} 128627.0
+vllm:iteration_tokens_total_bucket{engine="0",le="512.0",model_name="nodus-coder"} 128676.0
+vllm:iteration_tokens_total_bucket{engine="0",le="1024.0",model_name="nodus-coder"} 128775.0
+vllm:iteration_tokens_total_bucket{engine="0",le="2048.0",model_name="nodus-coder"} 128867.0
+vllm:iteration_tokens_total_bucket{engine="0",le="4096.0",model_name="nodus-coder"} 129012.0
+vllm:iteration_tokens_total_bucket{engine="0",le="8192.0",model_name="nodus-coder"} 129110.0
+vllm:iteration_tokens_total_bucket{engine="0",le="16384.0",model_name="nodus-coder"} 129136.0
+vllm:iteration_tokens_total_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 129137.0
+vllm:iteration_tokens_total_count{engine="0",model_name="nodus-coder"} 129137.0
+vllm:iteration_tokens_total_sum{engine="0",model_name="nodus-coder"} 2.104555e+06
+# HELP vllm:iteration_tokens_total_created Histogram of number of tokens per engine_step.
+# TYPE vllm:iteration_tokens_total_created gauge
+vllm:iteration_tokens_total_created{engine="0",model_name="nodus-coder"} 1.7964616151088629e+09
+# HELP vllm:request_max_num_generation_tokens Histogram of maximum number of requested generation tokens.
+# TYPE vllm:request_max_num_generation_tokens histogram
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="1.0",model_name="nodus-coder"} 0.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="2.0",model_name="nodus-coder"} 0.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="5.0",model_name="nodus-coder"} 0.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="10.0",model_name="nodus-coder"} 3.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="20.0",model_name="nodus-coder"} 20.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="50.0",model_name="nodus-coder"} 26.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="100.0",model_name="nodus-coder"} 31.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="200.0",model_name="nodus-coder"} 142.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="500.0",model_name="nodus-coder"} 224.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="1000.0",model_name="nodus-coder"} 343.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="2000.0",model_name="nodus-coder"} 474.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="5000.0",model_name="nodus-coder"} 540.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="10000.0",model_name="nodus-coder"} 547.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="20000.0",model_name="nodus-coder"} 547.0
+vllm:request_max_num_generation_tokens_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:request_max_num_generation_tokens_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:request_max_num_generation_tokens_sum{engine="0",model_name="nodus-coder"} 586904.0
+# HELP vllm:request_max_num_generation_tokens_created Histogram of maximum number of requested generation tokens.
+# TYPE vllm:request_max_num_generation_tokens_created gauge
+vllm:request_max_num_generation_tokens_created{engine="0",model_name="nodus-coder"} 1.7964616151089103e+09
+# HELP vllm:request_params_n Histogram of the n request parameter.
+# TYPE vllm:request_params_n histogram
+vllm:request_params_n_bucket{engine="0",le="1.0",model_name="nodus-coder"} 547.0
+vllm:request_params_n_bucket{engine="0",le="2.0",model_name="nodus-coder"} 547.0
+vllm:request_params_n_bucket{engine="0",le="5.0",model_name="nodus-coder"} 547.0
+vllm:request_params_n_bucket{engine="0",le="10.0",model_name="nodus-coder"} 547.0
+vllm:request_params_n_bucket{engine="0",le="20.0",model_name="nodus-coder"} 547.0
+vllm:request_params_n_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:request_params_n_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:request_params_n_sum{engine="0",model_name="nodus-coder"} 547.0
+# HELP vllm:request_params_n_created Histogram of the n request parameter.
+# TYPE vllm:request_params_n_created gauge
+vllm:request_params_n_created{engine="0",model_name="nodus-coder"} 1.7964616151089516e+09
+# HELP vllm:request_params_max_tokens Histogram of the max_tokens request parameter.
+# TYPE vllm:request_params_max_tokens histogram
+vllm:request_params_max_tokens_bucket{engine="0",le="1.0",model_name="nodus-coder"} 0.0
+vllm:request_params_max_tokens_bucket{engine="0",le="2.0",model_name="nodus-coder"} 0.0
+vllm:request_params_max_tokens_bucket{engine="0",le="5.0",model_name="nodus-coder"} 0.0
+vllm:request_params_max_tokens_bucket{engine="0",le="10.0",model_name="nodus-coder"} 0.0
+vllm:request_params_max_tokens_bucket{engine="0",le="20.0",model_name="nodus-coder"} 0.0
+vllm:request_params_max_tokens_bucket{engine="0",le="50.0",model_name="nodus-coder"} 6.0
+vllm:request_params_max_tokens_bucket{engine="0",le="100.0",model_name="nodus-coder"} 6.0
+vllm:request_params_max_tokens_bucket{engine="0",le="200.0",model_name="nodus-coder"} 9.0
+vllm:request_params_max_tokens_bucket{engine="0",le="500.0",model_name="nodus-coder"} 9.0
+vllm:request_params_max_tokens_bucket{engine="0",le="1000.0",model_name="nodus-coder"} 35.0
+vllm:request_params_max_tokens_bucket{engine="0",le="2000.0",model_name="nodus-coder"} 188.0
+vllm:request_params_max_tokens_bucket{engine="0",le="5000.0",model_name="nodus-coder"} 208.0
+vllm:request_params_max_tokens_bucket{engine="0",le="10000.0",model_name="nodus-coder"} 208.0
+vllm:request_params_max_tokens_bucket{engine="0",le="20000.0",model_name="nodus-coder"} 244.0
+vllm:request_params_max_tokens_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:request_params_max_tokens_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:request_params_max_tokens_sum{engine="0",model_name="nodus-coder"} 8.959157e+06
+# HELP vllm:request_params_max_tokens_created Histogram of the max_tokens request parameter.
+# TYPE vllm:request_params_max_tokens_created gauge
+vllm:request_params_max_tokens_created{engine="0",model_name="nodus-coder"} 1.7964616151089895e+09
+# HELP vllm:time_to_first_token_seconds Histogram of time to first token in seconds.
+# TYPE vllm:time_to_first_token_seconds histogram
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.001",model_name="nodus-coder"} 0.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.005",model_name="nodus-coder"} 0.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.01",model_name="nodus-coder"} 0.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.02",model_name="nodus-coder"} 0.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.04",model_name="nodus-coder"} 0.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.06",model_name="nodus-coder"} 0.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.08",model_name="nodus-coder"} 0.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.1",model_name="nodus-coder"} 0.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.25",model_name="nodus-coder"} 7.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.5",model_name="nodus-coder"} 66.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="0.75",model_name="nodus-coder"} 138.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="1.0",model_name="nodus-coder"} 172.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="2.5",model_name="nodus-coder"} 331.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="5.0",model_name="nodus-coder"} 474.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="7.5",model_name="nodus-coder"} 524.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="10.0",model_name="nodus-coder"} 540.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="20.0",model_name="nodus-coder"} 554.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="40.0",model_name="nodus-coder"} 554.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="80.0",model_name="nodus-coder"} 555.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="160.0",model_name="nodus-coder"} 555.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="640.0",model_name="nodus-coder"} 555.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="2560.0",model_name="nodus-coder"} 555.0
+vllm:time_to_first_token_seconds_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 555.0
+vllm:time_to_first_token_seconds_count{engine="0",model_name="nodus-coder"} 555.0
+vllm:time_to_first_token_seconds_sum{engine="0",model_name="nodus-coder"} 1549.5812332630157
+# HELP vllm:time_to_first_token_seconds_created Histogram of time to first token in seconds.
+# TYPE vllm:time_to_first_token_seconds_created gauge
+vllm:time_to_first_token_seconds_created{engine="0",model_name="nodus-coder"} 1.7964616151090293e+09
+# HELP vllm:inter_token_latency_seconds Histogram of inter-token latency in seconds.
+# TYPE vllm:inter_token_latency_seconds histogram
+vllm:inter_token_latency_seconds_bucket{engine="0",le="0.01",model_name="nodus-coder"} 13.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="0.025",model_name="nodus-coder"} 47.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="0.05",model_name="nodus-coder"} 8436.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="0.075",model_name="nodus-coder"} 586608.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="0.1",model_name="nodus-coder"} 586746.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="0.15",model_name="nodus-coder"} 587078.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="0.2",model_name="nodus-coder"} 587612.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="0.3",model_name="nodus-coder"} 588709.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="0.4",model_name="nodus-coder"} 589623.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="0.5",model_name="nodus-coder"} 590095.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="0.75",model_name="nodus-coder"} 591412.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="1.0",model_name="nodus-coder"} 593276.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="2.5",model_name="nodus-coder"} 595139.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="5.0",model_name="nodus-coder"} 595140.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="7.5",model_name="nodus-coder"} 595140.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="10.0",model_name="nodus-coder"} 595140.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="20.0",model_name="nodus-coder"} 595140.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="40.0",model_name="nodus-coder"} 595140.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="80.0",model_name="nodus-coder"} 595140.0
+vllm:inter_token_latency_seconds_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 595140.0
+vllm:inter_token_latency_seconds_count{engine="0",model_name="nodus-coder"} 595140.0
+vllm:inter_token_latency_seconds_sum{engine="0",model_name="nodus-coder"} 40285.4767487708
+# HELP vllm:inter_token_latency_seconds_created Histogram of inter-token latency in seconds.
+# TYPE vllm:inter_token_latency_seconds_created gauge
+vllm:inter_token_latency_seconds_created{engine="0",model_name="nodus-coder"} 1.7964616151090913e+09
+# HELP vllm:request_time_per_output_token_seconds Histogram of time_per_output_token_seconds per request.
+# TYPE vllm:request_time_per_output_token_seconds histogram
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="0.01",model_name="nodus-coder"} 0.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="0.025",model_name="nodus-coder"} 0.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="0.05",model_name="nodus-coder"} 17.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="0.075",model_name="nodus-coder"} 467.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="0.1",model_name="nodus-coder"} 535.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="0.15",model_name="nodus-coder"} 545.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="0.2",model_name="nodus-coder"} 545.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="0.3",model_name="nodus-coder"} 546.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="0.4",model_name="nodus-coder"} 546.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="0.5",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="0.75",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="1.0",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="2.5",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="5.0",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="7.5",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="10.0",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="20.0",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="40.0",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="80.0",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:request_time_per_output_token_seconds_sum{engine="0",model_name="nodus-coder"} 37.05378808537297
+# HELP vllm:request_time_per_output_token_seconds_created Histogram of time_per_output_token_seconds per request.
+# TYPE vllm:request_time_per_output_token_seconds_created gauge
+vllm:request_time_per_output_token_seconds_created{engine="0",model_name="nodus-coder"} 1.7964616151091383e+09
+# HELP vllm:e2e_request_latency_seconds Histogram of e2e request latency in seconds.
+# TYPE vllm:e2e_request_latency_seconds histogram
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="0.3",model_name="nodus-coder"} 0.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="0.5",model_name="nodus-coder"} 0.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="0.8",model_name="nodus-coder"} 3.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="1.0",model_name="nodus-coder"} 3.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="1.5",model_name="nodus-coder"} 3.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="2.0",model_name="nodus-coder"} 7.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="2.5",model_name="nodus-coder"} 10.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="5.0",model_name="nodus-coder"} 19.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="10.0",model_name="nodus-coder"} 60.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="15.0",model_name="nodus-coder"} 115.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="20.0",model_name="nodus-coder"} 151.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="30.0",model_name="nodus-coder"} 202.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="40.0",model_name="nodus-coder"} 251.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="50.0",model_name="nodus-coder"} 291.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="60.0",model_name="nodus-coder"} 321.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="120.0",model_name="nodus-coder"} 434.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="240.0",model_name="nodus-coder"} 516.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="480.0",model_name="nodus-coder"} 547.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="960.0",model_name="nodus-coder"} 547.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="1920.0",model_name="nodus-coder"} 547.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="7680.0",model_name="nodus-coder"} 547.0
+vllm:e2e_request_latency_seconds_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:e2e_request_latency_seconds_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:e2e_request_latency_seconds_sum{engine="0",model_name="nodus-coder"} 41232.99778652191
+# HELP vllm:e2e_request_latency_seconds_created Histogram of e2e request latency in seconds.
+# TYPE vllm:e2e_request_latency_seconds_created gauge
+vllm:e2e_request_latency_seconds_created{engine="0",model_name="nodus-coder"} 1.796461615109189e+09
+# HELP vllm:request_queue_time_seconds Histogram of time spent in WAITING phase for request.
+# TYPE vllm:request_queue_time_seconds histogram
+vllm:request_queue_time_seconds_bucket{engine="0",le="0.3",model_name="nodus-coder"} 523.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="0.5",model_name="nodus-coder"} 523.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="0.8",model_name="nodus-coder"} 523.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="1.0",model_name="nodus-coder"} 523.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="1.5",model_name="nodus-coder"} 534.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="2.0",model_name="nodus-coder"} 534.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="2.5",model_name="nodus-coder"} 538.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="5.0",model_name="nodus-coder"} 544.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="10.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="15.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="20.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="30.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="40.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="50.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="60.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="120.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="240.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="480.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="960.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="1920.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="7680.0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:request_queue_time_seconds_sum{engine="0",model_name="nodus-coder"} 67.28280035569333
+# HELP vllm:request_queue_time_seconds_created Histogram of time spent in WAITING phase for request.
+# TYPE vllm:request_queue_time_seconds_created gauge
+vllm:request_queue_time_seconds_created{engine="0",model_name="nodus-coder"} 1.7964616151092374e+09
+# HELP vllm:request_inference_time_seconds Histogram of time spent in RUNNING phase for request.
+# TYPE vllm:request_inference_time_seconds histogram
+vllm:request_inference_time_seconds_bucket{engine="0",le="0.3",model_name="nodus-coder"} 0.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="0.5",model_name="nodus-coder"} 0.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="0.8",model_name="nodus-coder"} 3.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="1.0",model_name="nodus-coder"} 3.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="1.5",model_name="nodus-coder"} 3.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="2.0",model_name="nodus-coder"} 7.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="2.5",model_name="nodus-coder"} 11.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="5.0",model_name="nodus-coder"} 19.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="10.0",model_name="nodus-coder"} 61.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="15.0",model_name="nodus-coder"} 118.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="20.0",model_name="nodus-coder"} 154.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="30.0",model_name="nodus-coder"} 203.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="40.0",model_name="nodus-coder"} 252.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="50.0",model_name="nodus-coder"} 291.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="60.0",model_name="nodus-coder"} 321.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="120.0",model_name="nodus-coder"} 435.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="240.0",model_name="nodus-coder"} 516.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="480.0",model_name="nodus-coder"} 547.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="960.0",model_name="nodus-coder"} 547.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="1920.0",model_name="nodus-coder"} 547.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="7680.0",model_name="nodus-coder"} 547.0
+vllm:request_inference_time_seconds_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:request_inference_time_seconds_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:request_inference_time_seconds_sum{engine="0",model_name="nodus-coder"} 41093.45517031755
+# HELP vllm:request_inference_time_seconds_created Histogram of time spent in RUNNING phase for request.
+# TYPE vllm:request_inference_time_seconds_created gauge
+vllm:request_inference_time_seconds_created{engine="0",model_name="nodus-coder"} 1.7964616151093383e+09
+# HELP vllm:request_prefill_time_seconds Histogram of time spent in PREFILL phase for request.
+# TYPE vllm:request_prefill_time_seconds histogram
+vllm:request_prefill_time_seconds_bucket{engine="0",le="0.3",model_name="nodus-coder"} 28.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="0.5",model_name="nodus-coder"} 77.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="0.8",model_name="nodus-coder"} 155.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="1.0",model_name="nodus-coder"} 178.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="1.5",model_name="nodus-coder"} 231.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="2.0",model_name="nodus-coder"} 293.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="2.5",model_name="nodus-coder"} 346.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="5.0",model_name="nodus-coder"} 481.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="10.0",model_name="nodus-coder"} 538.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="15.0",model_name="nodus-coder"} 545.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="20.0",model_name="nodus-coder"} 546.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="30.0",model_name="nodus-coder"} 546.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="40.0",model_name="nodus-coder"} 546.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="50.0",model_name="nodus-coder"} 547.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="60.0",model_name="nodus-coder"} 547.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="120.0",model_name="nodus-coder"} 547.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="240.0",model_name="nodus-coder"} 547.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="480.0",model_name="nodus-coder"} 547.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="960.0",model_name="nodus-coder"} 547.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="1920.0",model_name="nodus-coder"} 547.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="7680.0",model_name="nodus-coder"} 547.0
+vllm:request_prefill_time_seconds_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:request_prefill_time_seconds_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:request_prefill_time_seconds_sum{engine="0",model_name="nodus-coder"} 1394.1893718801439
+# HELP vllm:request_prefill_time_seconds_created Histogram of time spent in PREFILL phase for request.
+# TYPE vllm:request_prefill_time_seconds_created gauge
+vllm:request_prefill_time_seconds_created{engine="0",model_name="nodus-coder"} 1.7964616151093931e+09
+# HELP vllm:request_decode_time_seconds Histogram of time spent in DECODE phase for request.
+# TYPE vllm:request_decode_time_seconds histogram
+vllm:request_decode_time_seconds_bucket{engine="0",le="0.3",model_name="nodus-coder"} 3.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="0.5",model_name="nodus-coder"} 3.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="0.8",model_name="nodus-coder"} 3.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="1.0",model_name="nodus-coder"} 7.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="1.5",model_name="nodus-coder"} 19.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="2.0",model_name="nodus-coder"} 23.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="2.5",model_name="nodus-coder"} 24.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="5.0",model_name="nodus-coder"} 26.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="10.0",model_name="nodus-coder"} 93.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="15.0",model_name="nodus-coder"} 141.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="20.0",model_name="nodus-coder"} 167.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="30.0",model_name="nodus-coder"} 211.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="40.0",model_name="nodus-coder"} 263.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="50.0",model_name="nodus-coder"} 301.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="60.0",model_name="nodus-coder"} 325.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="120.0",model_name="nodus-coder"} 440.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="240.0",model_name="nodus-coder"} 516.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="480.0",model_name="nodus-coder"} 547.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="960.0",model_name="nodus-coder"} 547.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="1920.0",model_name="nodus-coder"} 547.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="7680.0",model_name="nodus-coder"} 547.0
+vllm:request_decode_time_seconds_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:request_decode_time_seconds_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:request_decode_time_seconds_sum{engine="0",model_name="nodus-coder"} 39699.26579843741
+# HELP vllm:request_decode_time_seconds_created Histogram of time spent in DECODE phase for request.
+# TYPE vllm:request_decode_time_seconds_created gauge
+vllm:request_decode_time_seconds_created{engine="0",model_name="nodus-coder"} 1.7964616151094544e+09
+# HELP vllm:request_prefill_kv_computed_tokens Histogram of new KV tokens computed during prefill (excluding cached tokens).
+# TYPE vllm:request_prefill_kv_computed_tokens histogram
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="1.0",model_name="nodus-coder"} 0.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="2.0",model_name="nodus-coder"} 0.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="5.0",model_name="nodus-coder"} 0.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="10.0",model_name="nodus-coder"} 0.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="20.0",model_name="nodus-coder"} 0.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="50.0",model_name="nodus-coder"} 6.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="100.0",model_name="nodus-coder"} 9.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="200.0",model_name="nodus-coder"} 23.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="500.0",model_name="nodus-coder"} 86.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="1000.0",model_name="nodus-coder"} 191.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="2000.0",model_name="nodus-coder"} 281.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="5000.0",model_name="nodus-coder"} 460.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="10000.0",model_name="nodus-coder"} 530.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="20000.0",model_name="nodus-coder"} 546.0
+vllm:request_prefill_kv_computed_tokens_bucket{engine="0",le="+Inf",model_name="nodus-coder"} 547.0
+vllm:request_prefill_kv_computed_tokens_count{engine="0",model_name="nodus-coder"} 547.0
+vllm:request_prefill_kv_computed_tokens_sum{engine="0",model_name="nodus-coder"} 1.490624e+06
+# HELP vllm:request_prefill_kv_computed_tokens_created Histogram of new KV tokens computed during prefill (excluding cached tokens).
+# TYPE vllm:request_prefill_kv_computed_tokens_created gauge
+vllm:request_prefill_kv_computed_tokens_created{engine="0",model_name="nodus-coder"} 1.7964616151095092e+09
+# HELP vllm:cache_config_info Information of the LLMEngine CacheConfig
+# TYPE vllm:cache_config_info gauge
+vllm:cache_config_info{_block_size_resolved="True",block_size="784",cache_dtype="auto",enable_prefix_caching="True",engine="0",gpu_memory_utilization="0.9",is_attention_free="False",kv_cache_dtype_skip_layers="[]",kv_cache_max_concurrency="4.0",kv_cache_memory_bytes="None",kv_cache_size_tokens="131072",kv_offloading_backend="native",kv_offloading_size="None",kv_sharing_fast_prefill="False",mamba_block_size="16",mamba_cache_dtype="auto",mamba_cache_mode="align",mamba_page_size_padded="None",mamba_ssm_cache_dtype="float32",num_cpu_blocks="None",num_gpu_blocks="192",num_gpu_blocks_override="None",prefix_caching_hash_algo="sha256",prefix_match_unit="None",replayssm_buffer_len="16",skip_page_size_padded="None",sliding_window="None",use_replayssm="False",user_specified_block_size="False",user_specified_mamba_block_size="False"} 1.0
+# HELP http_requests_total Total number of requests by method, status and handler.
+# TYPE http_requests_total counter
+http_requests_total{handler="/v1/models",method="GET",status="2xx"} 13.0
+http_requests_total{handler="/v1/chat/completions",method="POST",status="2xx"} 555.0
+http_requests_total{handler="/tokenize",method="POST",status="2xx"} 3.0
+# HELP http_requests_created Total number of requests by method, status and handler.
+# TYPE http_requests_created gauge
+http_requests_created{handler="/v1/models",method="GET",status="2xx"} 1.7964616166246498e+09
+http_requests_created{handler="/v1/chat/completions",method="POST",status="2xx"} 1.7964619359358916e+09
+http_requests_created{handler="/tokenize",method="POST",status="2xx"} 1.7964619373837235e+09
+# HELP http_request_size_bytes Content length of incoming requests by handler. Only value of header is respected. Otherwise ignored. No percentile calculated. 
+# TYPE http_request_size_bytes summary
+http_request_size_bytes_count{handler="/v1/models"} 13.0
+http_request_size_bytes_sum{handler="/v1/models"} 0.0
+http_request_size_bytes_count{handler="/v1/chat/completions"} 555.0
+http_request_size_bytes_sum{handler="/v1/chat/completions"} 1.3147185e+07
+http_request_size_bytes_count{handler="/tokenize"} 3.0
+http_request_size_bytes_sum{handler="/tokenize"} 37239.0
+# HELP http_request_size_bytes_created Content length of incoming requests by handler. Only value of header is respected. Otherwise ignored. No percentile calculated. 
+# TYPE http_request_size_bytes_created gauge
+http_request_size_bytes_created{handler="/v1/models"} 1.79646161662468e+09
+http_request_size_bytes_created{handler="/v1/chat/completions"} 1.7964619359359627e+09
+http_request_size_bytes_created{handler="/tokenize"} 1.7964619373837812e+09
+# HELP http_response_size_bytes Content length of outgoing responses by handler. Only value of header is respected. Otherwise ignored. No percentile calculated. 
+# TYPE http_response_size_bytes summary
+http_response_size_bytes_count{handler="/v1/models"} 13.0
+http_response_size_bytes_sum{handler="/v1/models"} 6058.0
+http_response_size_bytes_count{handler="/v1/chat/completions"} 555.0
+http_response_size_bytes_sum{handler="/v1/chat/completions"} 3.047425e+06
+http_response_size_bytes_count{handler="/tokenize"} 3.0
+http_response_size_bytes_sum{handler="/tokenize"} 67803.0
+# HELP http_response_size_bytes_created Content length of outgoing responses by handler. Only value of header is respected. Otherwise ignored. No percentile calculated. 
+# TYPE http_response_size_bytes_created gauge
+http_response_size_bytes_created{handler="/v1/models"} 1.796461616624708e+09
+http_response_size_bytes_created{handler="/v1/chat/completions"} 1.7964619359360332e+09
+http_response_size_bytes_created{handler="/tokenize"} 1.796461937383848e+09
+# HELP http_request_duration_highr_seconds Latency with many buckets but no API specific labels. Made for more accurate percentile calculations. 
+# TYPE http_request_duration_highr_seconds histogram
+http_request_duration_highr_seconds_bucket{le="0.01"} 13.0
+http_request_duration_highr_seconds_bucket{le="0.025"} 13.0
+http_request_duration_highr_seconds_bucket{le="0.05"} 16.0
+http_request_duration_highr_seconds_bucket{le="0.075"} 16.0
+http_request_duration_highr_seconds_bucket{le="0.1"} 16.0
+http_request_duration_highr_seconds_bucket{le="0.25"} 16.0
+http_request_duration_highr_seconds_bucket{le="0.5"} 16.0
+http_request_duration_highr_seconds_bucket{le="0.75"} 16.0
+http_request_duration_highr_seconds_bucket{le="1.0"} 16.0
+http_request_duration_highr_seconds_bucket{le="1.5"} 19.0
+http_request_duration_highr_seconds_bucket{le="2.0"} 20.0
+http_request_duration_highr_seconds_bucket{le="2.5"} 26.0
+http_request_duration_highr_seconds_bucket{le="3.0"} 30.0
+http_request_duration_highr_seconds_bucket{le="3.5"} 33.0
+http_request_duration_highr_seconds_bucket{le="4.0"} 33.0
+http_request_duration_highr_seconds_bucket{le="4.5"} 35.0
+http_request_duration_highr_seconds_bucket{le="5.0"} 35.0
+http_request_duration_highr_seconds_bucket{le="7.5"} 49.0
+http_request_duration_highr_seconds_bucket{le="10.0"} 76.0
+http_request_duration_highr_seconds_bucket{le="30.0"} 218.0
+http_request_duration_highr_seconds_bucket{le="60.0"} 338.0
+http_request_duration_highr_seconds_bucket{le="+Inf"} 571.0
+http_request_duration_highr_seconds_count 571.0
+http_request_duration_highr_seconds_sum 41933.35086024087
+# HELP http_request_duration_highr_seconds_created Latency with many buckets but no API specific labels. Made for more accurate percentile calculations. 
+# TYPE http_request_duration_highr_seconds_created gauge
+http_request_duration_highr_seconds_created 1.7964616152626488e+09
+# HELP http_request_duration_seconds Latency with only few buckets by handler. Made to be only used if aggregation by handler is important. 
+# TYPE http_request_duration_seconds histogram
+http_request_duration_seconds_bucket{handler="/v1/models",le="0.1",method="GET"} 13.0
+http_request_duration_seconds_bucket{handler="/v1/models",le="0.5",method="GET"} 13.0
+http_request_duration_seconds_bucket{handler="/v1/models",le="1.0",method="GET"} 13.0
+http_request_duration_seconds_bucket{handler="/v1/models",le="+Inf",method="GET"} 13.0
+http_request_duration_seconds_count{handler="/v1/models",method="GET"} 13.0
+http_request_duration_seconds_sum{handler="/v1/models",method="GET"} 0.01957338536158204
+http_request_duration_seconds_bucket{handler="/v1/chat/completions",le="0.1",method="POST"} 0.0
+http_request_duration_seconds_bucket{handler="/v1/chat/completions",le="0.5",method="POST"} 0.0
+http_request_duration_seconds_bucket{handler="/v1/chat/completions",le="1.0",method="POST"} 0.0
+http_request_duration_seconds_bucket{handler="/v1/chat/completions",le="+Inf",method="POST"} 555.0
+http_request_duration_seconds_count{handler="/v1/chat/completions",method="POST"} 555.0
+http_request_duration_seconds_sum{handler="/v1/chat/completions",method="POST"} 41933.23758204258
+http_request_duration_seconds_bucket{handler="/tokenize",le="0.1",method="POST"} 3.0
+http_request_duration_seconds_bucket{handler="/tokenize",le="0.5",method="POST"} 3.0
+http_request_duration_seconds_bucket{handler="/tokenize",le="1.0",method="POST"} 3.0
+http_request_duration_seconds_bucket{handler="/tokenize",le="+Inf",method="POST"} 3.0
+http_request_duration_seconds_count{handler="/tokenize",method="POST"} 3.0
+http_request_duration_seconds_sum{handler="/tokenize",method="POST"} 0.09370481292717159
+# HELP http_request_duration_seconds_created Latency with only few buckets by handler. Made to be only used if aggregation by handler is important. 
+# TYPE http_request_duration_seconds_created gauge
+http_request_duration_seconds_created{handler="/v1/models",method="GET"} 1.7964616166247451e+09
+http_request_duration_seconds_created{handler="/v1/chat/completions",method="POST"} 1.7964619359361267e+09
+http_request_duration_seconds_created{handler="/tokenize",method="POST"} 1.7964619373839314e+09

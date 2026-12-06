@@ -1,0 +1,162 @@
+{
+  "argv": [
+    "--design",
+    "v2",
+    "--conditions",
+    "S-v2,M-v2",
+    "--phases",
+    "1",
+    "--seeds",
+    "0",
+    "--concurrency",
+    "8"
+  ],
+  "git_commit": "7f1c38f0f4924fae45684f544f67d9225e3b44e6",
+  "created": "2026-12-05 19:38:31",
+  "case_file": "data/eval/agent_cases_v2.json",
+  "case_file_sha256": "918d6b5cb3977aba67a28faf76b6a82b1db4bcbbf30c1629793ecbd0987016eb",
+  "cases": 122,
+  "prompt_version": "agents-v2.1",
+  "prompts_hash": "307bafd14e4e480bbd97819f5ee7fd3099f67c060def75133b5762356f116de1",
+  "model": "nodus-coder",
+  "backend": "openai",
+  "max_ctx": 32768,
+  "vllm_version": "0.28.0",
+  "sampling": {
+    "programmer": {
+      "temperature": 0.2
+    },
+    "architect": {
+      "temperature": 0.2
+    },
+    "evaluator": {
+      "temperature": 0.0
+    },
+    "characterizer": {
+      "temperature": 0.0
+    },
+    "max_attempts": 3,
+    "seeds": "attempt n: s*100+n; plan: s*100+50; debate r: s*100+50+r; SN sample i: s*100+70+i"
+  },
+  "conditions": [
+    "S-v2",
+    "M-v2"
+  ],
+  "seeds": [
+    0
+  ],
+  "concurrency": 8,
+  "repeat_subset": [
+    "0caeed157510",
+    "1334b16b5c5c",
+    "1912a016a7ad",
+    "229b4bc2d175",
+    "26d180e4c673",
+    "2ce705ade1e4",
+    "4600ddad97fb",
+    "5b1168b355b4",
+    "6c39aac2bbd4",
+    "782e86aca98c",
+    "7d9659fc918b",
+    "9273a702c67b",
+    "94520374ab53",
+    "9a1343082562",
+    "be1e44ce5a35",
+    "c19766ac950e",
+    "c30d86d40f25",
+    "c8ede1d27b36",
+    "d40c8c04317f",
+    "dd3b4504d166",
+    "e490614c7e3c",
+    "e57225e904fa",
+    "e94349e6d769",
+    "eca4df2f8b95",
+    "edd5c581b175",
+    "ee38d5a4a3dd",
+    "f23c13542500",
+    "f44c2912e7bd",
+    "f48ab0dd11cd",
+    "f74b70bcbf74"
+  ],
+  "sn_n": 11,
+  "note": "vLLM batching can make outputs slightly non-deterministic; prefix-cache counters are snapshotted per case block (conditions of a case run interleaved)",
+  "design": "v2",
+  "role_models": {
+    "architect": "nodus-coder",
+    "programmer": "nodus-coder",
+    "evaluator": "nodus-judge",
+    "characterizer": "nodus-coder"
+  },
+  "role_endpoints": {
+    "architect": "http://127.0.0.1:8001/v1",
+    "programmer": "http://127.0.0.1:8001/v1",
+    "evaluator": "http://127.0.0.1:8002/v1",
+    "characterizer": "http://127.0.0.1:8001/v1"
+  },
+  "resumed": [
+    {
+      "argv": [
+        "--design",
+        "v2",
+        "--conditions",
+        "M-v2-same",
+        "--phases",
+        "1",
+        "--seeds",
+        "0",
+        "--concurrency",
+        "8"
+      ],
+      "git_commit": "7f1c38f0f4924fae45684f544f67d9225e3b44e6",
+      "at": "2026-12-05 21:44:57"
+    },
+    {
+      "argv": [
+        "--design",
+        "v2",
+        "--conditions",
+        "SN-v2",
+        "--phases",
+        "2",
+        "--seeds",
+        "0",
+        "--concurrency",
+        "8"
+      ],
+      "git_commit": "7f1c38f0f4924fae45684f544f67d9225e3b44e6",
+      "at": "2026-12-05 22:49:35"
+    },
+    {
+      "argv": [
+        "--design",
+        "v2",
+        "--conditions",
+        "M-v2-K1,M-v2-nodiag",
+        "--phases",
+        "1",
+        "--seeds",
+        "0",
+        "--concurrency",
+        "8"
+      ],
+      "git_commit": "7f1c38f0f4924fae45684f544f67d9225e3b44e6",
+      "at": "2026-12-06 01:16:02"
+    },
+    {
+      "argv": [
+        "--design",
+        "v2",
+        "--conditions",
+        "S-v2,M-v2",
+        "--phases",
+        "3",
+        "--seeds",
+        "0",
+        "--concurrency",
+        "8"
+      ],
+      "git_commit": "7f1c38f0f4924fae45684f544f67d9225e3b44e6",
+      "at": "2026-12-06 02:57:54"
+    }
+  ]
+}

@@ -42,7 +42,8 @@ class ProjectTests:
     async def prepare(self, task: Any) -> List[LLMUsage]:
         return []
 
-    def _run(self, original: str, patched: str, attempt: int) -> Optional[BehaviourRun]:
+    def _run(self, original: str, patched: str, attempt: int,
+             files: Optional[Dict[str, str]] = None) -> Optional[BehaviourRun]:
         if dr.sandbox_mode() != "none" and not self.spec.pytest_args and self.spec.command:
             try:
                 dr.TestSpec.from_command(self.spec.command)
@@ -52,14 +53,16 @@ class ProjectTests:
                                     verdict="error", output_tail="the Docker sandbox runs pytest commands only")
         try:
             return dr.run_behaviour_tests(self.root, self.rel, original, patched, self.spec, trusted=self.trusted,
-                                          request_id=self.request_id, attempt=attempt, extra_files=self.extra_files)
+                                          request_id=self.request_id, attempt=attempt, extra_files=self.extra_files,
+                                          patched_files=files or None)
         except dr.SandboxError as e:
             return BehaviourRun(kind="project_tests", sandbox="docker", command=self.spec.command or self.spec.display(),
                                 returncode_before=None, returncode_after=None, timed_out=False, duration_ms=0.0,
                                 verdict="error", output_tail=str(e)[:1500])
 
-    async def check(self, original: str, patched: str, attempt: int) -> Optional[BehaviourRun]:
-        return await asyncio.to_thread(self._run, original, patched, attempt)
+    async def check(self, original: str, patched: str, attempt: int,
+                    files: Optional[Dict[str, str]] = None) -> Optional[BehaviourRun]:
+        return await asyncio.to_thread(self._run, original, patched, attempt, files)
 
 
 class Characterization:
@@ -94,8 +97,9 @@ class Characterization:
             return [LLMUsage(**suite.usage)]
         return []
 
-    async def check(self, original: str, patched: str, attempt: int) -> Optional[BehaviourRun]:
+    async def check(self, original: str, patched: str, attempt: int,
+                    files: Optional[Dict[str, str]] = None) -> Optional[BehaviourRun]:
         if self.suite is None:
             return None
         return await asyncio.to_thread(ch.compare, self.root, self.rel, patched, self.suite, self.spec,
-                                       request_id=self.request_id, attempt=attempt)
+                                       request_id=self.request_id, attempt=attempt, files=files)

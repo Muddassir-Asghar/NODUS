@@ -1,0 +1,7 @@
+item,a_readability,a_design,b_readability,b_design,behaviour_same
+item001,2,2,3,3,4
+item002,3,3,3,3,4
+item003,4,4,4,3,2
+item004,3,3,2,2,1
+item005,2,2,3,2,1
+item006,3,2,3,2,1

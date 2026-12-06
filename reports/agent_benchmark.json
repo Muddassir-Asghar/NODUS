@@ -160,6 +160,7 @@
       }
     ]
   },
+  "design": "v1",
   "records": 576,
   "cases": 76,
   "pooled": {
@@ -2299,8 +2300,8 @@
   "decision": {
     "criterion_1_f3_beats_s3": false,
     "criterion_1_detail": "F3 0.289 vs S3 0.263, diff +0.026, Holm p = 1",
-    "criterion_2_design_not_lower": null,
-    "criterion_2_detail": "pending: the human review has not been analysed yet",
+    "criterion_2_design_not_lower": true,
+    "criterion_2_detail": "F3 +0.05 vs S3 +0.08 design improvement, Wilcoxon p = 0.6724564228400705 (n = 33)",
     "criterion_3_latency_ratio": 1.59,
     "criterion_3_ok": true,
     "verdict": "keep single as the default (agents stays available)",

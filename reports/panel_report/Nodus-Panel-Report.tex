@@ -1,0 +1,750 @@
+\documentclass[11pt,a4paper,oneside]{report}
+
+\usepackage[margin=2.4cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{setspace}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+\def\UrlBreaks{\do\/\do\-\do\_\do\.}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\graphicspath{{../figures/}}
+\setlength{\LTcapwidth}{\textwidth}
+
+\setstretch{1.12}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\headheight}{14pt}
+\setlist{itemsep=1pt,topsep=3pt}
+\renewcommand{\arraystretch}{1.18}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Nodus: Progress Report, Mid-Evaluation to Agents v2}
+\fancyhead[R]{\small FAST-NUCES, Islamabad}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\begin{document}
+
+% =====================================================================
+\begin{titlepage}
+\centering
+{\Large\bfseries National University of Computer and Emerging Sciences\\FAST-NUCES, Islamabad Campus\par}
+\vspace{0.4cm}
+{\large FAST School of Computing\par}
+\vspace{2cm}
+{\Huge\bfseries Nodus: Architecture-Aware Multi-Agent System for Repository-Level Refactoring\par}
+\vspace{1.2cm}
+{\Large Final Year Project\\Progress Report: from the Mid-Evaluation to Agents v2\par}
+\vspace{1.8cm}
+\begin{tabular}{ll}
+\textbf{Team Members:} & Muddassir Asghar (23I-2577)\\
+ & Haider Farooq (23I-2542)\\[0.4cm]
+\textbf{Supervisor:} & Ms. Mahnoor Tariq\\[0.4cm]
+\textbf{Session:} & 2023--2027
+\end{tabular}
+\vfill
+{\large Panel presentation, 9 December 2026\par}
+\end{titlepage}
+
+% =====================================================================
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+Nodus detects code smells in Python repositories with a graph neural network over Code Property Graphs (CPGs) and refactors the flagged code with a large language model, checking every patch before it can be used. This report covers all work from the mid-term evaluation to the second multi-agent benchmark (\emph{agents v2}).
+
+\textbf{Detection.} An audit after the mid-term evaluation invalidated its headline numbers: a node-level split leaked, labels were spread over whole definitions, and the graphs were AST-only. The corpus, labels and models were rebuilt. On 5,288 Python-native CPGs with anchor labels, NodusGNN reaches a node-level test AUC of 0.947 / AP 0.631 (3 seeds), and AUC 0.943 / AP 0.501 on a repository it never saw, about double the AP of the best non-graph baseline. At function/class level its margin over an MLP and a size rule is small, and on hand-labelled expert smells a size rule beats it.
+
+\textbf{Refactoring and verification.} Every patch is checked for syntax, a preserved interface, callers in other files, the smell delta and behaviour (the project's tests, or characterization tests generated from the original), with behaviour run in a Docker sandbox. The language model is Qwen3.8-27B-FP8 on a rented GPU. A multi-agent pipeline (Architect, Programmer, Evaluator) was built and measured twice.
+
+\textbf{Main results.} Iteration~2 (76 frozen cases) found that the multi-agent pipeline did not raise the rate of verified smell removals over a single agent: 28.9\% vs 26.3\%, Holm $p = 1$. A failure analysis located the losses, and a second, pre-registered benchmark (\emph{agents v2}) fixed them. It gave the shared fixes to the single agent too, put the Evaluator on a different model family, and was run on 122 fresh, frozen test cases. On this test set the agents (M-v2) reached \emph{improved} on 19.7\% of cases and the single agent (S-v2) on 18.9\%: 6 against 5 discordant cases, exact McNemar $p = 1$, so the pre-registered primary test detected no difference. The agents also did not differ significantly from the same compute spent on 11 independent single-agent samples (19.7\% vs 16.4\%, $p = 0.34$). Outcomes that were not pre-registered favour the agents: 84.4\% of their patches passed every deterministic check against 73.8\% (22 vs 9 discordant cases, $p = 0.029$), with fewer new smells (8.2\% vs 13.1\%), at 2.28 times the median compute time. Ablations trace this safety gain to proposing three plans, not to the Evaluator's diagnosis. By the decision rule fixed in advance, the single agent stays the default and the agents stay available.
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+% =====================================================================
+\chapter{Summary for the Panel}\label{ch:summary}
+
+\section{What Nodus is}
+Nodus takes a Python project, finds code smells with a graph neural network over the project's Code Property Graphs, and asks a large language model to refactor the flagged code. Nothing it produces is applied unchecked: every patch must pass deterministic checks (syntax, interface, callers in other files, smell delta) and a behaviour check that runs in an isolated Docker container. A web dashboard presents the results to non-specialists.
+
+\section{What changed since the mid-term evaluation}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Audit and rebuild of detection} (Chapter~\ref{ch:audit}). The mid-term numbers (95.33\% ROC-AUC) were not valid measures of generalisation. The splits, labels, graphs, oracle and baselines were rebuilt, and every reported number is now generated from a committed artifact.
+\item \textbf{Verified refactoring} (Chapters~\ref{ch:compress}--\ref{ch:verify}). Scoped prompts for large files, a layered verifier, and a repair loop that feeds the verifier's findings back.
+\item \textbf{Iteration~2: platform and first agent benchmark} (Chapters~\ref{ch:iter2}--\ref{ch:bench}). A 27B model on a remote GPU, a Docker sandbox, characterization tests, a graph summary, an external-caller check, the three-agent orchestrator, and a 576-run ablation benchmark with a blinded human review.
+\item \textbf{Agents v2: a fair second attempt} (Chapters~\ref{ch:v2design}--\ref{ch:v2results}). The Iteration~2 losses were addressed; the test set was drawn fresh and frozen; the analysis was fixed in advance; the human raters were calibrated; and the benchmark was run on two GPUs (852 runs, none failed).
+\end{enumerate}
+
+\section{Results in one table}
+\begin{table}[H]
+\centering
+\caption{Main results since the mid-term evaluation (all on held-out or frozen data)}\label{tab:summary}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.3cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{3.6cm}}
+\toprule
+\textbf{Question} & \textbf{Result} & \textbf{Reading}\\
+\midrule
+Does the graph help find smells? & Node AP 0.501 (NodusGNN) vs 0.259 (MLP without graph) on an unseen repository & yes, at statement level\\
+Does it help at function/class level? & Entity AUC 0.947 vs 0.935 (MLP) and 0.915 (size rule); a size rule wins on expert labels & little or no\\
+Is every patch checked? & syntax, interface, callers in other files, smell delta, behaviour in Docker; the \texttt{requests} suite catches 18 of 18 broken targets & yes\\
+Iteration~2: do agents help? & full pipeline 28.9\% vs single agent 26.3\% improved (76 cases), Holm $p = 1$; only the repair loop helped (+7.9, $p = 0.03$ before correction) & not detected\\
+Agents v2 (primary): do the fixed agents help? & M-v2 19.7\% vs S-v2 18.9\% improved (122 cases), 6 / 5 discordant, $p = 1$ & not detected\\
+Agents v2: agents vs equal compute & M-v2 19.7\% vs SN-v2 16.4\%, 7 / 3, $p = 0.34$ & not detected; point estimate favours agents\\
+Agents v2: Evaluator on another model family & M-v2 19.7\% vs M-v2-same 21.3\%, 2 / 4, $p = 0.69$ & not detected\\
+Agents v2: three plans vs one; diagnosis vs none & improved: M-v2 vs K1 5 / 6, $p = 1$; vs nodiag 4 / 1, $p = 0.38$. Verified: K1 73.0\% vs M-v2 84.4\% (exploratory) & not detected; plans carry the safety gain\\
+Agents v2, exploratory & verified 84.4\% vs 73.8\% (22 / 9, $p = 0.029$); new smells 8.2\% vs 13.1\% & agents produce safer patches, not more smell removals\\
+Agents v2: default for \path{/refactor-smell} & criterion 1 fails; 2 and 4 hold; 3 (human review) pending & single agent stays default\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{What the project contributes}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Auto-Oracle labelling.} Node-level supervision for CPGs from the output of five static-analysis tools, without manual annotation (92,598 findings in 34 smell types over 5,288 graphs).
+\item \textbf{Graph-based localisation of smells.} The graph clearly helps to find \emph{which statements} are smelly: node-level AP 0.501 vs 0.259 for the same features without the graph, on an unseen repository.
+\item \textbf{A verification gate for LLM refactoring.} Interface, callers in other files, smell delta and behaviour in a sandbox, with characterization tests where a project has none, and a measured oracle strength (the whole \texttt{requests} suite catches 18 of 18 deliberately broken targets; the five test files used before missed 9).
+\item \textbf{A careful test of whether multi-agent LLM refactoring helps.} Two benchmarks with frozen cases, paired tests fixed in advance, an equal-compute control and blinded human ratings. Both found that the agents do not remove more smells than a single agent with a repair loop; v2 adds that they produce more patches that pass every check (exploratory). The negative primary result was obtained with the analysis fixed before the data, so it is reported as it is: on this task the extra roles bought safety, not effectiveness.
+\end{enumerate}
+
+\section{Limitations stated up front}
+\begin{itemize}[leftmargin=*]
+\item The detector's labels come from tools, so it partly learns to imitate them; at function/class level a size rule comes close, and on hand-labelled expert smells it beats the GNN.
+\item The cross-file (repository) task set of agents v2 is empty: none of the 6 candidates passed the behaviour-oracle check (Section~\ref{sec:v2build}). The claim ``repository-level'' is therefore not tested by the agent benchmark; callers in other files are checked, not rewritten.
+\item The v2 test set has 122 cases instead of the planned 200, so only differences of roughly 8--10 points are detectable.
+\item The absolute success rate is low: about one case in five ends with a verified smell removal.
+\item One programmer model (Qwen3.8-27B), Python only, three repositories in the v2 test set.
+\end{itemize}
+
+% =====================================================================
+\chapter{Background and Related Work}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Repository-level code tools.} RepoCoder \cite{zhang2023} and AutoCodeRover \cite{zhang2024} retrieve context by text; SWE-Refactor \cite{xu2026} shows that repository-level refactoring remains hard for current models.
+\item \textbf{Graphs for code.} Code Property Graphs combine AST, control flow and data dependence \cite{yamaguchi2014}; graph-integrated language models improve repository reasoning \cite{li2025}. NodusGNN uses GATv2 attention \cite{brody2022}.
+\item \textbf{Design smells.} The design-smell rules used for verification follow the detection strategies of Lanza and Marinescu \cite{lanza2006}.
+\item \textbf{Behaviour checks without tests.} Characterization tests record what existing code does, so that a change can be checked against it \cite{feathers2004}.
+\item \textbf{Serving and cost.} vLLM's paged attention and prefix caching make long shared prompts cheap \cite{kwon2023}; trajectory reduction limits the context passed between agents \cite{chen2026}.
+\item \textbf{Statistics.} Paired outcomes are compared with the exact McNemar test \cite{mcnemar1947}, multiple comparisons corrected with Holm's method \cite{holm1979}, and equivalence tested with two one-sided tests \cite{schuirmann1987}. Rater agreement is Cohen's weighted kappa \cite{cohen1968}.
+\end{itemize}
+
+% =====================================================================
+\chapter{System Overview}\label{ch:overview}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{nodus_architecture_v2.png}
+\caption[System architecture]{System architecture (Iteration~2; agents v2 adds a second model server for the Evaluator). Generated by \path{src/evaluation/plot_fyp1_figures.py}.}\label{fig:arch}
+\end{figure}
+
+\textbf{Analysis (laptop, RTX 5060 8~GB).} A project is uploaded as a file, a zip or a public GitHub repository into a sandboxed workspace. Each file is parsed into a Python-native CPG; NodusGNN scores every node and every function/class; flagged entities are scoped and summarised.
+
+\textbf{Refactoring.} ``Fix with AI'' sends the flagged entity to \path{/refactor-smell}. The orchestrator asks the language model for a replacement, splices it into the module, runs the checks of Chapter~\ref{ch:verify} and, if they fail, repairs. The response carries a status: \emph{improved} (verified and a target smell removed), \emph{verified}, \emph{safe} (behaviour, interface and callers kept), \emph{unverified}, \emph{rejected} or \emph{no change}. Nothing is written to the project unless the user applies it, and the compare view asks for confirmation below \emph{verified}.
+
+\textbf{Dashboard.} A plain-language health score, problem categories (hard to follow, design, repeated, unused), a code view with highlighted problems, four switchable graphs, a side-by-side compare view with the analytics of both versions, and a printable report. It was verified with 11 API tests and a 23-step headless-browser walkthrough with no JavaScript errors.
+
+\textbf{LLM.} The model runs on a rented RunPod GPU with vLLM, reached through an SSH tunnel bound to the laptop's loopback interface; the same client also talks to a local Ollama model for development. In agents v2 the Evaluator role runs on a second model, on a second GPU. Uploaded code is only ever executed inside the Docker sandbox.
+
+% =====================================================================
+\chapter{Smell Detection}\label{ch:detect}
+
+\section{Corpus and labels}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Repositories:} SciPy, Django, NumPy, Requests, BeautifulSoup4, IPython, the PySmell subjects and the SmellyCodeDataset, pinned by commit in \path{data/raw/repos.lock.json}.
+\item \textbf{Auto-Oracle:} Smellcheck, Pylint, AST rules, Radon and Flake8, run in chunks without file caps: 92,598 findings in 34 smell types (Smellcheck 79,339, Pylint 6,268, AST 4,432, Radon 1,608, Flake8 951).
+\item \textbf{Graphs:} 5,288 Python-native CPGs with nine relations (AST, CFG, CDG, REACHING\_DEF, ARGUMENT, CALL, REF, RECEIVER, CONDITION). Tests, migrations and 152 Python-2 files are excluded.
+\item \textbf{Anchor labels:} a function or class smell marks only its METHOD/TYPE\_DECL node; a statement smell marks the affected statements. Positive rate: 6.7\% train, 7.1\% validation, 4.7\% test, 32.5\% expert.
+\item \textbf{Splits:} by file (\emph{graph split}) and by repository (\emph{repo holdout}: SciPy as test, IPython as validation). The 14 hand-labelled SmellyCodeDataset files are a separate \emph{expert} set. Model selection and thresholds use validation only.
+\end{itemize}
+
+\section{Model}
+NodusGNN is three GATv2 layers \cite{brody2022} plus a smell-type head over 154-dimensional node features (node type, structural metrics and a 128-dimensional LSA text embedding), with 197,475 parameters. It trains in bf16 at about 23~s per epoch with 1.28~GiB peak VRAM, over 3 seeds.
+
+\section{Results}
+\begin{table}[H]
+\centering
+\caption{Held-out test results (AUC / AP); NodusGNN is the mean of 3 seeds}\label{tab:gnn}
+\begin{tabularx}{\textwidth}{l Y Y Y Y}
+\toprule
+\textbf{Model} & \textbf{Node, graph split} & \textbf{Node, repo holdout} & \textbf{Entity, graph split} & \textbf{Entity, repo holdout}\\
+\midrule
+Class prior & 0.500 / 0.047 & 0.500 / 0.036 & 0.500 / 0.326 & 0.500 / 0.333\\
+Size rule & 0.553 / 0.139 & 0.560 / 0.148 & 0.834 / 0.818 & 0.915 / 0.909\\
+MLP (no graph) & 0.797 / 0.287 & 0.794 / 0.259 & 0.915 / 0.877 & 0.935 / 0.917\\
+\textbf{NodusGNN} & \textbf{0.947 / 0.631} & \textbf{0.943 / 0.501} & \textbf{0.952 / 0.924} & \textbf{0.947 / 0.918}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{corrected_results.png}
+\caption[Held-out test AP of NodusGNN and baselines]{Held-out test AP (NodusGNN: mean of 3 seeds, error bar = std). Generated by \path{src/evaluation/plot_corrected_results.py}.}\label{fig:gnn}
+\end{figure}
+
+\begin{itemize}[leftmargin=*]
+\item \textbf{Localisation is where the graph helps.} At node level the GNN roughly doubles the AP of the best non-graph model, also on the unseen repository (0.501 vs 0.259).
+\item \textbf{At function/class level the margin is small.} On the unseen repository the MLP (0.917) and the size rule (0.909) are within 0.01 of the GNN (0.918), because the dominant oracle smells (Long Method, Large Class, Complex Method) are largely size-driven.
+\item \textbf{Expert labels do not transfer.} On the expert files the GNN reaches entity AUC 0.604 $\pm$ 0.020. On the learnable expert types (142 entities, 72 positive) it reaches AUC 0.81 / AP 0.79, while the size rule reaches 0.92 / 0.89, and at the validation threshold the GNN recalls only 22--26\% of these entities. 59\% of the 131 expert rows are design smells with fewer than 200 positive training examples.
+\end{itemize}
+
+\section{Additional experiments}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Joern backend.} The batched extractor processes the whole corpus (5,440 files, 1.6 million lines) in 20 minutes with no failures. On Joern graphs NodusGNN reaches node test AUC 0.936 / AP 0.559 and entity 0.940 / 0.907, against 0.947 / 0.631 and 0.952 / 0.924 on the Python-native graphs; an MLP on Joern graphs reaches node AP 0.195. The graph advantage does not depend on the graph builder; the Python backend stays the default.
+\item \textbf{Design-smell rules as labels.} Eight literature rules \cite{lanza2006} (Feature Envy, Data Clumps, Middle Man, Inappropriate Intimacy, Refused Bequest, Speculative Generality, Shotgun Surgery, Parallel Inheritance) give 7,288 findings. Trained as extra labels, they lower the expert entity AUC from 0.60 to 0.56, so they are used only for verification.
+\end{itemize}
+
+% =====================================================================
+\chapter{Context Compression and Scoped Refactoring}\label{ch:compress}
+The compact context renders one line per CPG node with edges grouped by relation, flagged nodes first, capped at half the size of the code being rewritten. For modules of 120 lines or more, refactoring is \emph{entity-scoped}: the prompt holds only the flagged function or class, an outline of the rest of the module and the context, and the answer is spliced back and compile-checked.
+
+\begin{table}[H]
+\centering
+\caption{Prompt size relative to a raw-source prompt (Qwen tokenizer, 40 test-split files)}\label{tab:tokens}
+\begin{tabularx}{\textwidth}{l Y Y Y}
+\toprule
+\textbf{Lines} & \textbf{Whole-file prompt / raw} & \textbf{Scoped prompt / raw} & \textbf{Scoped output / whole-module output}\\
+\midrule
+$<$120 & 1.56 & 1.56 (no scoping) & 1.00\\
+120--300 & 1.76 & 1.50 & 0.82\\
+300--800 & 1.74 & 0.97 & 0.39\\
+$\geq$800 & 1.37 & 0.45 & 0.31\\
+All 40 files & 1.36 & 0.99 & 0.66\\
+\bottomrule
+\end{tabularx}
+\end{table}
+The compact context is 90--95\% smaller than the full CPG in the same format. Against raw source, Nodus adds tokens on small files, breaks even overall and saves input and output tokens on large files. (The mid-term figure of about 66\% token reduction compared against the full CPG, not against raw source; this table is the measured comparison.) On \path{requests/sessions.py} (921 lines) and \path{requests/utils.py} (1,156 lines) whole-file refactoring exceeded the local model's 16k context, while scoped refactoring produced compiling patches.
+
+% =====================================================================
+\chapter{Patch Verification}\label{ch:verify}
+
+\section{Checks}
+Every answer is checked, cheapest first:
+\begin{enumerate}[leftmargin=*]
+\item syntax, and ``no change'' (an AST-identical answer is not a fix);
+\item interface: no public name removed and no incompatible signature;
+\item callers in other files of the project still resolve and match the new signature (Iteration~2);
+\item smell delta: resolved, remaining and introduced smells per entity, using the oracle rules and the design rules;
+\item behaviour: the project's tests, or characterization tests generated from the original (Iteration~2), run in the Docker sandbox.
+\end{enumerate}
+A failed check triggers a repair prompt that carries only the last attempt's code and problems. With \texttt{require\_verified}, anything below \emph{verified} is refused.
+
+\section{Iteration 1 refactoring benchmark}
+On 18 GNN-flagged definitions of \texttt{requests} with Qwen2.5-Coder-7B (4-bit), 17 patches were produced (1 exceeded the context), 11 were verified (9 on the first attempt, 2 after repair), and 4 failing patches (3 test regressions, 1 removed public methods) were caught that would previously have been written silently. Only 4 of 9 targets had their smells fully removed. Median time: 48~s.
+
+\textbf{Re-baseline on Qwen3.8-27B-FP8 (Iteration~2, step~2):} 18 targets, 17 accepted, 8 verified (all on the first attempt), 4 of 9 fully resolved, 1 test regression, median 75~s. The larger model was not better in this pipeline.
+
+\section{How strong was the test oracle?}
+Iteration~2 measured this directly (\path{reports/oracle_strength.md}). For each of the 18 targets, a neutral rewrite and a variant in which every function raises were run under the Iteration~1 oracle (5 test files) and under \texttt{requests}' whole offline suite. The 5 files \textbf{missed 9 of the 18 breaking variants}: half of the targets were never executed. The whole suite catches 18 of 18, with 18 of 18 neutral passes, and is the oracle of the Iteration~2 benchmark. The Iteration~1 verification numbers above therefore overstate how well behaviour was checked.
+
+% =====================================================================
+\chapter{Iteration 2: Platform}\label{ch:iter2}
+
+\section{Remote LLM}
+vLLM 0.28.0 \cite{kwon2023} serves Qwen3.8-27B-FP8 on a RunPod A40 with 32k context and prefix caching. Platform checks (step~0): 38~GB of the 50~GB container disk used; weights 28.0~GiB; KV cache 9.2~GiB = 131,072 tokens (4 concurrent 32k requests); 38.8 of 46.1~GiB of VRAM in use. The model was accepted at a go/no-go gate (disk, 32k context with prefix caching, valid JSON-schema output, thinking disabled). The client records usage and cached tokens, strips stray reasoning text, validates JSON answers with one retry and refuses truncated output.
+
+\section{Docker sandbox}
+Untrusted code runs in a container with no network, a read-only workspace, a tmpfs \texttt{/tmp}, 2 CPUs, 2~GB of memory and 256 processes. Dependency images are built per repository with pinned tool versions. Against the Iteration~1 subprocess runner on the 18 \texttt{requests} targets (neutral and breaking variants), \textbf{36 of 36 verdicts agree}, at 3.0~s vs 10.6~s per pair.
+
+\section{Characterization tests}
+For code without a usable test suite, the LLM writes calls to the target, which are run on the original in the sandbox and frozen with canonical snapshots (floats, sets, dictionary order and nested objects normalised; memory addresses rejected). Cases whose result depends on hash order are dropped. A suite is used only with $\geq$3 stable cases and $\geq$50\% line coverage of the target; otherwise behaviour is \emph{not checked}, never replaced by a smoke test.
+
+\section{Graph summary, external callers and orchestrator}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Graph summary (HCGS):} three levels, namely repository (importers and external call sites, nearest first), file and entity.
+\item \textbf{External-caller check:} catches a removed name imported elsewhere, a renamed keyword used by another file's caller, and a private helper used from another file; unresolvable receivers are counted, not flagged.
+\item \textbf{Orchestrator:} analyse $\rightarrow$ [Architect plan $\rightarrow$ Evaluator critique / Architect revision, up to 2 rounds] $\rightarrow$ Programmer write $\rightarrow$ evaluate $\rightarrow$ [Evaluator patch review] $\rightarrow$ repair. All prompts of a case share a byte-identical prefix, so the prefix cache can reuse it.
+\item \textbf{API:} \path{/refactor-smell} keeps \texttt{pipeline=single} as its default and accepts \texttt{pipeline=agents}; \path{/health/ready} returns 503 unless both the LLM and the sandbox are available.
+\end{itemize}
+
+% =====================================================================
+\chapter{Iteration 2: Ablation Benchmark}\label{ch:bench}
+
+\section{Design}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Cases (frozen, SHA-256):} 76 pure-Python targets. Set R: 12 \texttt{requests} targets with its whole offline suite. Set C: 60 Django/BeautifulSoup4 targets with characterization tests. Set E: 4 expert classes with characterization tests.
+\item \textbf{Conditions} (max 3 attempts each; the $\times$1 variant is attempt~1):
+\begin{itemize}
+\item B3: no graph summary;
+\item S3: graph summary, single agent;
+\item A3: + Architect plan;
+\item D3: + debate;
+\item F3: + patch review (the full pipeline);
+\item SN: 7 independent single-agent samples, matched to F3's token budget.
+\end{itemize}
+\item \textbf{Primary outcome:} \emph{improved} = verified (safe, no new smells, review approved where there is one) and at least one target smell resolved.
+\item \textbf{Statistics (fixed before the run):} exact McNemar per comparison, Holm over 7, bootstrap CIs, TOST at $\pm$5 points with the Bonett--Price adjustment, and the minimal detectable difference.
+\end{itemize}
+
+\section{Results}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{agent_ablation.png}
+\caption[Iteration 2: improved and verified rate per condition]{Iteration~2: improved and verified rate per condition, all 76 cases. Generated by \path{src/evaluation/plot_fyp1_figures.py} from \path{reports/agent_benchmark.json}.}\label{fig:ablation}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Iteration 2: paired comparisons on the improved outcome (seed 0; exact McNemar, Holm over 7)}\label{tab:comparisons}
+\small
+\begin{tabularx}{\textwidth}{l l l Y l l}
+\toprule
+\textbf{\#} & \textbf{Question} & \textbf{Comparison} & \textbf{Improved (a / b)} & \textbf{Diff [95\% CI]} & \textbf{$p$ (Holm)}\\
+\midrule
+1 & graph summary & S3 vs B3 & 26.3\% / 30.3\% & $-3.9$ [$-11.8$, $+3.9$] & 0.549 (1)\\
+2 & plan & A3 vs S3 & 31.6\% / 26.3\% & $+5.3$ [$-3.9$, $+14.5$] & 0.388 (1)\\
+3 & debate & D3 vs A3 & 27.6\% / 31.6\% & $-3.9$ [$-9.2$, $+0.0$] & 0.25 (1)\\
+4 & patch review & F3 vs D3 & 28.9\% / 27.6\% & $+1.3$ [$-3.9$, $+6.6$] & 1 (1)\\
+5 & repair loop & S3 vs S1 & 26.3\% / 18.4\% & $+7.9$ [$+2.6$, $+14.5$] & 0.0312 (0.219)\\
+6 & full pipeline & F3 vs S3 & 28.9\% / 26.3\% & $+2.6$ [$-6.6$, $+11.8$] & 0.774 (1)\\
+7 & equal compute & F3 vs SN & 28.9\% / 27.6\% & $+1.3$ [$-7.9$, $+10.5$] & 1 (1)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+\item \textbf{No comparison is significant after Holm.} With 76 paired cases, differences of about 12--15 points are detectable at 80\% power; smaller effects cannot be ruled out, and no ``equivalent'' claim passes TOST.
+\item \textbf{The repair loop is the only signal} (+7.9 points, $p = 0.03$ before correction).
+\item \textbf{The patch review rejects 17.6\% of patches that passed every deterministic check}, so F3 is verified less often than D3 (55.3\% vs 64.5\%).
+\item \textbf{Cost:} median tokens per case are 7.1k for B3, 8.7k for S3 and 29.9k for F3 (3.4$\times$ S3). The prefix-cache hit rate is 55--71\% (35\% for SN). The median LLM + sandbox time of F3 is 1.59$\times$ S3's.
+\item \textbf{Run-to-run variation} (seeds 0--2, 30 cases): the improved outcome flips on 5 of 30 cases for both S3 and F3.
+\end{itemize}
+
+\section{Human review}\label{sec:review1}
+Both team members rated 99 blinded items (B3, S3 and F3 patches on the 33 cases that reached \emph{improved} under some condition) independently, on 1--5 scales (\path{reports/review/review_results.md}).
+
+\begin{table}[H]
+\centering
+\caption{Iteration 2 human review (means of both raters; design improvement = patched minus original)}\label{tab:review1}
+\begin{tabularx}{\textwidth}{l Y Y Y Y}
+\toprule
+\textbf{Condition} & \textbf{Readability} & \textbf{Design} & \textbf{Design improvement} & \textbf{Behaviour obviously the same}\\
+\midrule
+B3 & 3.32 & 3.18 & $-0.02$ & 3.92\\
+S3 & 3.42 & 3.23 & $+0.08$ & 3.68\\
+F3 & 3.44 & 3.24 & $+0.05$ & 3.68\\
+\bottomrule
+\end{tabularx}
+\end{table}
+\begin{itemize}[leftmargin=*]
+\item F3 vs S3 design improvement: Wilcoxon $p = 0.67$ ($n = 33$), so criterion~2 of the decision rule (F3's rating not lower than S3's) holds.
+\item \textbf{Agreement between the raters was close to chance} (quadratic-weighted kappa: design 0.11 / 0.13, readability 0.26 / 0.35, behaviour $-0.02$). The scales were defined only by their ends, and the raters used them differently. This review is therefore weak evidence, and it led to the calibration of the v2 review (Section~\ref{sec:calibration}).
+\end{itemize}
+
+\section{Decision}
+The rule fixed in the specification makes the agents the default only if F3 beats S3 after Holm correction, F3's human design rating is not lower and its latency is at most 2.5$\times$. Criterion~1 fails, so \textbf{\texttt{single} stays the default}, and \texttt{agents} stays available.
+
+\section{Why the agents did not help}
+A failure analysis of the records (\path{reports/agent_failures.md}) locates the losses:
+\begin{table}[H]
+\centering
+\caption{Iteration 2: where the improved outcome was lost (seed 0, 76 cases)}\label{tab:failures}
+\begin{tabularx}{\textwidth}{Y l l}
+\toprule
+\textbf{Finding} & \textbf{S3} & \textbf{F3}\\
+\midrule
+Verified, but no target smell resolved & 29 & 20\\
+\quad of which the loop stopped after attempt 1 & 14 & 14\\
+New smells in the chosen attempt & 14 & 19\\
+Behaviour regression & 7 & 3\\
+Public names removed & 0 & 6\\
+Long Parameter List improved / cases & 2 / 22 & 1 / 22\\
+Data Clumps improved / cases & 3 / 25 & 3 / 25\\
+Long Method improved / cases & 15 / 30 & 17 / 30\\
+\bottomrule
+\end{tabularx}
+\end{table}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{The loop stops at the first \emph{verified} attempt}, even when no target smell was removed, so it never asks for the smell to be removed. This is the largest loss in every condition.
+\item \textbf{Every prompt requires every public name and signature to be kept.} The usual fix for Long Parameter List and Data Clumps (change the signature and its callers) is therefore forbidden, and those smells are almost never fixed. This is cross-file work, the kind the agents are designed for, and the benchmark had no task of that kind.
+\item \textbf{All roles used the same model}, so the Evaluator shares the Programmer's blind spots; the critique approved the plan in round~1 in about 60\% of debates.
+\item \textbf{The deterministic checks already do most of the reviewer's work}, and the review's rejections cost more good patches than they saved.
+\item \textbf{The most common new smell is created in an extracted helper} (a Long Parameter List, Data Clumps or Feature Envy), and the repair message names the smell without saying why it fired.
+\end{enumerate}
+
+% =====================================================================
+\chapter{Agents v2: Design}\label{ch:v2design}
+
+\section{Goal and rules}
+Agents v2 changes the pipeline where the Iteration~2 records show it lost, adds the cross-file task type that a multi-agent system exists for, and measures again. The plan (\path{instructions/instructions_agents_v2.md}) was written and committed before any v2 result existed. Its rules:
+\begin{enumerate}[leftmargin=*]
+\item \textbf{No tuning on the test set.} The 76 Iteration~2 cases became the \emph{development set}; the \emph{test set} is drawn fresh, frozen and hashed before the first v2 run on it, and run once.
+\item \textbf{Every change that is not specific to the agents is given to the single-agent baseline too}, so that the comparison measures the agents, not a stronger loop.
+\item \textbf{The equal-compute control stays}: the agents must beat the single agent given the same tokens as independent samples, or the gain is only more compute.
+\item \textbf{One primary comparison, fixed in advance}, reported whichever way it goes.
+\item Every change to the plan after it was written is logged, dated, in its deviations section (Section~\ref{sec:deviations}).
+\end{enumerate}
+
+\section{Changes given to both pipelines}
+\begin{itemize}[leftmargin=*]
+\item \textbf{S1, stop at \emph{improved}, not at \emph{verified}.} The attempt loop continues when an attempt is verified but resolves no target smell, and asks for the smell to be removed. A later, worse attempt can never replace a verified one.
+\item \textbf{S2, actionable new-smell feedback.} When the smell delta reports a new smell, the repair message carries the rule that fired: for Long Parameter List the helper, its parameter count and the threshold; for Data Clumps the repeated parameter group and where else it appears; for Feature Envy the foreign object whose members dominate.
+\end{itemize}
+
+\section{Changes specific to the agents}
+\begin{itemize}[leftmargin=*]
+\item \textbf{M1, a different model family for the Evaluator:} Mistral-Small-3.1-24B (4-bit) instead of Qwen. Measured by M-v2 vs M-v2-same.
+\item \textbf{M2, the patch review sends back; it does not veto.} \emph{Verified} is decided by the deterministic checks only, in every condition.
+\item \textbf{M3, three diverse plans instead of a debate.} The Architect proposes $K = 3$ plans with different strategies; a deterministic pre-check rejects a plan whose declared helpers would themselves trip a smell rule; the Programmer writes each surviving plan and the verifier ranks the results. Measured by M-v2 vs M-v2-K1 and vs the equal-compute control.
+\item \textbf{M4, an Evaluator diagnosis of each failed attempt:} the cause and the concrete change that avoids it, added to the repair prompt. Measured by M-v2 vs M-v2-nodiag.
+\item \textbf{R1, repository mode.} Signature changes allowed when every caller in the repository is updated in the same patch, checked on the patched repository, with behaviour checked by tests or by characterization tests of the callers, and each case's oracle validated before use. Public API names may never change, because they would break users outside the repository.
+\end{itemize}
+
+\section{Conditions, outcomes and analysis}
+\begin{table}[H]
+\centering
+\caption{Agents v2 conditions (at most 3 attempts; seed 0; seeds 1--2 on a 30-case subset)}\label{tab:v2conditions}
+\begin{tabularx}{\textwidth}{l Y}
+\toprule
+\textbf{Condition} & \textbf{What}\\
+\midrule
+S-v2 & single agent with S1 + S2 and the graph context (baseline)\\
+SN-v2 & S-v2 sampled independently $N$ times; $N$ from M-v2's median tokens (equal-compute control)\\
+M-v2 & three diverse plans, pre-check, Programmer, Evaluator diagnosis and non-veto review; Evaluator on Mistral\\
+M-v2-same & M-v2 with the Evaluator on Qwen\\
+M-v2-K1 & M-v2 with one plan\\
+M-v2-nodiag & M-v2 without the diagnosis\\
+\bottomrule
+\end{tabularx}
+\end{table}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Primary outcome:} \emph{improved} (verified by the deterministic checks, and at least one target smell resolved).
+\item \textbf{Primary test:} M-v2 vs S-v2, exact McNemar, two-sided $\alpha = 0.05$, with a bootstrap CI. Secondary comparisons (vs SN-v2, M-v2-same, M-v2-K1, M-v2-nodiag, and per task set) are Holm-corrected together.
+\item \textbf{Decision for \path{/refactor-smell}:} the agents become the default only if the primary test is significant, M-v2 beats SN-v2 (point estimate), M-v2's human design rating is not lower than S-v2's, and its median compute time is at most 2.5$\times$ S-v2's.
+\end{itemize}
+
+% =====================================================================
+\chapter{Agents v2: Execution}\label{ch:v2exec}
+
+\section{Building the test set}\label{sec:v2build}
+\path{src/evaluation/build_agent_cases_v2.py} drew the test set from the locked repositories, excluding every development target, with a fixed selection seed.
+\begin{itemize}[leftmargin=*]
+\item \textbf{Repository set: 0 cases.} The static rule found only 6 private targets with a Long Parameter List, Data Clumps or class-hierarchy smell and callers in other files (704 smelly entities, 594 of them public API). None passed the oracle step: for 2 the Characterizer proposed no cases, 3 had too few stable cases or too little coverage, and 1 got a schema-invalid answer. Widening to the other locked repositories was checked first and would have added at most 7 runnable candidates, so it was not done.
+\item \textbf{Entity set: 122 cases kept of 1,890 drawn} (1,473 had no target smell under the smell-delta rules; 284 had too few stable characterization cases or too little coverage; 11 other drops). By size: 63 under 60 lines, 59 of 60--200 lines.
+\item \textbf{Decision, recorded before any test run:} the test set is the 122 cases as built (SHA-256 \texttt{918d6b5c\ldots16eb}). With Iteration~2's discordance rate this detects about 10 points at 80\% power, against 7.9 at the planned 200 cases. The development cases were not added, because they were used for tuning.
+\end{itemize}
+
+\section{Two GPUs}
+The Programmer (Qwen3.8-27B-FP8) runs exactly as in Iteration~2 on an A40 48~GB. The Evaluator (Mistral-Small-3.1-24B, 4-bit) runs on a second pod: an RTX A5000 for the development runs and an A40 for the test run, as no A5000 was available then. The orchestrator on the laptop calls each role's server through its own SSH tunnel. Three server settings were needed and are recorded: a pinned \texttt{transformers} version on the Mistral server (a renamed class broke the newest release), compact JSON (both models could otherwise answer a JSON schema with whitespace until the token cap), and no Qwen-specific template arguments for Mistral.
+
+\section{Development runs and what they caught}
+All tuning used the development set only.
+\begin{itemize}[leftmargin=*]
+\item \textbf{Truncated diagnoses:} 54 of 127 diagnoses were cut off at 800 tokens and lost; the limit became 2,000.
+\item \textbf{Looping diagnoses:} 3 of 36 Mistral diagnoses were repetition loops, and a retry at temperature 0 repeated the same loop. The prompt now asks for at most three sentences per field (prompts \texttt{agents-v2.1}), and a schema retry of a temperature-0 call samples at 0.2.
+\item \textbf{A sandbox bug:} run directories were named from a request id cut to 24 characters, so the agent conditions of one case shared a directory, and concurrent runs deleted each other's files (23 of 192 runs crashed). Fixed with a readable prefix plus a hash of the whole id, with a test; the whole run was discarded and repeated.
+\item \textbf{Clean two-GPU development run (76 cases):} S-v2 25 improved, M-v2 29, M-v2-same 30. These are development results used for tuning; they test nothing.
+\end{itemize}
+
+\section{Calibrating the human raters}\label{sec:calibration}
+The Iteration~2 review showed near-chance agreement (Section~\ref{sec:review1}). For v2 the sheet carries a written anchor for every score of every scale, and the raters did two calibration rounds on development patches that neither had seen, rating alone and then comparing without unblinding.
+\begin{table}[H]
+\centering
+\caption{Rater agreement (quadratic-weighted kappa) before and after calibration}\label{tab:calibration}
+\begin{tabularx}{\textwidth}{l Y Y Y}
+\toprule
+\textbf{Field} & \textbf{Iteration 2 review (99 items)} & \textbf{Round 1 (8 items)} & \textbf{Round 2 (6 items)}\\
+\midrule
+Design (A / B) & 0.11 / 0.13 & 0.76 / 0.81 & $-0.15$ / 0.20\\
+Readability (A / B) & 0.26 / 0.35 & 0.74 / 0.50 & 0.54 / 0.00\\
+Behaviour obviously the same & $-0.02$ & 0.90 & 0.96\\
+Items differing by 2 or more & -- & none & none\\
+\bottomrule
+\end{tabularx}
+\end{table}
+No item differed by 2 or more in either round. Round~2's low design and readability kappas reflect six items scored almost all 2 or 3, where one point moves kappa a lot; behaviour, the field with the worst agreement before, now agrees almost fully.
+
+\section{Freezing and running}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Freeze} (\path{data/eval/agent_cases_v2.freeze.json}): the prompt hash, a hash of the agent, sandbox and benchmark code, the sampling, the retry temperature, the model of every role and the test-set hash. The benchmark refuses to run on the test set if any of them differs.
+\item \textbf{Checks before the test run:} both servers' commands and memory; a smoke test of every Evaluator schema; and a short check on development cases with a fresh cache (129 of 129 Programmer answers and 19 of 19 Qwen Evaluator answers ended normally).
+\item \textbf{Run order:} split into batches so that the primary pair finished first (S-v2 and M-v2; then M-v2-same and SN-v2; then K1, nodiag and the repeat seeds). The batches are exactly the same 852 jobs as the single command, checked with the benchmark's own job list before the run; the change was committed before the first test job.
+\end{itemize}
+
+\section{Deviations from the plan}\label{sec:deviations}
+All were recorded, dated, in the plan's deviation log before any test result existed.
+\begin{longtable}{>{\raggedright\arraybackslash}p{4.2cm} >{\raggedright\arraybackslash}p{10.6cm}}
+\caption{Deviations from the agents v2 plan}\label{tab:deviations}\\
+\toprule
+\textbf{Deviation} & \textbf{What and why}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Deviation} & \textbf{What and why}\\
+\midrule
+\endhead
+D1: test set & 122 entity cases, no repository cases (Section~\ref{sec:v2build}); primary test unaffected; repository comparisons reported as not testable\\
+D2: Evaluator build & superseded by D3\\
+D3: hardware & two pods instead of one A100; the Programmer unchanged from Iteration~2; Evaluator on an A5000, then an A40 for the test run; three server settings (above)\\
+D4: human review & written scoring guide and two calibration rounds\\
+D5: run order & primary pair first; same jobs, same frozen setup\\
+\bottomrule
+\end{longtable}
+
+% =====================================================================
+\chapter{Agents v2: Results}\label{ch:v2results}
+All numbers below are generated by \path{src/evaluation/agent_report.py} into \path{reports/agent_benchmark_v2.md} and \path{.json} from the frozen run (git \texttt{7f1c38f}, prompts \texttt{agents-v2.1}, cases SHA-256 \texttt{918d6b5c...}). Every job finished with a record and none ended in an error status.
+
+\textbf{Status.} The test run finished on 6~December 2026 at 04:02 with all 852 jobs recorded once (six conditions $\times$ 122 cases on seed 0, plus seeds 1--2 of S-v2 and M-v2 on 30 cases); none ended in an error status. Only the human review is still open (Section~\ref{sec:v2pending}).
+
+\section{Outcomes per condition}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{agent_ablation_v2.png}
+\caption[Agents v2: improved and verified rate per condition]{Agents v2: improved and verified rate per condition, 122 test cases, seed 0. Generated by \path{src/evaluation/plot_panel_figures.py} from \path{reports/agent_benchmark_v2.json}.}\label{fig:ablationv2}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Agents v2 outcomes (122 cases, seed 0, at most 3 attempts)}\label{tab:v2outcomes}
+\small
+\begin{tabularx}{\textwidth}{l Y Y Y Y Y Y}
+\toprule
+\textbf{Condition} & \textbf{Improved} & \textbf{Verified} & \textbf{Fully resolved} & \textbf{New smells} & \textbf{Median tokens} & \textbf{Median s}\\
+\midrule
+S-v2 (attempt 1 only) & 12.3\% & 45.9\% & & & 3,265 & \\
+S-v2 & 18.9\% & 73.8\% & 17.2\% & 13.1\% & 10,508 & 118\\
+SN-v2 ($N = 11$) & 16.4\% & 64.8\% & 14.8\% & 10.7\% & 35,665 & 455\\
+\textbf{M-v2} & \textbf{19.7\%} & \textbf{84.4\%} & \textbf{20.5\%} & \textbf{8.2\%} & 33,452 & 270\\
+M-v2-same & 21.3\% & 90.2\% & 21.3\% & 6.6\% & 37,576 & 364\\
+M-v2-K1 & 20.5\% & 73.0\% & 18.0\% & 20.5\% & 26,442 & 181\\
+M-v2-nodiag & 17.2\% & 86.1\% & 18.0\% & 8.2\% & 27,539 & 277\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+\item \textbf{Equal compute was matched.} SN-v2's $N = 11$ was computed before phase~2 from the median tokens of M-v2 and of S-v2's first attempt ($\lceil 33{,}452 / 3{,}265 \rceil$); its median tokens (35,665) are within 7\% of M-v2's.
+\item \textbf{The repair loop matters again.} S-v2 rises from 12.3\% on its first attempt to 18.9\% after up to two repairs, as in Iteration~2.
+\item \textbf{The behaviour check fired.} The final status was a behaviour regression (caught, so not verified) in 2 S-v2, 1 SN-v2, 5 M-v2, 3 M-v2-same, 5 M-v2-K1 and 2 M-v2-nodiag cases.
+\end{itemize}
+
+\section{Pre-registered comparisons}
+\begin{table}[H]
+\centering
+\caption{Agents v2: paired comparisons on the improved outcome (seed 0, exact McNemar; 1 uncorrected, the others Holm-corrected)}\label{tab:v2comparisons}
+\small
+\begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}X l l l l}
+\toprule
+\textbf{\#} & \textbf{Comparison} & \textbf{Improved (a / b)} & \textbf{a only / b only} & \textbf{Diff [95\% CI]} & \textbf{$p$ (Holm)}\\
+\midrule
+1 & M-v2 vs S-v2 (primary) & 19.7\% / 18.9\% & 6 / 5 & $+0.8$ [$-4.1$, $+5.7$] & 1\\
+2 & M-v2 vs SN-v2 & 19.7\% / 16.4\% & 7 / 3 & $+3.3$ [$-1.6$, $+8.2$] & 0.344 (1)\\
+3 & M-v2 vs M-v2-same & 19.7\% / 21.3\% & 2 / 4 & $-1.6$ [$-5.7$, $+2.5$] & 0.688 (1)\\
+4 & M-v2 vs M-v2-K1 & 19.7\% / 20.5\% & 5 / 6 & $-0.8$ [$-6.6$, $+4.1$] & 1 (1)\\
+5 & M-v2 vs M-v2-nodiag & 19.7\% / 17.2\% & 4 / 1 & $+2.5$ [$-0.8$, $+6.6$] & 0.375 (1)\\
+6 & M-v2 vs S-v2, entity set & \multicolumn{4}{l}{identical to 1: all 122 test cases are entity cases}\\
+7 & M-v2 vs S-v2, repository set & \multicolumn{4}{l}{not testable: 0 cases (Section~\ref{sec:v2build})}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+At 80\% power comparisons 1--5 can detect differences of about 8, 7, 6, 8 and 5 points respectively. No comparison is significant, and none passes the equivalence test (TOST, $\pm 5$ points), so the correct reading is \emph{difference not detected}, not \emph{no effect}. The confidence interval of the primary test excludes a gain of more than 5.7 points for the agents on this test set.
+
+\section{Decision rule}
+\begin{table}[H]
+\centering
+\caption{Decision rule for the \texttt{/refactor-smell} default, fixed in the plan before the run}\label{tab:v2decision}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X l >{\raggedright\arraybackslash}p{5.2cm}}
+\toprule
+\textbf{Criterion} & \textbf{Holds} & \textbf{Detail}\\
+\midrule
+1. M-v2 beats S-v2 (primary test, $\alpha = 0.05$) & no & $+0.8$ points, $p = 1$\\
+2. M-v2 beats SN-v2 (point estimate) & yes & $+3.3$ points\\
+3. M-v2's human design rating not lower than S-v2's & pending & review not yet rated\\
+4. M-v2's median compute time at most 2.5$\times$ S-v2's & yes & 2.28$\times$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+All four must hold for the agents to become the default. Criterion~1 fails, so \textbf{the single agent stays the default and the agents stay available as an option}, whatever the human review shows.
+
+\section{Exploratory outcomes (not pre-registered)}
+These were not fixed in advance and are not corrected for multiple testing; they describe \emph{how} the conditions differ and generate hypotheses for a future test.
+\begin{table}[H]
+\centering
+\caption{Agents v2: secondary outcomes, paired on cases (seed 0, exact McNemar, uncorrected)}\label{tab:v2explore}
+\small
+\begin{tabularx}{\textwidth}{l l l Y}
+\toprule
+\textbf{Outcome} & \textbf{Comparison} & \textbf{Cases (a / b), a only / b only} & \textbf{$p$}\\
+\midrule
+Verified & M-v2 vs S-v2 & 103 / 90, 22 / 9 & 0.029\\
+Verified & M-v2 vs SN-v2 & 103 / 79, 30 / 6 & $< 0.001$\\
+Verified & M-v2 vs M-v2-same & 103 / 110, 0 / 7 & 0.016\\
+Verified & M-v2 vs M-v2-K1 & 103 / 89, 23 / 9 & 0.020\\
+New smells introduced & M-v2 vs M-v2-K1 & 10 / 25, 5 / 20 & 0.004\\
+Verified & M-v2 vs M-v2-nodiag & 103 / 105, 2 / 4 & 0.688\\
+Target smell fully resolved & M-v2 vs S-v2 & 25 / 21, 8 / 4 & 0.388\\
+New smells introduced & M-v2 vs S-v2 & 10 / 16, 6 / 12 & 0.238\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{What the results mean}
+\begin{itemize}[leftmargin=*]
+\item \textbf{The agents make patches safer, not more effective.} M-v2 produces a patch that passes every deterministic check far more often than S-v2 or SN-v2, but the extra verified patches mostly do not remove the target smell, so the primary outcome does not move. On every condition, most verified patches leave the target smell in place (103 verified vs 24 improved for M-v2).
+\item \textbf{The equal-compute control is the fair baseline.} Spending M-v2's tokens on 11 independent single-agent samples gives fewer improved and far fewer verified cases than M-v2, so the same compute spent on independent samples does not reproduce the safety gain. (SN-v2's samples are single attempts without repair, as the plan defines it.) The improved difference (+3.3) is not significant.
+\item \textbf{The three plans carry the safety gain; the diagnosis does not.} With one plan instead of three (M-v2-K1) the verified rate falls back to the single agent's level (73.0\%, 23 / 9 discordant against M-v2) and new smells rise to 20.5\% (5 / 20 discordant, $p = 0.004$), while the improved rate does not change (5 / 6). Removing the Evaluator's diagnosis of failed attempts (M-v2-nodiag) changes neither verified (2 / 4) nor improved (4 / 1, $p = 0.375$). So the useful part of the agents is proposing several plans and letting the deterministic checks choose; the diagnosis adds tokens (median 33,452 vs 27,539) without a measured benefit.
+\item \textbf{A different-family Evaluator did not help.} The Qwen Evaluator (M-v2-same) rejected 31.0\% of patches that had passed every check, against 3.2\% for Mistral. Because the review sends patches back rather than vetoing them, these rejections cost time (364 s vs 270 s median) but led to more verified patches (7 / 0 discordant), and the improved rates do not differ (2 / 4).
+\item \textbf{Iteration~2's losses were fixed.} In Iteration~2 the patch review vetoed 17.6\% of passing patches, which lowered the full pipeline's verified rate (55.3\% vs 64.5\% without the review); in v2 the review only sends back, and the agents are ahead on verified. The remaining gap is in resolving the smell, which no condition does well.
+\end{itemize}
+
+\section{Run-to-run variation}
+Seeds 1 and 2 of S-v2 and M-v2 were run on a fixed 30-case subset (Table~\ref{tab:v2seeds}). Across the three seeds the improved outcome changed on 1 of 30 cases for S-v2 and on 5 of 30 for M-v2 (Iteration~2: 5 of 30 for both). On this subset the agents varied more from run to run than the single agent (possibly because the three sampled plans differ between seeds), so a seed-0 difference of one or two cases means little.
+
+\begin{table}[H]
+\centering
+\caption{Agents v2: cases improved and verified per seed, 30-case subset}\label{tab:v2seeds}
+\small
+\begin{tabular}{l c c c c c c}
+\toprule
+& \multicolumn{3}{c}{\textbf{Improved}} & \multicolumn{3}{c}{\textbf{Verified}}\\
+\textbf{Condition} & seed 0 & seed 1 & seed 2 & seed 0 & seed 1 & seed 2\\
+\midrule
+S-v2 & 5 & 6 & 5 & 24 & 24 & 26\\
+M-v2 & 6 & 5 & 3 & 29 & 26 & 26\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Still open: the human review}\label{sec:v2pending}
+The blinded sheet (\path{reports/review_v2/}) was generated after the run: 35 cases that reached \emph{improved} under at least one condition, with the M-v2 and S-v2 patch of each (70 items). The two calibrated raters score it independently; the result fills criterion~3. It cannot change the verdict, because criterion~1 already fails, but it shows whether the agents' patches read better.
+
+% =====================================================================
+\chapter{Audit: Problems Found and Fixed}\label{ch:audit}
+After the mid-term submission the team audited the whole pipeline against its own artifacts. The mid-term headline numbers (95.33\% ROC-AUC, 94.79\% AP) are invalid as measures of generalisation.
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{6.2cm} >{\raggedright\arraybackslash}p{8.6cm}}
+\caption{Problems found in the earlier phases and their fixes}\label{tab:audit}\\
+\toprule
+\textbf{Problem} & \textbf{Fix}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Problem} & \textbf{Fix}\\
+\midrule
+\endhead
+Node-level 80/20 split leaked (nodes of one function in train and validation); no test set; threshold tuned on reported data & graph and repository splits; validation for selection and threshold; test and expert sets scored once\\
+Labels copied to every node of a definition (51.5\% positive) & anchor labels (4.7--7.1\% positive)\\
+Training graphs were AST-only (the Joern export silently failed) & Python-native CPG with nine relations; Joern fixed and run on the whole corpus\\
+No baselines & class prior, size rule, logistic regression, MLP\\
+Oracle defects: wrong smell mapping, Flake8 never run, Pylint capped at 500 files, PySmell lines from other releases, Django lost to timeouts & shared taxonomy, real Flake8, no cap, version-matched PySmell, chunked parallel tool runs\\
+Token metric compared against a full CPG (strawman) & three-way accounting with the real tokenizer (Table~\ref{tab:tokens})\\
+LLM output written unvalidated; truncation undetected & compile check, truncation refused, interface/smell/behaviour verification\\
+Silent heuristic fallback with a fake 0.85 probability & explicit \texttt{detector: heuristic} with warnings\\
+Path traversal, \texttt{CORS *}, binding to 0.0.0.0 & workspace sandbox, origin check, loopback bind\\
+Weak behaviour oracle in Iteration~1 (5 test files miss 9 of 18 targets) & whole offline suite (18 of 18) and characterization tests, in Docker\\
+Unpinned dependencies, empty \texttt{tests/} & pinned requirements, locked corpus commits, 275 automated tests\\
+\bottomrule
+\end{longtable}
+
+% =====================================================================
+\chapter{What Needs Improving}\label{ch:limits}
+
+\section{Detection (GNN)}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Expert labels do not transfer, and a size rule beats the GNN on them.} Most expert labels are design smells the oracle hardly produces. \emph{Proposed fix:} a human-labelled set of design smells, labelled independently by both team members with agreement measured, with labelling effort focused by active learning.
+\item \textbf{At function/class level the GNN adds little over size.} \emph{Proposed fix:} evaluate on size-matched subsets, and claim the GNN for statement-level localisation, where it is clearly ahead.
+\item \textbf{Thresholds do not carry over to small code} (expert recall 22--26\%). \emph{Proposed fix:} rank-based flagging within a project, or calibration per size band.
+\item \textbf{The graph summary did not help refactoring} (Iteration~2, S3 vs B3 $-3.9$ points, not significant). \emph{Proposed fix:} use the GNN's statement-level localisation as edit anchors in the prompt, measured in the same paired way.
+\end{enumerate}
+
+\section{Refactoring and agents}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Few patches remove the target smell.} About one case in five ends \emph{improved} under every condition, although 74--90\% end verified: the model mostly produces safe edits that leave the smell. \emph{Proposed fix:} smell-specific refactoring recipes in the prompt, and the GNN's statement-level localisation as edit anchors.
+\item \textbf{The agents' gain is in safety, which the primary outcome does not reward.} \emph{Proposed fix:} a future benchmark that fixes \emph{verified} and \emph{new smells} as pre-registered outcomes, so the exploratory signal of Table~\ref{tab:v2explore} is tested properly on fresh cases.
+\item \textbf{The agents cost more:} 3.2$\times$ the median tokens and 2.28$\times$ the median time of the single agent. \emph{Proposed fix:} offer them as an opt-in ``careful'' mode for risky code rather than the default, and drop the Evaluator's diagnosis, which the ablation found no benefit from.
+\item \textbf{Cross-file refactoring is untested.} No repository-mode case passed the oracle step, so the agents were measured only on single entities. \emph{Proposed fix:} build repository cases from projects with real test suites rather than generated characterization tests.
+\item \textbf{One programmer model.} Every condition used Qwen3.8-27B; the results may not hold for stronger or weaker models.
+\end{enumerate}
+
+\section{Evaluation}
+\begin{enumerate}[leftmargin=*]
+\item Both benchmarks are smaller than planned (76 and 122 cases), so effects below about 8--15 points cannot be ruled out.
+\item Characterization tests are written by the same model family that writes the patches, and they show that behaviour was kept only on the cases checked.
+\item The human raters are the two team members, although blinded and, for v2, calibrated.
+\item The mid-term report's narrative still describes the old graphs and numbers; the final thesis must use the numbers in this report.
+\item The dashboard's categories differ from the proposal's (Extra / Missing / Messy / Security): Missing and Security are not yet implemented.
+\end{enumerate}
+
+% =====================================================================
+\chapter{Future Work}\label{ch:future}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Finish agents v2:} the two raters score the blinded v2 review sheet independently, and the review is analysed for criterion~3.
+\item \textbf{Product:} keep the single agent as the \path{/refactor-smell} default and expose the agents as an opt-in mode, with the measured cost shown to the user.
+\item \textbf{Iteration~3:} automated pull requests with the verification report as the description; the Missing (Pylint subset) and Security (Bandit) categories; GitHub re-sync and private repositories.
+\item \textbf{Iteration~4:} a minimal CI action running analysis and the GNN on each pull request; external benchmarks (subsets of RefactorBench, BugsInPy, SWE-bench); deployment.
+\item \textbf{Thesis and publication:} the thesis will be rewritten with the current numbers. A short empirical paper on multi-agent refactoring under strict verification and an equal-compute control is feasible with the two benchmarks.
+\end{itemize}
+
+% =====================================================================
+\chapter{Conclusion}
+Since the mid-term evaluation, Nodus was audited and rebuilt so that every number it reports comes from held-out data and a committed artifact. The graph neural network clearly helps to locate smelly statements in unseen code (node AP 0.501 vs 0.259 without the graph), but adds little over size at function/class level. The refactoring side now checks every patch for interface, callers, smell delta and behaviour in a sandbox, so nothing unverified reaches the user unmarked.
+
+The project then asked whether several cooperating LLM agents refactor better than one, and tested it twice with frozen cases, fixed analyses and an equal-compute control. Neither benchmark detected a gain in the primary outcome: in agents v2, 19.7\% vs 18.9\% of cases improved ($p = 1$). The v2 agents did make safer patches (84.4\% vs 73.8\% verified, exploratory), at 2.3 times the compute, and the ablations trace that gain to proposing three plans and letting the checks choose. By the rule fixed in advance, the single agent with a repair loop stays the default. The main weakness this exposes is not the agent structure but the low rate at which any condition removes the target smell, and that is where the next iteration should focus.
+
+% =====================================================================
+\appendix
+\chapter{Reproducibility}\label{app:repro}
+\begin{longtable}{>{\raggedright\arraybackslash}p{6.4cm} >{\raggedright\arraybackslash}p{8.4cm}}
+\toprule
+\textbf{Result} & \textbf{Artifact (generator)}\\
+\midrule
+\endhead
+GNN and baselines (Table~\ref{tab:gnn}, Figure~\ref{fig:gnn}) & \path{reports/evaluation_report.md}, \path{reports/baselines.md} (\path{src/gnn/train.py}, \path{src/evaluation/baselines.py})\\
+Token accounting (Table~\ref{tab:tokens}) & \path{reports/evaluation_report.md}\\
+Iteration 1 refactoring benchmark & \path{reports/refactoring_benchmark.md} (\path{src/evaluation/evaluate_refactoring.py})\\
+Qwen3.8 re-baseline & \path{reports/refactoring_benchmark_qwen38_27b.md}\\
+Sandbox parity & \path{reports/sandbox_parity.md} (\path{src/evaluation/sandbox_parity.py})\\
+Oracle strength & \path{reports/oracle_strength.md} (\path{src/evaluation/oracle_strength.py})\\
+Iteration 2 ablation (Figure~\ref{fig:ablation}, Table~\ref{tab:comparisons}) & \path{reports/agent_benchmark.md}, \path{.json} (\path{src/evaluation/agent_benchmark.py})\\
+Iteration 2 failure analysis (Table~\ref{tab:failures}) & \path{reports/agent_failures.md} (\path{src/evaluation/agent_failures.py})\\
+Iteration 2 human review (Table~\ref{tab:review1}) & \path{reports/review/review_results.md} (\path{src/evaluation/review_sheet.py})\\
+Agents v2 plan and deviations & \path{instructions/instructions_agents_v2.md}\\
+Agents v2 test set and freeze & \path{data/eval/agent_cases_v2.json}, \path{.meta.json}, \path{.freeze.json} (\path{src/evaluation/build_agent_cases_v2.py})\\
+Rater calibration (Table~\ref{tab:calibration}) & \path{reports/review_v2_calibration/}\\
+Agents v2 benchmark (Tables~\ref{tab:v2outcomes}--\ref{tab:v2decision}) & \path{reports/agent_benchmark_v2.md}, \path{.json} (\path{src/evaluation/agent_benchmark.py})\\
+Agents v2 figure (Figure~\ref{fig:ablationv2}) & \path{reports/figures/agent_ablation_v2.png} (\path{src/evaluation/plot_panel_figures.py})\\
+Agents v2 human review sheet & \path{reports/review_v2/} (\path{src/evaluation/review_sheet.py})\\
+Agents v2 development runs & \path{reports/agent_benchmark_dev_v2*.md}\\
+GPU server logs & \path{reports/pod_logs/}\\
+Commands and environment & \path{README_RUN.md}; status in \path{NODUS_PROJECT_CONTEXT.md}\\
+\bottomrule
+\end{longtable}
+The test suite has 275 tests (\texttt{pytest}). Docker tests skip when Docker is absent; setting \path{NODUS_REQUIRE_DOCKER=1} turns a skip into a failure. Repository: \url{https://github.com/Muddassir-Asghar/NODUS}.
+
+\chapter{Use of AI Tools}
+AI coding assistants were used during development, analysis and the writing of this report. All reported numbers are generated by the scripts listed in Appendix~\ref{app:repro} from committed artifacts, and every design decision and result was reviewed by the team.
+
+% =====================================================================
+\begin{thebibliography}{99}
+\addcontentsline{toc}{chapter}{Bibliography}
+\bibitem{sharma2026} A. Sharma and R. Gupta, ``AI-Generated Smells: An Analysis of Code and Architecture in LLM and Agent-Driven Development,'' in \textit{Proc. IEEE/ACM Int. Conf. Software Engineering}, 2026.
+\bibitem{xu2026} Y. Xu, J. Yang, and T.-H. Chen, ``SWE-Refactor: A Repository-Level Benchmark for Real-World LLM-Based Code Refactoring,'' arXiv:2602.03712, 2026.
+\bibitem{li2025} Y. Li, Z. Wang, and H. Liu, ``Code Graph Model (CGM): A Graph-Integrated Large Language Model for Repository-Level Software Engineering Tasks,'' in \textit{Advances in Neural Information Processing Systems}, vol. 38, 2025.
+\bibitem{chen2026} X. Chen and Y. Zhang, ``AgentDiet: Inference-Time Trajectory Reduction for Multi-Agent Systems,'' arXiv:2604.01234, 2026.
+\bibitem{zhang2024} Y. Zhang, R. Pan, X. Chen, and Y. Liu, ``AutoCodeRover: Autonomous Program Improvement,'' in \textit{Proc. 33rd ACM SIGSOFT Int. Symp. Software Testing and Analysis}, 2024.
+\bibitem{zhang2023} F. Zhang, B. Chen, Y. Zhang, J. Keung, J.-G. Lou, and D. Zhang, ``RepoCoder: Repository-Level Code Completion Through Iterative Retrieval and Generation,'' in \textit{Proc. Conf. Empirical Methods in Natural Language Processing}, 2023.
+\bibitem{yamaguchi2014} F. Yamaguchi, N. Golde, D. Arp, and K. Rieck, ``Modeling and Discovering Vulnerabilities with Code Property Graphs,'' in \textit{Proc. IEEE Symp. Security and Privacy}, 2014.
+\bibitem{brody2022} S. Brody, U. Alon, and E. Yahav, ``How Attentive are Graph Attention Networks?'' in \textit{Proc. Int. Conf. Learning Representations}, 2022.
+\bibitem{lanza2006} M. Lanza and R. Marinescu, \textit{Object-Oriented Metrics in Practice}. Springer, 2006.
+\bibitem{feathers2004} M. Feathers, \textit{Working Effectively with Legacy Code}. Prentice Hall, 2004.
+\bibitem{kwon2023} W. Kwon et al., ``Efficient Memory Management for Large Language Model Serving with PagedAttention,'' in \textit{Proc. ACM Symp. Operating Systems Principles}, 2023.
+\bibitem{mcnemar1947} Q. McNemar, ``Note on the Sampling Error of the Difference Between Correlated Proportions or Percentages,'' \textit{Psychometrika}, vol. 12, no. 2, pp. 153--157, 1947.
+\bibitem{holm1979} S. Holm, ``A Simple Sequentially Rejective Multiple Test Procedure,'' \textit{Scandinavian Journal of Statistics}, vol. 6, no. 2, pp. 65--70, 1979.
+\bibitem{schuirmann1987} D. J. Schuirmann, ``A Comparison of the Two One-Sided Tests Procedure and the Power Approach for Assessing the Equivalence of Average Bioavailability,'' \textit{Journal of Pharmacokinetics and Biopharmaceutics}, vol. 15, no. 6, pp. 657--680, 1987.
+\bibitem{cohen1968} J. Cohen, ``Weighted Kappa: Nominal Scale Agreement with Provision for Scaled Disagreement or Partial Credit,'' \textit{Psychological Bulletin}, vol. 70, no. 4, pp. 213--220, 1968.
+\end{thebibliography}
+
+\end{document}

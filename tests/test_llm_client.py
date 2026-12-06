@@ -96,6 +96,20 @@ def test_schema_validation_with_one_retry():
     assert seeds == [10, 11]                          # the retry is a different sample
 
 
+def test_a_temperature_0_retry_is_a_new_sample():
+    answers = iter(["loop loop loop", '{"target": "f", "steps": ["split"]}'])
+    temps = []
+
+    def handler(req):
+        temps.append(json.loads(req.content)["temperature"])
+        return httpx.Response(200, json=_openai_reply(next(answers)))
+
+    c = _client(handler)
+    comp = run(c.complete(MSG, role="evaluator", temperature=0.0, max_tokens=64, seed=0, json_schema=Plan))
+    assert comp.parsed == Plan(target="f", steps=["split"])
+    assert temps == [0.0, 0.2]                        # greedy decoding would repeat the same answer
+
+
 def test_schema_failure_after_retry_is_422():
     c = _client(lambda req: httpx.Response(200, json=_openai_reply('{"target": 3}')))
     with pytest.raises(LLMError) as e:
@@ -138,6 +152,24 @@ def test_per_role_override(monkeypatch):
     assert c.for_role("programmer").model == "nodus-coder"
     ev = c.for_role("evaluator")
     assert ev.model == "judge-model" and ev.base_url == "http://other/v1"
+    assert ev.max_ctx == 32768 and ev.api_key is None
+
+
+def test_per_role_context_and_key(monkeypatch):
+    monkeypatch.setenv("NODUS_LLM_BACKEND", "openai")
+    monkeypatch.setenv("NODUS_LLM_API_KEY", "shared")
+    monkeypatch.setenv("NODUS_LLM_EVALUATOR_BASE_URL", "http://127.0.0.1:8002/v1")
+    monkeypatch.setenv("NODUS_LLM_EVALUATOR_MAX_CTX", "16384")
+    monkeypatch.setenv("NODUS_LLM_EVALUATOR_API_KEY", "second")
+    c = LLMClient()
+    ev, pr = c.for_role("evaluator"), c.for_role("programmer")
+    assert (ev.max_ctx, ev.api_key) == (16384, "second")
+    assert (pr.max_ctx, pr.api_key) == (32768, "shared")
+    same = c.routed({"evaluator": "programmer"})          # M-v2-same: the Evaluator on the Programmer's model
+    assert same.for_role("evaluator") == pr and same.http is c.http and same.cache is c.cache
+    assert c.for_role("evaluator") == ev                  # the original is unchanged
+    run(same.aclose())
+    assert not c.http.is_closed
 
 
 def test_ollama_transport_uses_native_chat():
@@ -189,3 +221,21 @@ def test_refactor_client_adapter():
     rc = RefactorClient(_client(handler))
     res = run(rc.generate_refactoring("def f():\n    return 1\n", "graph", "findings"))
     assert res["success"] and "def f()" in res["refactored_patch"] and res["truncated"] is False
+
+
+def test_template_kwargs_can_be_switched_off_per_role(monkeypatch):
+    """A second server (agents v2 Evaluator) that rejects chat_template_kwargs gets requests without it."""
+    monkeypatch.setenv("NODUS_LLM_BACKEND", "openai")
+    monkeypatch.setenv("NODUS_LLM_EVALUATOR_BASE_URL", "http://127.0.0.1:8002/v1")
+    monkeypatch.setenv("NODUS_LLM_EVALUATOR_TEMPLATE_KWARGS", "0")
+    bodies = {}
+
+    def handler(req):
+        bodies[str(req.url)] = json.loads(req.content)
+        return httpx.Response(200, json=_openai_reply("ok"))
+
+    c = LLMClient(http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    run(c.complete(MSG, role="evaluator", temperature=0, max_tokens=8, seed=0))
+    run(c.complete(MSG, role="programmer", temperature=0, max_tokens=8, seed=0))
+    assert "chat_template_kwargs" not in bodies["http://127.0.0.1:8002/v1/chat/completions"]
+    assert bodies["http://127.0.0.1:8001/v1/chat/completions"]["chat_template_kwargs"] == {"enable_thinking": False}

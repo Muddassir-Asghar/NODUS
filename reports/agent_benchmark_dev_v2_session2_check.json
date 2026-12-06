@@ -1,0 +1,558 @@
+{
+  "manifest": {
+    "argv": [
+      "--design",
+      "v2",
+      "--cases",
+      "data/eval/agent_cases.json",
+      "--conditions",
+      "S-v2,M-v2",
+      "--phases",
+      "1",
+      "--seeds",
+      "0",
+      "--limit",
+      "20",
+      "--concurrency",
+      "8",
+      "--llm-cache",
+      "data/eval/llm_cache_session2_devcheck.sqlite",
+      "--out",
+      "reports/agent_benchmark_dev_v2_session2_check.json"
+    ],
+    "git_commit": "38d129272a05ab0edbb9f816ae027ab44cd68930+dirty",
+    "created": "2026-12-05 18:45:25",
+    "case_file": "data/eval/agent_cases.json",
+    "case_file_sha256": "fce0d8f0b61109c7bfc403e0d24b08179b48a31a46f570f7e1263f55f682fa82",
+    "cases": 20,
+    "prompt_version": "agents-v2.1",
+    "prompts_hash": "307bafd14e4e480bbd97819f5ee7fd3099f67c060def75133b5762356f116de1",
+    "model": "nodus-coder",
+    "backend": "openai",
+    "max_ctx": 32768,
+    "vllm_version": "0.28.0",
+    "sampling": {
+      "programmer": {
+        "temperature": 0.2
+      },
+      "architect": {
+        "temperature": 0.2
+      },
+      "evaluator": {
+        "temperature": 0.0
+      },
+      "characterizer": {
+        "temperature": 0.0
+      },
+      "max_attempts": 3,
+      "seeds": "attempt n: s*100+n; plan: s*100+50; debate r: s*100+50+r; SN sample i: s*100+70+i"
+    },
+    "conditions": [
+      "S-v2",
+      "M-v2"
+    ],
+    "seeds": [
+      0
+    ],
+    "concurrency": 8,
+    "repeat_subset": [
+      "0be03af3e4ab",
+      "15840c735b73",
+      "159a9fa033f1",
+      "20745cb1058d",
+      "211747b03819",
+      "22cec064de01",
+      "372f6d232278",
+      "40e363a63426",
+      "417ed08b41c1",
+      "60ddce9b8b9a",
+      "69c5da3cc70f",
+      "6b46d58bec4f",
+      "85af1dd7173b",
+      "94a82800cb86",
+      "b0cfacab6f99",
+      "b88a2a562fcc",
+      "be080f3e74f1",
+      "c82ea1114040",
+      "e071016a68ef",
+      "e9f5ddcc86e8"
+    ],
+    "sn_n": null,
+    "note": "vLLM batching can make outputs slightly non-deterministic; prefix-cache counters are snapshotted per case block (conditions of a case run interleaved)",
+    "design": "v2",
+    "role_models": {
+      "architect": "nodus-coder",
+      "programmer": "nodus-coder",
+      "evaluator": "nodus-judge",
+      "characterizer": "nodus-coder"
+    },
+    "role_endpoints": {
+      "architect": "http://127.0.0.1:8001/v1",
+      "programmer": "http://127.0.0.1:8001/v1",
+      "evaluator": "http://127.0.0.1:8002/v1",
+      "characterizer": "http://127.0.0.1:8001/v1"
+    }
+  },
+  "design": "v2",
+  "records": 40,
+  "cases": 20,
+  "pooled": {
+    "conditions": {
+      "S-v2 x1": {
+        "n": 20,
+        "improved": 0.25,
+        "verified": 0.3,
+        "safe": 0.3,
+        "median_total_tokens": 5956.5
+      },
+      "S-v2": {
+        "n": 20,
+        "improved": 0.45,
+        "verified": 0.5,
+        "safe": 0.5,
+        "produced_code": 1.0,
+        "syntax_ok": 1.0,
+        "changed": 1.0,
+        "interface_preserved": 1.0,
+        "fully_resolved": 0.45,
+        "partly_resolved": 0.4,
+        "any_introduced": 0.3,
+        "behaviour": {
+          "characterized_pass": 5,
+          "not_checked": 6,
+          "regression": 4,
+          "tests_pass": 5
+        },
+        "improved_first_attempt": 0.25,
+        "verified_first_attempt": 0.3,
+        "mean_tokens_by_role": {
+          "programmer": 20839.7
+        },
+        "mean_tokens_by_step": {
+          "repair": 13558.5,
+          "write": 7281.1
+        },
+        "median_tokens_by_bucket": {
+          "<60": 6554,
+          "60-200": 14233,
+          ">200": 32688.5
+        },
+        "mean_attempts": 2.35,
+        "median_loc_ratio": 1.1,
+        "mean_helpers_added": 1.4,
+        "external_callers": 5251,
+        "external_resolved": 3879,
+        "external_breaks_caught": 0,
+        "median_total_tokens": 15453.0,
+        "median_prompt_tokens": 11596.0,
+        "median_completion_tokens": 3770.5,
+        "prefix_cache_hit_rate": 0.544,
+        "prompt_tokens_total": 313955,
+        "median_total_s": 322.3,
+        "median_llm_s": 270.8,
+        "median_sandbox_s": 17.1,
+        "median_compute_s": 355.8,
+        "mean_repo_level_tokens": 344.9,
+        "mean_entity_level_tokens": 894.6,
+        "debate_rounds": 0.0,
+        "plan_changed_by_critique": 0.0,
+        "approved_round1": 0.0,
+        "review_rejection_rate": null
+      },
+      "M-v2": {
+        "n": 20,
+        "improved": 0.5,
+        "verified": 0.65,
+        "safe": 0.65,
+        "produced_code": 1.0,
+        "syntax_ok": 1.0,
+        "changed": 1.0,
+        "interface_preserved": 1.0,
+        "fully_resolved": 0.35,
+        "partly_resolved": 0.4,
+        "any_introduced": 0.2,
+        "behaviour": {
+          "characterized_pass": 6,
+          "not_checked": 4,
+          "regression": 3,
+          "tests_pass": 7
+        },
+        "improved_first_attempt": 0.3,
+        "verified_first_attempt": 0.35,
+        "mean_tokens_by_role": {
+          "architect": 6575.9,
+          "evaluator": 12935.4,
+          "programmer": 25699.3
+        },
+        "mean_tokens_by_step": {
+          "diagnose": 8025.1,
+          "patch_review": 4910.4,
+          "plan": 6575.9,
+          "repair": 11678.1,
+          "write": 14021.2
+        },
+        "median_tokens_by_bucket": {
+          "<60": 26903,
+          "60-200": 24574,
+          ">200": 72955.5
+        },
+        "mean_attempts": 3.1,
+        "median_loc_ratio": 1.1,
+        "mean_helpers_added": 0.75,
+        "external_callers": 5251,
+        "external_resolved": 3879,
+        "external_breaks_caught": 0,
+        "median_total_tokens": 35827.5,
+        "median_prompt_tokens": 30010.5,
+        "median_completion_tokens": 5817.0,
+        "prefix_cache_hit_rate": 0.455,
+        "prompt_tokens_total": 759089,
+        "median_total_s": 417.6,
+        "median_llm_s": 406.9,
+        "median_sandbox_s": 56.6,
+        "median_compute_s": 456.6,
+        "mean_repo_level_tokens": 344.9,
+        "mean_entity_level_tokens": 894.6,
+        "debate_rounds": 0.0,
+        "plan_changed_by_critique": 0.0,
+        "approved_round1": 0.0,
+        "review_rejection_rate": 0.0
+      }
+    },
+    "comparisons": [
+      {
+        "id": 1,
+        "question": "do the v2 agents beat the v2 single agent (primary)",
+        "a": "M-v2",
+        "b": "S-v2",
+        "n": 20,
+        "rate_a": 0.5,
+        "rate_b": 0.45,
+        "both": 7,
+        "a_only": 3,
+        "b_only": 2,
+        "neither": 8,
+        "diff": 0.05,
+        "ci_low": -0.15,
+        "ci_high": 0.25,
+        "p": 1.0,
+        "p_holm": 1.0,
+        "significant": false,
+        "tost_p": 0.4836557794613465,
+        "equivalent": false,
+        "mde": 0.3132267496229586,
+        "verdict": "difference not detected"
+      }
+    ]
+  },
+  "by_set": {
+    "C": {
+      "conditions": {
+        "S-v2 x1": {
+          "n": 8,
+          "improved": 0.125,
+          "verified": 0.25,
+          "safe": 0.25,
+          "median_total_tokens": 4193.0
+        },
+        "S-v2": {
+          "n": 8,
+          "improved": 0.5,
+          "verified": 0.625,
+          "safe": 0.625,
+          "produced_code": 1.0,
+          "syntax_ok": 1.0,
+          "changed": 1.0,
+          "interface_preserved": 1.0,
+          "fully_resolved": 0.5,
+          "partly_resolved": 0.375,
+          "any_introduced": 0.25,
+          "behaviour": {
+            "characterized_pass": 5,
+            "not_checked": 2,
+            "regression": 1
+          },
+          "improved_first_attempt": 0.125,
+          "verified_first_attempt": 0.25,
+          "mean_tokens_by_role": {
+            "programmer": 15053.4
+          },
+          "mean_tokens_by_step": {
+            "repair": 10094.9,
+            "write": 4958.5
+          },
+          "median_tokens_by_bucket": {
+            "<60": 6554,
+            "60-200": 14873.0,
+            ">200": 26741
+          },
+          "mean_attempts": 2.5,
+          "median_loc_ratio": 1.0,
+          "mean_helpers_added": 0.5,
+          "external_callers": 2993,
+          "external_resolved": 2441,
+          "external_breaks_caught": 0,
+          "median_total_tokens": 14873.0,
+          "median_prompt_tokens": 11495.0,
+          "median_completion_tokens": 3003.0,
+          "prefix_cache_hit_rate": 0.563,
+          "prompt_tokens_total": 91904,
+          "median_total_s": 255.3,
+          "median_llm_s": 208.4,
+          "median_sandbox_s": 6.2,
+          "median_compute_s": 250.8,
+          "mean_repo_level_tokens": 347.5,
+          "mean_entity_level_tokens": 631.8,
+          "debate_rounds": 0.0,
+          "plan_changed_by_critique": 0.0,
+          "approved_round1": 0.0,
+          "review_rejection_rate": null
+        },
+        "M-v2": {
+          "n": 8,
+          "improved": 0.5,
+          "verified": 0.75,
+          "safe": 0.75,
+          "produced_code": 1.0,
+          "syntax_ok": 1.0,
+          "changed": 1.0,
+          "interface_preserved": 1.0,
+          "fully_resolved": 0.375,
+          "partly_resolved": 0.375,
+          "any_introduced": 0.125,
+          "behaviour": {
+            "characterized_pass": 6,
+            "not_checked": 1,
+            "regression": 1
+          },
+          "improved_first_attempt": 0.25,
+          "verified_first_attempt": 0.375,
+          "mean_tokens_by_role": {
+            "architect": 4877.0,
+            "evaluator": 11199.9,
+            "programmer": 18654.0
+          },
+          "mean_tokens_by_step": {
+            "diagnose": 5586.4,
+            "patch_review": 5613.5,
+            "plan": 4877.0,
+            "repair": 7347.2,
+            "write": 11306.8
+          },
+          "median_tokens_by_bucket": {
+            "<60": 29033,
+            "60-200": 35827.5,
+            ">200": 29719
+          },
+          "mean_attempts": 3.5,
+          "median_loc_ratio": 1.1,
+          "mean_helpers_added": 0.88,
+          "external_callers": 2993,
+          "external_resolved": 2441,
+          "external_breaks_caught": 0,
+          "median_total_tokens": 31445.5,
+          "median_prompt_tokens": 26867.0,
+          "median_completion_tokens": 5318.0,
+          "prefix_cache_hit_rate": 0.59,
+          "prompt_tokens_total": 237158,
+          "median_total_s": 362.2,
+          "median_llm_s": 354.2,
+          "median_sandbox_s": 3.5,
+          "median_compute_s": 355.2,
+          "mean_repo_level_tokens": 347.5,
+          "mean_entity_level_tokens": 631.8,
+          "debate_rounds": 0.0,
+          "plan_changed_by_critique": 0.0,
+          "approved_round1": 0.0,
+          "review_rejection_rate": 0.0
+        }
+      },
+      "comparisons": [
+        {
+          "id": 1,
+          "question": "do the v2 agents beat the v2 single agent (primary)",
+          "a": "M-v2",
+          "b": "S-v2",
+          "n": 8,
+          "rate_a": 0.5,
+          "rate_b": 0.5,
+          "both": 3,
+          "a_only": 1,
+          "b_only": 1,
+          "neither": 3,
+          "diff": 0.0,
+          "ci_low": -0.375,
+          "ci_high": 0.375,
+          "p": 1.0,
+          "p_holm": 1.0,
+          "significant": false,
+          "tost_p": 0.38641499634222376,
+          "equivalent": false,
+          "mde": 0.4952549764499182,
+          "verdict": "difference not detected"
+        }
+      ]
+    },
+    "R": {
+      "conditions": {
+        "S-v2 x1": {
+          "n": 12,
+          "improved": 0.333,
+          "verified": 0.333,
+          "safe": 0.333,
+          "median_total_tokens": 8753.5
+        },
+        "S-v2": {
+          "n": 12,
+          "improved": 0.417,
+          "verified": 0.417,
+          "safe": 0.417,
+          "produced_code": 1.0,
+          "syntax_ok": 1.0,
+          "changed": 1.0,
+          "interface_preserved": 1.0,
+          "fully_resolved": 0.417,
+          "partly_resolved": 0.417,
+          "any_introduced": 0.333,
+          "behaviour": {
+            "not_checked": 4,
+            "regression": 3,
+            "tests_pass": 5
+          },
+          "improved_first_attempt": 0.333,
+          "verified_first_attempt": 0.333,
+          "mean_tokens_by_role": {
+            "programmer": 24697.2
+          },
+          "mean_tokens_by_step": {
+            "repair": 15867.7,
+            "write": 8829.5
+          },
+          "median_tokens_by_bucket": {
+            "<60": 6700.0,
+            "60-200": 14233,
+            ">200": 36204
+          },
+          "mean_attempts": 2.25,
+          "median_loc_ratio": 1.1,
+          "mean_helpers_added": 2.0,
+          "external_callers": 2258,
+          "external_resolved": 1438,
+          "external_breaks_caught": 0,
+          "median_total_tokens": 15759.0,
+          "median_prompt_tokens": 11948.0,
+          "median_completion_tokens": 3954.5,
+          "prefix_cache_hit_rate": 0.537,
+          "prompt_tokens_total": 222051,
+          "median_total_s": 323.8,
+          "median_llm_s": 288.0,
+          "median_sandbox_s": 101.2,
+          "median_compute_s": 423.3,
+          "mean_repo_level_tokens": 343.2,
+          "mean_entity_level_tokens": 1069.9,
+          "debate_rounds": 0.0,
+          "plan_changed_by_critique": 0.0,
+          "approved_round1": 0.0,
+          "review_rejection_rate": null
+        },
+        "M-v2": {
+          "n": 12,
+          "improved": 0.5,
+          "verified": 0.583,
+          "safe": 0.583,
+          "produced_code": 1.0,
+          "syntax_ok": 1.0,
+          "changed": 1.0,
+          "interface_preserved": 1.0,
+          "fully_resolved": 0.333,
+          "partly_resolved": 0.417,
+          "any_introduced": 0.25,
+          "behaviour": {
+            "not_checked": 3,
+            "regression": 2,
+            "tests_pass": 7
+          },
+          "improved_first_attempt": 0.333,
+          "verified_first_attempt": 0.333,
+          "mean_tokens_by_role": {
+            "architect": 7708.5,
+            "evaluator": 14092.4,
+            "programmer": 30396.2
+          },
+          "mean_tokens_by_step": {
+            "diagnose": 9650.8,
+            "patch_review": 4441.6,
+            "plan": 7708.5,
+            "repair": 14565.4,
+            "write": 15830.8
+          },
+          "median_tokens_by_bucket": {
+            "<60": 19821.5,
+            "60-200": 19403,
+            ">200": 74961
+          },
+          "mean_attempts": 2.83,
+          "median_loc_ratio": 1.1,
+          "mean_helpers_added": 0.67,
+          "external_callers": 2258,
+          "external_resolved": 1438,
+          "external_breaks_caught": 0,
+          "median_total_tokens": 55171.0,
+          "median_prompt_tokens": 47296.5,
+          "median_completion_tokens": 7874.5,
+          "prefix_cache_hit_rate": 0.393,
+          "prompt_tokens_total": 521931,
+          "median_total_s": 674.6,
+          "median_llm_s": 621.1,
+          "median_sandbox_s": 100.6,
+          "median_compute_s": 749.5,
+          "mean_repo_level_tokens": 343.2,
+          "mean_entity_level_tokens": 1069.9,
+          "debate_rounds": 0.0,
+          "plan_changed_by_critique": 0.0,
+          "approved_round1": 0.0,
+          "review_rejection_rate": 0.0
+        }
+      },
+      "comparisons": [
+        {
+          "id": 1,
+          "question": "do the v2 agents beat the v2 single agent (primary)",
+          "a": "M-v2",
+          "b": "S-v2",
+          "n": 12,
+          "rate_a": 0.5,
+          "rate_b": 0.4166666666666667,
+          "both": 4,
+          "a_only": 2,
+          "b_only": 1,
+          "neither": 5,
+          "diff": 0.08333333333333333,
+          "ci_low": -0.16666666666666666,
+          "ci_high": 0.3333333333333333,
+          "p": 1.0,
+          "p_holm": 1.0,
+          "significant": false,
+          "tost_p": 0.5601531409082762,
+          "equivalent": false,
+          "mde": 0.40437399495879967,
+          "verdict": "difference not detected"
+        }
+      ]
+    }
+  },
+  "run_to_run": {},
+  "sn_n": null,
+  "decision": {
+    "design": "v2",
+    "criterion_1_primary": false,
+    "criterion_1_detail": "M-v2 0.500 vs S-v2 0.450, diff +0.050, p = 1",
+    "criterion_2_beats_equal_compute": null,
+    "criterion_2_detail": null,
+    "criterion_3_design_not_lower": null,
+    "criterion_3_detail": "pending: the human review has not been analysed yet",
+    "criterion_4_latency_ratio": 1.28,
+    "criterion_4_ok": true,
+    "verdict": "keep single as the default (agents stays available)"
+  }
+}

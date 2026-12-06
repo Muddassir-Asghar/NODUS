@@ -132,6 +132,8 @@ data/workspaces/
 # bulky per-run records / traces stay local (the summary JSON, .md and .csv are committed)
 data/eval/*.sqlite
 data/eval/review_key.json
+data/eval/review_key_v2.json
+data/eval/review_key_v2_cal*.json
 reports/agent_benchmark*.records.jsonl
 reports/agent_benchmark*.traces.jsonl
 reports/agent_benchmark*.cache_metrics.jsonl

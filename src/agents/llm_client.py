@@ -25,6 +25,7 @@ endpoints run unchanged on either backend.
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import logging
@@ -53,6 +54,7 @@ DEFAULT_OLLAMA_URL = "http://localhost:11434"
 DEFAULT_OPENAI_MODEL = "nodus-coder"
 DEFAULT_OLLAMA_MODEL = "qwen2.5-coder:7b-instruct-q4_K_M"
 HEALTH_TTL = 10.0
+RETRY_TEMPERATURE = 0.2         # a schema retry of a temperature-0 call (see LLMClient.complete)
 MIN_OPENAI_PREDICT = 4096        # generation cap floor for the single-agent adapter on vLLM
 
 _THINK_RE = re.compile(r"^\s*(?:<think>)?(.*?)</think>\s*", re.S)
@@ -73,6 +75,9 @@ class Endpoint:
     model: str
     api_key: Optional[str] = None
     max_ctx: int = 32768
+    # send chat_template_kwargs {"enable_thinking": false} (Qwen3 templates read it, others ignore it);
+    # NODUS_LLM_<ROLE>_TEMPLATE_KWARGS=0 turns it off for a server that rejects the field
+    template_kwargs: bool = True
 
 
 @dataclass
@@ -125,12 +130,20 @@ def _env_endpoint(role: Optional[str] = None) -> Endpoint:
         base = os.environ.get("NODUS_OLLAMA_URL", DEFAULT_OLLAMA_URL)
         model = os.environ.get("NODUS_LLM_MODEL", DEFAULT_OLLAMA_MODEL)
         max_ctx = int(os.environ.get("NODUS_LLM_MAX_CTX", "16384"))
+    api_key = os.environ.get("NODUS_LLM_API_KEY") or None
     if role:
+        # a role can have its own server (agents v2: the Evaluator on a second model / port), with its
+        # own context length and key; anything not set falls back to the shared value
         r = role.upper()
         base = os.environ.get(f"NODUS_LLM_{r}_BASE_URL", base)
         model = os.environ.get(f"NODUS_LLM_{r}_MODEL", model)
-    return Endpoint(backend=backend, base_url=base.rstrip("/"), model=model,
-                    api_key=os.environ.get("NODUS_LLM_API_KEY") or None, max_ctx=max_ctx)
+        max_ctx = int(os.environ.get(f"NODUS_LLM_{r}_MAX_CTX", str(max_ctx)))
+        api_key = os.environ.get(f"NODUS_LLM_{r}_API_KEY") or api_key
+        tk = os.environ.get(f"NODUS_LLM_{r}_TEMPLATE_KWARGS", os.environ.get("NODUS_LLM_TEMPLATE_KWARGS", "1"))
+    else:
+        tk = os.environ.get("NODUS_LLM_TEMPLATE_KWARGS", "1")
+    return Endpoint(backend=backend, base_url=base.rstrip("/"), model=model, api_key=api_key, max_ctx=max_ctx,
+                    template_kwargs=tk.strip() not in ("0", "false", "no"))
 
 
 # ------------------------------------------------------------------------------------------
@@ -205,6 +218,16 @@ class LLMClient:
             return self.role_endpoints[role]
         return self.endpoint
 
+    def routed(self, routes: Dict[str, str]) -> "LLMClient":
+        """A view of this client in which role ``r`` uses the endpoint of role ``routes[r]``
+        (e.g. {"evaluator": "programmer"}: the Evaluator on the Programmer's model). It shares the
+        HTTP pool and the cache and must not be closed separately."""
+        _ = self.http                    # create the pool first, so the view shares it
+        view = copy.copy(self)
+        view.role_endpoints = {**self.role_endpoints, **{r: self.for_role(t) for r, t in routes.items()}}
+        view._own_http = False
+        return view
+
     # -- requests ---------------------------------------------------------------------------
     @staticmethod
     def _headers(ep: Endpoint) -> Dict[str, str]:
@@ -226,7 +249,12 @@ class LLMClient:
         tries = 2 if json_schema is not None else 1
         last_err = ""
         for i in range(tries):
-            s = dict(sampling, seed=sampling["seed"] + i)          # a retry must not repeat the same sample
+            # a retry must not repeat the same sample. At temperature 0 a new seed changes nothing (vLLM
+            # decodes greedily), so the retry samples at 0.2, the temperature of the Programmer and Architect
+            # (2026-12-05: the Mistral Evaluator returned the identical looping answer on its retries)
+            s = dict(sampling, seed=sampling["seed"] + i)
+            if i and s["temperature"] == 0.0:
+                s["temperature"] = RETRY_TEMPERATURE
             comp = await self._complete_once(ep, messages, role, s, schema, json_schema.__name__ if json_schema else None)
             if json_schema is None:
                 return comp
@@ -281,10 +309,11 @@ class LLMClient:
         raise LLMError(f"LLM server unreachable at {url}", status=503)      # pragma: no cover
 
     async def _openai(self, ep: Endpoint, messages, role, sampling, schema, schema_name) -> Completion:
-        body: Dict[str, Any] = {"model": ep.model, "messages": messages, "stream": False, **sampling,
-                                # always sent: vLLM serves the model under an alias (nodus-coder), so the
-                                # name says nothing; templates without the variable ignore it
-                                "chat_template_kwargs": {"enable_thinking": False}}
+        body: Dict[str, Any] = {"model": ep.model, "messages": messages, "stream": False, **sampling}
+        if ep.template_kwargs:
+            # sent by default: vLLM serves the model under an alias (nodus-coder), so the name says
+            # nothing; templates without the variable ignore it
+            body["chat_template_kwargs"] = {"enable_thinking": False}
         if schema is not None:
             body["response_format"] = {"type": "json_schema",
                                        "json_schema": {"name": schema_name or "answer", "schema": schema,
